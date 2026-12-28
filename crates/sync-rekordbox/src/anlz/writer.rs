@@ -34,6 +34,20 @@ const REKORDBOX_HOT_CUE_COLORS: &[(u8, [u8; 3])] = &[
     (0x36, [0xFF, 0x3C, 0x78]), // pink
 ];
 
+/// Standard Rekordbox memory cue color IDs (1..=8, matching `Colors` table).
+const REKORDBOX_MEMORY_CUE_COLORS: &[(u8, [u8; 3])] = &[
+    (1, [0xFF, 0x3C, 0x78]), // Pink
+    (2, [0xE6, 0x28, 0x28]), // Red
+    (3, [0xE6, 0x82, 0x1E]), // Orange
+    (4, [0xE6, 0xD2, 0x1E]), // Yellow
+    (5, [0x30, 0xD2, 0x6E]), // Green
+    (6, [0x28, 0xC8, 0xE6]), // Aqua
+    (7, [0x30, 0x5A, 0xFF]), // Blue
+    (8, [0xAA, 0x46, 0xFF]), // Purple
+];
+
+/// Maximum characters preserved in a `PCP2` cue comment.
+const MAX_CUE_COMMENT_CHARS: usize = 256;
 /// Estimates the combined byte size of `ANLZ0000.DAT` and `ANLZ0000.EXT` for a
 /// track during dry-run previews without decoding audio.
 pub fn estimate_anlz_bytes(duration_ms: u64, path_len: usize) -> u64 {
@@ -59,16 +73,32 @@ pub fn build_anlz(input: &AnlzTrackInput) -> Result<AnlzFiles, AnlzError> {
             input.file_path
         )));
     }
-    let hot_cues: Vec<&CueEntry> = input
+    let mut hot_cues: Vec<&CueEntry> = input
         .cues
         .iter()
         .filter(|c| c.hot_cue_slot.is_some())
         .collect();
-    let memory_cues: Vec<&CueEntry> = input
+    hot_cues.sort_by_key(|c| (c.hot_cue_slot.unwrap_or(0), c.position_ms));
+
+    let mut memory_cues: Vec<&CueEntry> = input
         .cues
         .iter()
         .filter(|c| c.hot_cue_slot.is_none())
         .collect();
+    memory_cues.sort_by(|a, b| {
+        let a_end = match a.kind {
+            CueKind::Single => 0,
+            CueKind::Loop { end_ms } => end_ms,
+        };
+        let b_end = match b.kind {
+            CueKind::Single => 0,
+            CueKind::Loop { end_ms } => end_ms,
+        };
+        a.position_ms
+            .cmp(&b.position_ms)
+            .then_with(|| a_end.cmp(&b_end))
+            .then_with(|| a.comment.cmp(&b.comment))
+    });
 
     let ppth = encode_ppth(&input.file_path);
     let pqtz = encode_pqtz(&input.beats);
@@ -118,11 +148,22 @@ fn wrap_pmai(tags: &[&[u8]]) -> Vec<u8> {
 
 fn encode_utf16be_nul(text: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity((text.len() + 1) * 2);
-    for unit in text.encode_utf16() {
-        out.extend_from_slice(&unit.to_be_bytes());
+    let mut buf = [0u16; 2];
+    for ch in text.chars().filter(|&c| c != '\0') {
+        for unit in ch.encode_utf16(&mut buf) {
+            out.extend_from_slice(&unit.to_be_bytes());
+        }
     }
     out.extend_from_slice(&[0x00, 0x00]);
     out
+}
+
+fn sanitize_cue_comment(comment: &str) -> String {
+    comment
+        .chars()
+        .filter(|&c| c != '\0' && !c.is_control())
+        .take(MAX_CUE_COMMENT_CHARS)
+        .collect()
 }
 
 fn encode_ppth(file_path: &str) -> Vec<u8> {
@@ -354,16 +395,24 @@ fn encode_pcob(is_hot_cue: bool, cues: &[&CueEntry]) -> Vec<u8> {
     out
 }
 
-fn nearest_hot_cue_color_code(rgb: [u8; 3]) -> u8 {
-    REKORDBOX_HOT_CUE_COLORS
+fn nearest_palette_code(palette: &[(u8, [u8; 3])], rgb: [u8; 3]) -> u8 {
+    palette
         .iter()
-        .min_by_key(|(_, palette)| {
-            let dr = i32::from(rgb[0]) - i32::from(palette[0]);
-            let dg = i32::from(rgb[1]) - i32::from(palette[1]);
-            let db = i32::from(rgb[2]) - i32::from(palette[2]);
+        .min_by_key(|(_, color)| {
+            let dr = i32::from(rgb[0]) - i32::from(color[0]);
+            let dg = i32::from(rgb[1]) - i32::from(color[1]);
+            let db = i32::from(rgb[2]) - i32::from(color[2]);
             dr * dr + dg * dg + db * db
         })
         .map_or(0, |(code, _)| *code)
+}
+
+fn nearest_hot_cue_color_code(rgb: [u8; 3]) -> u8 {
+    nearest_palette_code(REKORDBOX_HOT_CUE_COLORS, rgb)
+}
+
+fn nearest_memory_cue_color_id(rgb: [u8; 3]) -> u8 {
+    nearest_palette_code(REKORDBOX_MEMORY_CUE_COLORS, rgb)
 }
 
 fn encode_pco2(is_hot_cue: bool, cues: &[&CueEntry]) -> Vec<u8> {
@@ -378,10 +427,11 @@ fn encode_pco2(is_hot_cue: bool, cues: &[&CueEntry]) -> Vec<u8> {
             CueKind::Single => (1u8, u32::MAX),
             CueKind::Loop { end_ms } => (2u8, end_ms),
         };
-        let comment_bytes = if cue.comment.is_empty() {
+        let clean_comment = sanitize_cue_comment(&cue.comment);
+        let comment_bytes = if clean_comment.is_empty() {
             Vec::new()
         } else {
-            encode_utf16be_nul(&cue.comment)
+            encode_utf16be_nul(&clean_comment)
         };
         let len_comment = u32::try_from(comment_bytes.len()).expect("comment length fits in u32");
         let len_entry = 48u32 + len_comment;
@@ -389,6 +439,11 @@ fn encode_pco2(is_hot_cue: bool, cues: &[&CueEntry]) -> Vec<u8> {
         let (color_code, [r, g, b]) = match cue.color_rgb {
             Some(rgb) => (nearest_hot_cue_color_code(rgb), rgb),
             None => (0u8, [0, 0, 0]),
+        };
+        let memory_color_id = if is_hot_cue {
+            0x00
+        } else {
+            cue.color_rgb.map_or(0x00, nearest_memory_cue_color_id)
         };
 
         entries_buf.extend_from_slice(b"PCP2");
@@ -399,7 +454,7 @@ fn encode_pco2(is_hot_cue: bool, cues: &[&CueEntry]) -> Vec<u8> {
         entries_buf.extend_from_slice(&[0x00, 0x03, 0xE8]);
         entries_buf.extend_from_slice(&cue.position_ms.to_be_bytes());
         entries_buf.extend_from_slice(&loop_time.to_be_bytes());
-        entries_buf.push(0x00); // color_id (memory cue color)
+        entries_buf.push(memory_color_id); // color_id (memory cue color 1..=8)
         entries_buf.extend_from_slice(&[0u8; 7]);
         entries_buf.extend_from_slice(&0u16.to_be_bytes()); // loop_enumerator
         entries_buf.extend_from_slice(&0u16.to_be_bytes()); // loop_denominator

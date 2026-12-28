@@ -564,3 +564,229 @@ fn device_library_export_writes_valid_pdb_and_anlz_and_tracks_updates_and_confli
     assert!(conflict_run.device_library_error.is_some());
     assert_eq!(fs::read(&pdb_path).unwrap(), b"external rekordbox db");
 }
+
+#[cfg(feature = "dj-sync")]
+#[test]
+fn device_library_handles_oversized_unicode_comments_and_embedded_nuls() {
+    let mut temp = TempLibrary::new();
+    let source = temp.add_fixture("LongMeta", &Signal::cd(3200.0), Fixture::Flac { bits: 16 });
+    let huge_comment = format!("\0{}", "日本語🎵é".repeat(1000));
+    let (track, _) = temp
+        .library
+        .upsert_scanned(&ScannedTrack {
+            path: source.to_string_lossy().into_owned(),
+            file_size: fs::metadata(&source).unwrap().len(),
+            modified_at: 1,
+            audio_hash: None,
+            properties: AudioProperties {
+                format: Some(AudioFormat::Flac),
+                sample_rate_hz: Some(44_100),
+                bit_depth: Some(16),
+                channels: Some(2),
+                bitrate_kbps: None,
+                duration_ms: Some(2000),
+            },
+            tags: TrackTags {
+                title: Some("Big\0Title".into()),
+                artist: Some("DJ\0Zero".into()),
+                comment: Some(huge_comment),
+                bpm: Some(132.0),
+                ..TrackTags::default()
+            },
+            embedded: overtone_model::EmbeddedKeyBpm::default(),
+        })
+        .unwrap();
+    let lib = &temp.library;
+
+    let drive = tempfile::tempdir().unwrap();
+    let mut prof = profile(drive.path());
+    prof.device_library = true;
+    let selection = direct(vec![track]);
+
+    let report = export(
+        lib,
+        &prof,
+        &selection,
+        None,
+        &AtomicBool::new(false),
+        &|_| {},
+    )
+    .unwrap();
+    assert!(report.device_library_written, "{report:?}");
+    assert_eq!(report.anlz_written, 2);
+
+    let pdb = overtone_sync_rekordbox::pdb::validate_pdb(
+        &fs::read(drive.path().join("PIONEER/rekordbox/export.pdb")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(pdb.tracks.len(), 1);
+    assert_eq!(pdb.tracks[0].title, "BigTitle");
+    assert_eq!(pdb.artists[&pdb.tracks[0].artist_id], "DJZero");
+    assert!(!pdb.tracks[0].comment.contains('\0'));
+    assert_eq!(pdb.tracks[0].comment.chars().count(), 512);
+}
+
+#[cfg(feature = "dj-sync")]
+#[test]
+fn device_library_retained_excludes_pioneer_and_warns_on_multi_selection_and_toggle_off() {
+    let mut temp = TempLibrary::new();
+    let alpha = fixture(&mut temp, "Alpha");
+    let beta = fixture(&mut temp, "Beta");
+    let lib = &temp.library;
+    let vibe_a = lib.create_vibe(&VibePath::parse("VibeA").unwrap()).unwrap();
+    let vibe_b = lib.create_vibe(&VibePath::parse("VibeB").unwrap()).unwrap();
+    lib.assign_vibe(&[alpha], vibe_a.id).unwrap();
+    lib.assign_vibe(&[beta], vibe_b.id).unwrap();
+
+    let drive = tempfile::tempdir().unwrap();
+    let mut prof = profile(drive.path());
+    prof.device_library = true;
+
+    let sel_a = UsbSelection {
+        vibe_id: Some(vibe_a.id),
+        track_ids: Vec::new(),
+    };
+    let sel_b = UsbSelection {
+        vibe_id: Some(vibe_b.id),
+        track_ids: Vec::new(),
+    };
+
+    assert!(
+        export(lib, &prof, &sel_a, None, &AtomicBool::new(false), &|_| {})
+            .unwrap()
+            .device_library_written
+    );
+
+    // Switching to VibeB: retained must be 1 (only Alpha, NOT Alpha + export.pdb + 2 ANLZ = 4)
+    // and both notes and device_library.message must warn about single-selection export.pdb.
+    let plan_b = preview(lib, &prof, &sel_b).unwrap();
+    assert_eq!(
+        plan_b.retained, 1,
+        "PIONEER/ records must not inflate retained"
+    );
+    assert!(
+        plan_b
+            .notes
+            .iter()
+            .any(|n| n.contains("only list tracks from this selection")),
+        "expected multi-selection note: {:?}",
+        plan_b.notes
+    );
+    assert!(
+        plan_b
+            .device_library
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("Only this selection will appear in CDJ playlists"),
+        "expected warning in device_library.message"
+    );
+
+    // Toggling device_library off on the same selection warns about stale export.pdb
+    // and keeps retained == 0 (internal PIONEER/ files excluded).
+    let mut plain_prof = prof.clone();
+    plain_prof.device_library = false;
+    let plan_off = preview(lib, &plain_prof, &sel_a).unwrap();
+    assert_eq!(plan_off.retained, 0);
+    assert!(plan_off.device_library.is_none());
+    assert!(
+        plan_off
+            .notes
+            .iter()
+            .any(|n| n.contains("export.pdb") && n.contains("stale")),
+        "expected stale export.pdb note: {:?}",
+        plan_off.notes
+    );
+}
+
+#[cfg(feature = "dj-sync")]
+#[test]
+fn install_pdb_with_backup_preserves_external_edits_and_token_detects_anlz_edits() {
+    let mut temp = TempLibrary::new();
+    let alpha = fixture(&mut temp, "Alpha");
+    let lib = &temp.library;
+    let drive = tempfile::tempdir().unwrap();
+    let mut prof = profile(drive.path());
+    prof.device_library = true;
+    let selection = direct(vec![alpha]);
+
+    assert!(
+        export(
+            lib,
+            &prof,
+            &selection,
+            None,
+            &AtomicBool::new(false),
+            &|_| {}
+        )
+        .unwrap()
+        .device_library_written
+    );
+
+    // Test 1: install_pdb_with_backup refuses when destination changed externally
+    // and leaves the externally written bytes intact.
+    let pdb_rel = "PIONEER/rekordbox/export.pdb";
+    let pdb_path = drive.path().join(pdb_rel);
+    let old_digest = digest(&pdb_path).unwrap();
+    let mut manifest = Manifest::read(drive.path()).unwrap();
+    let pdb_record = manifest
+        .records
+        .values()
+        .find(|r| r.path == pdb_rel)
+        .unwrap()
+        .clone();
+
+    fs::write(&pdb_path, b"concurrent external rekordbox write").unwrap();
+    let err = device_library::install_pdb_with_backup(
+        drive.path(),
+        &mut manifest,
+        &pdb_record,
+        Some(&old_digest),
+        b"new overtone bytes",
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string().contains("changed") || err.to_string().contains("Changed"),
+        "unexpected error: {err}"
+    );
+    assert_eq!(
+        fs::read(&pdb_path).unwrap(),
+        b"concurrent external rekordbox write",
+        "external modification must never be overwritten"
+    );
+
+    // Test 2: preview token catches an ANLZ-only external edit between preview and export.
+    let drive2 = tempfile::tempdir().unwrap();
+    let mut prof2 = profile(drive2.path());
+    prof2.device_library = true;
+    assert!(
+        export(
+            lib,
+            &prof2,
+            &selection,
+            None,
+            &AtomicBool::new(false),
+            &|_| {}
+        )
+        .unwrap()
+        .device_library_written
+    );
+    lib.set_user_field(alpha, MetadataField::Title, Some("Updated"))
+        .unwrap();
+    let plan = preview(lib, &prof2, &selection).unwrap();
+    let anlz_dat = overtone_sync_rekordbox::anlz::anlz_paths_for("/Alpha.flac").dat_relative;
+    fs::write(drive2.path().join(&anlz_dat), b"tampered anlz").unwrap();
+    let err = export(
+        lib,
+        &prof2,
+        &selection,
+        Some(&plan.token),
+        &AtomicBool::new(false),
+        &|_| {},
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string().contains("changed since the preview"),
+        "expected stale token rejection, got: {err}"
+    );
+}

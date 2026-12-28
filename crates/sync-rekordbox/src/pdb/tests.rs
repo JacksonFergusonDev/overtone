@@ -176,6 +176,29 @@ fn row_count_bitfield_packs_and_unpacks() {
 }
 
 #[test]
+fn oversized_unicode_metadata_and_embedded_nuls_fit_in_page_and_validate() {
+    let mut track = sample_track(0);
+    track.title = "Title\0With\0Nuls\nLine2".into();
+    track.artist = Some("Artist\0Name".into());
+    track.comment = Some(format!("\0{}", "日本語🎵é".repeat(1000)));
+    let bytes = write_pdb(&DeviceLibrary {
+        tracks: vec![track],
+        playlists: vec![PdbPlaylistNode::Playlist {
+            name: "Set\0List".into(),
+            track_indices: vec![0],
+        }],
+    })
+    .unwrap();
+    let parsed = validate_pdb(&bytes).unwrap();
+    assert_eq!(parsed.tracks.len(), 1);
+    assert_eq!(parsed.tracks[0].title, "TitleWithNuls Line2");
+    assert!(!parsed.tracks[0].comment.contains('\0'));
+    assert_eq!(parsed.tracks[0].comment.chars().count(), 512);
+    assert_eq!(parsed.artists[&parsed.tracks[0].artist_id], "ArtistName");
+    assert_eq!(parsed.playlist_tree[&1].name, "SetList");
+}
+
+#[test]
 fn rejects_corrupt_pdb_images() {
     let bytes = write_pdb(&DeviceLibrary {
         tracks: vec![sample_track(0)],

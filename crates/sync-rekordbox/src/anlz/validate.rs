@@ -26,6 +26,7 @@ pub struct ParsedCueEntry {
     pub time_ms: u32,
     pub loop_time_ms: u32,
     pub comment: Option<String>,
+    pub color_id: u8,
     pub color_rgb: Option<[u8; 3]>,
 }
 
@@ -46,15 +47,21 @@ pub struct ParsedAnlz {
 }
 
 fn be_u16(data: &[u8], at: usize) -> Result<u16, AnlzError> {
+    let end = at
+        .checked_add(2)
+        .ok_or_else(|| AnlzError::InvalidFormat(format!("offset overflow at {at}")))?;
     let bytes = data
-        .get(at..at + 2)
+        .get(at..end)
         .ok_or_else(|| AnlzError::InvalidFormat(format!("truncated u16 at offset {at}")))?;
     Ok(u16::from_be_bytes([bytes[0], bytes[1]]))
 }
 
 fn be_u32(data: &[u8], at: usize) -> Result<u32, AnlzError> {
+    let end = at
+        .checked_add(4)
+        .ok_or_else(|| AnlzError::InvalidFormat(format!("offset overflow at {at}")))?;
     let bytes = data
-        .get(at..at + 4)
+        .get(at..end)
         .ok_or_else(|| AnlzError::InvalidFormat(format!("truncated u32 at offset {at}")))?;
     Ok(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
 }
@@ -118,7 +125,7 @@ pub fn validate_anlz(data: &[u8]) -> Result<ParsedAnlz, AnlzError> {
 
     let mut pos = pmai_header_len;
     while pos < data.len() {
-        if pos + 12 > data.len() {
+        if pos.checked_add(12).is_none_or(|end| end > data.len()) {
             return Err(AnlzError::InvalidFormat(format!(
                 "truncated tag header at offset {pos}"
             )));
@@ -176,10 +183,12 @@ pub fn validate_anlz(data: &[u8]) -> Result<ParsedAnlz, AnlzError> {
                     )));
                 }
                 let count = be_u32(tag, 20)? as usize;
-                if count * 8 != body.len() {
+                let expected_bytes = count
+                    .checked_mul(8)
+                    .ok_or_else(|| AnlzError::InvalidFormat("PQTZ count overflow".into()))?;
+                if expected_bytes != body.len() {
                     return Err(AnlzError::InvalidFormat(format!(
-                        "PQTZ count {count} expects {} bytes, got {}",
-                        count * 8,
+                        "PQTZ count {count} expects {expected_bytes} bytes, got {}",
                         body.len()
                     )));
                 }
@@ -225,7 +234,10 @@ pub fn validate_anlz(data: &[u8]) -> Result<ParsedAnlz, AnlzError> {
             b"PWV4" => {
                 let entry_bytes = be_u32(tag, 12)? as usize;
                 let entries = be_u32(tag, 16)? as usize;
-                if entry_bytes != 6 || entries * 6 != body.len() {
+                let expected = entries
+                    .checked_mul(6)
+                    .ok_or_else(|| AnlzError::InvalidFormat("PWV4 entry count overflow".into()))?;
+                if entry_bytes != 6 || expected != body.len() {
                     return Err(AnlzError::InvalidFormat(format!(
                         "PWV4 mismatch: entry_bytes={entry_bytes}, entries={entries}, body={}",
                         body.len()
@@ -236,7 +248,10 @@ pub fn validate_anlz(data: &[u8]) -> Result<ParsedAnlz, AnlzError> {
             b"PWV5" => {
                 let entry_bytes = be_u32(tag, 12)? as usize;
                 let entries = be_u32(tag, 16)? as usize;
-                if entry_bytes != 2 || entries * 2 != body.len() {
+                let expected = entries
+                    .checked_mul(2)
+                    .ok_or_else(|| AnlzError::InvalidFormat("PWV5 entry count overflow".into()))?;
+                if entry_bytes != 2 || expected != body.len() {
                     return Err(AnlzError::InvalidFormat(format!(
                         "PWV5 mismatch: entry_bytes={entry_bytes}, entries={entries}, body={}",
                         body.len()
@@ -249,7 +264,7 @@ pub fn validate_anlz(data: &[u8]) -> Result<ParsedAnlz, AnlzError> {
                 let count = usize::from(be_u16(tag, 18)?);
                 let mut cursor = 0usize;
                 for _ in 0..count {
-                    if cursor + 56 > body.len() {
+                    if cursor.checked_add(56).is_none_or(|end| end > body.len()) {
                         return Err(AnlzError::InvalidFormat("truncated PCPT cue entry".into()));
                     }
                     let entry = &body[cursor..];
@@ -257,11 +272,12 @@ pub fn validate_anlz(data: &[u8]) -> Result<ParsedAnlz, AnlzError> {
                         return Err(AnlzError::InvalidFormat("expected PCPT cue magic".into()));
                     }
                     let entry_len = be_u32(entry, 8)? as usize;
-                    if entry_len < 40 || cursor + entry_len > body.len() {
-                        return Err(AnlzError::InvalidFormat(format!(
-                            "invalid PCPT len_entry {entry_len}"
-                        )));
-                    }
+                    let next_cursor = cursor
+                        .checked_add(entry_len)
+                        .filter(|&end| entry_len >= 40 && end <= body.len())
+                        .ok_or_else(|| {
+                            AnlzError::InvalidFormat(format!("invalid PCPT len_entry {entry_len}"))
+                        })?;
                     out.pcob_cues.push(ParsedCueEntry {
                         is_hot_cue_list: list_type == 1,
                         hot_cue_slot: be_u32(entry, 12)?,
@@ -269,9 +285,10 @@ pub fn validate_anlz(data: &[u8]) -> Result<ParsedAnlz, AnlzError> {
                         time_ms: be_u32(entry, 32)?,
                         loop_time_ms: be_u32(entry, 36)?,
                         comment: None,
+                        color_id: 0,
                         color_rgb: None,
                     });
-                    cursor += entry_len;
+                    cursor = next_cursor;
                 }
                 if cursor != body.len() {
                     return Err(AnlzError::InvalidFormat(format!(
@@ -285,7 +302,7 @@ pub fn validate_anlz(data: &[u8]) -> Result<ParsedAnlz, AnlzError> {
                 let count = usize::from(be_u16(tag, 16)?);
                 let mut cursor = 0usize;
                 for _ in 0..count {
-                    if cursor + 48 > body.len() {
+                    if cursor.checked_add(48).is_none_or(|end| end > body.len()) {
                         return Err(AnlzError::InvalidFormat("truncated PCP2 cue entry".into()));
                     }
                     let entry = &body[cursor..];
@@ -293,23 +310,26 @@ pub fn validate_anlz(data: &[u8]) -> Result<ParsedAnlz, AnlzError> {
                         return Err(AnlzError::InvalidFormat("expected PCP2 cue magic".into()));
                     }
                     let entry_len = be_u32(entry, 8)? as usize;
-                    if entry_len < 48 || cursor + entry_len > body.len() {
-                        return Err(AnlzError::InvalidFormat(format!(
-                            "invalid PCP2 len_entry {entry_len}"
-                        )));
-                    }
+                    let next_cursor = cursor
+                        .checked_add(entry_len)
+                        .filter(|&end| entry_len >= 48 && end <= body.len())
+                        .ok_or_else(|| {
+                            AnlzError::InvalidFormat(format!("invalid PCP2 len_entry {entry_len}"))
+                        })?;
                     let len_comment = be_u32(entry, 40)? as usize;
-                    if 48 + len_comment > entry_len {
-                        return Err(AnlzError::InvalidFormat(format!(
-                            "PCP2 comment length {len_comment} overflows entry {entry_len}"
-                        )));
-                    }
+                    let color_ofs = 44usize
+                        .checked_add(len_comment)
+                        .filter(|&ofs| ofs.checked_add(4).is_some_and(|end| end <= entry_len))
+                        .ok_or_else(|| {
+                            AnlzError::InvalidFormat(format!(
+                                "PCP2 comment length {len_comment} overflows entry {entry_len}"
+                            ))
+                        })?;
                     let comment = if len_comment > 0 {
-                        Some(decode_utf16be_nul(&entry[44..44 + len_comment])?)
+                        Some(decode_utf16be_nul(&entry[44..color_ofs])?)
                     } else {
                         Some(String::new())
                     };
-                    let color_ofs = 44 + len_comment;
                     let rgb = [
                         entry[color_ofs + 1],
                         entry[color_ofs + 2],
@@ -322,9 +342,10 @@ pub fn validate_anlz(data: &[u8]) -> Result<ParsedAnlz, AnlzError> {
                         time_ms: be_u32(entry, 20)?,
                         loop_time_ms: be_u32(entry, 24)?,
                         comment,
+                        color_id: entry[28],
                         color_rgb: Some(rgb),
                     });
-                    cursor += entry_len;
+                    cursor = next_cursor;
                 }
                 if cursor != body.len() {
                     return Err(AnlzError::InvalidFormat(format!(

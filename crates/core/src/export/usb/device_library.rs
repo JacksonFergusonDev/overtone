@@ -29,6 +29,8 @@ use overtone_sync_rekordbox::{
     date_from_unix_secs,
     pdb::{
         DeviceLibrary, EXPORT_PDB_RELATIVE_PATH, PAGE_SIZE, PdbFileType, PdbPlaylistNode, PdbTrack,
+        string::sanitize_text,
+        tables::{MAX_PDB_COMMENT_CHARS, MAX_PDB_FIELD_CHARS, MAX_PDB_TITLE_CHARS},
         validate_pdb, write_pdb,
     },
 };
@@ -54,6 +56,7 @@ pub(super) struct AnlzFilePlan {
     pub expected: Option<String>,
     pub action: UsbAction,
     pub previous_bytes: u64,
+    pub estimated_bytes: u64,
 }
 
 /// Planned ANLZ pair for one exported track copy.
@@ -304,6 +307,7 @@ pub(super) fn plan_device_library(
         });
         let wf_time = waveform_times.get(&copy.track_id).copied();
         let map_time = map_times.get(&copy.track_id).copied();
+        let beat_cache_mtime = cached_beat_this_mtime(track.audio_hash.as_deref());
 
         let anlz_input = input_hash(&(
             1u32,
@@ -313,6 +317,7 @@ pub(super) fn plan_device_library(
             bpm_hundredths,
             wf_time,
             map_time,
+            beat_cache_mtime,
         ))?;
 
         let dat_owner = input_hash(&("anlz_dat", folded(&copy.relative_path)))?;
@@ -333,13 +338,15 @@ pub(super) fn plan_device_library(
         }
 
         let est_pair = estimate_anlz_bytes(copy.duration_ms, usb_file_path.len());
+        let est_dat = (est_pair / 8).max(4096);
+        let est_ext = est_pair.saturating_sub(est_dat).max(8192);
         if matches!(dat_action, UsbAction::Add | UsbAction::Update) {
             anlz_writes += 1;
-            estimated_anlz_bytes += (est_pair / 8).max(4096);
+            estimated_anlz_bytes += est_dat;
         }
         if matches!(ext_action, UsbAction::Add | UsbAction::Update) {
             anlz_writes += 1;
-            estimated_anlz_bytes += est_pair;
+            estimated_anlz_bytes += est_ext;
         }
 
         pdb_fingerprint_items.push((
@@ -363,12 +370,14 @@ pub(super) fn plan_device_library(
                 expected: dat_expected,
                 action: dat_action,
                 previous_bytes: dat_prev,
+                estimated_bytes: est_dat,
             },
             ext: AnlzFilePlan {
                 record: ext_rec,
                 expected: ext_expected,
                 action: ext_action,
                 previous_bytes: ext_prev,
+                estimated_bytes: est_ext,
             },
         });
     }
@@ -567,25 +576,33 @@ pub(super) fn write_device_library(
             known => known,
         };
         let duration_secs = u32::try_from((item.copy.duration_ms + 500) / 1000).unwrap_or(u32::MAX);
-        let title = fields.title.unwrap_or_else(|| {
-            Path::new(&item.copy.relative_path)
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("Track")
-                .to_owned()
-        });
+        let title = sanitize_text(
+            &fields.title.unwrap_or_else(|| {
+                Path::new(&item.copy.relative_path)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Track")
+                    .to_owned()
+            }),
+            MAX_PDB_TITLE_CHARS,
+        );
+        let opt_field = |value: Option<String>, limit: usize| -> Option<String> {
+            value
+                .map(|v| sanitize_text(v.trim(), limit))
+                .filter(|v| !v.is_empty())
+        };
 
         pdb_tracks.push(PdbTrack {
             title,
-            artist: fields.artist,
-            remixer: fields.remixer,
-            album: fields.album,
-            genre: fields.genre,
-            label: fields.label,
-            key: fields.key,
-            comment: fields.comment,
+            artist: opt_field(fields.artist, MAX_PDB_FIELD_CHARS),
+            remixer: opt_field(fields.remixer, MAX_PDB_FIELD_CHARS),
+            album: opt_field(fields.album, MAX_PDB_FIELD_CHARS),
+            genre: opt_field(fields.genre, MAX_PDB_FIELD_CHARS),
+            label: opt_field(fields.label, MAX_PDB_FIELD_CHARS),
+            key: opt_field(fields.key, 32),
+            comment: opt_field(fields.comment, MAX_PDB_COMMENT_CHARS),
             mix_name: None,
-            isrc: fields.isrc,
+            isrc: opt_field(fields.isrc, 64),
             bpm: fields.bpm,
             duration_secs,
             bitrate_kbps: item.copy.output_bitrate_kbps,
@@ -603,7 +620,7 @@ pub(super) fn write_device_library(
             analyze_path: item.pdb_analyze_path.clone(),
             analyze_date: today.clone(),
             date_added: date_from_unix_secs(track.added_at / 1000),
-            release_date: fields.release_date,
+            release_date: opt_field(fields.release_date, 32),
             autoload_hotcues: has_hotcues,
         });
     }
@@ -639,7 +656,7 @@ pub(super) fn write_device_library(
     if let Err(err) = install_pdb_with_backup(
         root,
         manifest,
-        plan.pdb_record.clone(),
+        &plan.pdb_record,
         plan.pdb_expected.as_deref(),
         &pdb_bytes,
     ) {
@@ -667,39 +684,64 @@ pub(super) fn write_device_library(
 }
 
 /// Installs `PIONEER/rekordbox/export.pdb` atomically, taking a sibling backup
-/// of any existing Overtone-managed `export.pdb` first and rolling back if
-/// verification or replacement fails.
+/// of any existing Overtone-managed `export.pdb` first and rolling back only if
+/// our write left the destination missing or partially committed (never
+/// clobbering a concurrent external modification).
 #[cfg(feature = "dj-sync")]
-fn install_pdb_with_backup(
+pub(super) fn install_pdb_with_backup(
     root: &Path,
     manifest: &mut Manifest,
-    record: Record,
+    record: &Record,
     expected: Option<&str>,
     bytes: &[u8],
 ) -> Result<(), CoreError> {
+    use std::io::Write as _;
+
+    manifest.check_root(root)?;
     let dest = root.join(&record.path);
     let parent = dest.parent().expect("export.pdb has parent");
     ensure_directory(root, parent, true)?;
     ProtectedRoots::global().check(&dest)?;
 
-    let backup_path = parent.join(".export.pdb.overtone-bak");
-    let had_backup = if expected.is_some() && dest.is_file() {
-        ProtectedRoots::global().check(&backup_path)?;
-        fs::copy(&dest, &backup_path).map_err(|err| FsError::io(&backup_path, err))?;
-        true
+    // Verify expected digest (and regular-file status, rejecting symlinks)
+    // BEFORE reading or staging any backup.
+    if observe(root, &record.path)?.as_deref() != expected {
+        return Err(FsError::Changed { path: dest }.into());
+    }
+
+    let backup = if expected.is_some() {
+        let existing_bytes = fs::read(&dest).map_err(|err| FsError::io(&dest, err))?;
+        let mut bak = tempfile::Builder::new()
+            .prefix(".export.pdb.bak-")
+            .suffix(".tmp")
+            .tempfile_in(parent)
+            .map_err(|err| FsError::io(parent, err))?;
+        bak.write_all(&existing_bytes)
+            .and_then(|()| bak.as_file().sync_all())
+            .map_err(|err| FsError::io(bak.path(), err))?;
+        Some(bak)
     } else {
-        false
+        None
     };
 
-    let result = install(root, manifest, record, expected, |temp| {
+    let new_digest = blake3::hash(bytes).to_hex().to_string();
+    let result = install(root, manifest, record.clone(), expected, |temp| {
         fs::write(temp, bytes).map_err(|err| FsError::io(temp, err).into())
     });
 
-    if result.is_err() && had_backup && backup_path.is_file() {
-        // Restore previous valid export.pdb if the destination was altered.
-        let _ = fs::rename(&backup_path, &dest);
-    } else if had_backup {
-        let _ = fs::remove_file(&backup_path);
+    if result.is_err()
+        && let Some(bak) = backup
+    {
+        // Only restore if the destination vanished or holds our own newly
+        // written bytes; never overwrite a concurrent external edit.
+        let should_restore = match observe(root, &record.path) {
+            Ok(None) => true,
+            Ok(Some(current)) => current == new_digest,
+            Err(_) => false,
+        };
+        if should_restore {
+            let _ = bak.persist(&dest);
+        }
     }
 
     result
@@ -937,6 +979,22 @@ fn load_cached_beat_this(audio_hash: Option<&str>) -> Option<overtone_model::Bea
     let raw = fs::read_to_string(cache_path).ok()?;
     let cached: overtone_model::BeatStructure = serde_json::from_str(&raw).ok()?;
     overtone_audio::analysis::beats::is_model_result(&cached).then_some(cached)
+}
+
+/// Modification timestamp (nanoseconds since epoch) of an already-cached Beat
+/// This! file so updating beat analysis marks ANLZ files for update.
+#[cfg(feature = "dj-sync")]
+fn cached_beat_this_mtime(audio_hash: Option<&str>) -> Option<u128> {
+    let hash = audio_hash?;
+    let dirs = crate::beat_cache::BeatDirs::app_default()?;
+    let cache_path = dirs.cache.join(format!("{hash}.json"));
+    fs::metadata(cache_path)
+        .ok()?
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_nanos())
 }
 
 #[cfg(feature = "dj-sync")]

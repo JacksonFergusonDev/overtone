@@ -3,8 +3,14 @@
 use std::collections::BTreeMap;
 
 use super::page::{PdbFileBuilder, TableType};
-use super::string::encode_string;
+use super::string::{encode_string, sanitize_text};
 use super::{DeviceLibrary, PdbError, PdbPlaylistNode, PdbTrack};
+
+/// Conservative per-field character caps so a `TrackRow` with all 21 string
+/// slots populated in UTF-16LE always fits comfortably inside a 4096-byte page.
+pub const MAX_PDB_TITLE_CHARS: usize = 200;
+pub const MAX_PDB_FIELD_CHARS: usize = 160;
+pub const MAX_PDB_COMMENT_CHARS: usize = 512;
 
 /// Standard 8 Rekordbox track color labels (IDs 1..=8).
 pub const STANDARD_COLORS: &[(u16, &str)] = &[
@@ -48,9 +54,8 @@ impl LookupTable {
     fn from_values<'a>(values: impl IntoIterator<Item = &'a str>) -> Self {
         let mut unique: Vec<String> = values
             .into_iter()
-            .map(str::trim)
+            .map(|s| sanitize_text(s.trim(), MAX_PDB_FIELD_CHARS))
             .filter(|s| !s.is_empty())
-            .map(ToOwned::to_owned)
             .collect();
         unique.sort_by(|a, b| {
             a.to_lowercase()
@@ -71,9 +76,9 @@ impl LookupTable {
 
     fn id_of(&self, value: Option<&str>) -> u32 {
         value
-            .map(str::trim)
+            .map(|s| sanitize_text(s.trim(), MAX_PDB_FIELD_CHARS))
             .filter(|s| !s.is_empty())
-            .and_then(|s| self.ids.get(s).copied())
+            .and_then(|s| self.ids.get(&s).copied())
             .unwrap_or(0)
     }
 }
@@ -105,13 +110,12 @@ fn build_albums(
     let mut keys: Vec<(u32, String)> = tracks
         .iter()
         .filter_map(|t| {
-            let name = t
-                .album
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())?;
+            let name = sanitize_text(t.album.as_deref()?.trim(), MAX_PDB_FIELD_CHARS);
+            if name.is_empty() {
+                return None;
+            }
             let artist_id = artists.id_of(t.artist.as_deref());
-            Some((artist_id, name.to_owned()))
+            Some((artist_id, name))
         })
         .collect();
     keys.sort_by(|a, b| {
@@ -292,7 +296,8 @@ fn encode_color_row(id: u16, name: &str) -> Result<Vec<u8>, PdbError> {
 }
 
 fn encode_playlist_tree_row(record: &PlaylistTreeRecord) -> Result<Vec<u8>, PdbError> {
-    let encoded = encode_string(&record.name)?;
+    let clean = sanitize_text(&record.name, MAX_PDB_FIELD_CHARS);
+    let encoded = encode_string(&clean)?;
     let mut row = Vec::with_capacity(20 + encoded.len());
     row.extend_from_slice(&record.parent_id.to_le_bytes()); // 0x00..0x04
     row.extend_from_slice(&0u32.to_le_bytes()); // 0x04..0x08 unknown
@@ -382,35 +387,44 @@ fn encode_track_row(
     header[0x5A..0x5C].copy_from_slice(&(track.file_type as u16).to_le_bytes());
     header[0x5C..0x5E].copy_from_slice(&0x0003u16.to_le_bytes()); // u7
 
-    let filename = track
-        .file_path
-        .rsplit('/')
-        .next()
-        .unwrap_or(&track.file_path);
+    let clean_path = sanitize_text(&track.file_path, 512);
+    let filename = clean_path.rsplit('/').next().unwrap_or(&clean_path);
     let autoload = if track.autoload_hotcues { "ON" } else { "" };
 
+    let isrc = sanitize_text(track.isrc.as_deref().unwrap_or(""), 64);
+    let date_added = sanitize_text(&track.date_added, 32);
+    let release_date = sanitize_text(track.release_date.as_deref().unwrap_or(""), 32);
+    let mix_name = sanitize_text(track.mix_name.as_deref().unwrap_or(""), MAX_PDB_FIELD_CHARS);
+    let analyze_path = sanitize_text(&track.analyze_path, 256);
+    let analyze_date = sanitize_text(&track.analyze_date, 32);
+    let comment = sanitize_text(
+        track.comment.as_deref().unwrap_or(""),
+        MAX_PDB_COMMENT_CHARS,
+    );
+    let title = sanitize_text(&track.title, MAX_PDB_TITLE_CHARS);
+
     let strings: [&str; 21] = [
-        track.isrc.as_deref().unwrap_or(""),         // 0: isrc
-        "",                                          // 1: lyricist
-        "1",                                         // 2: unknown_string_2
-        "",                                          // 3: unknown_string_3
-        "",                                          // 4: unknown_string_4
-        "",                                          // 5: message
-        "ON",                                        // 6: publish_track_info
-        autoload,                                    // 7: autoload_hotcues
-        "",                                          // 8: unknown_string_5
-        "",                                          // 9: unknown_string_6
-        &track.date_added,                           // 10: date_added (YYYY-MM-DD)
-        track.release_date.as_deref().unwrap_or(""), // 11: release_date
-        track.mix_name.as_deref().unwrap_or(""),     // 12: mix_name
-        "",                                          // 13: unknown_string_7
-        &track.analyze_path,                         // 14: analyze_path
-        &track.analyze_date,                         // 15: analyze_date (YYYY-MM-DD)
-        track.comment.as_deref().unwrap_or(""),      // 16: comment
-        &track.title,                                // 17: title
-        "",                                          // 18: unknown_string_8
-        filename,                                    // 19: filename
-        &track.file_path,                            // 20: file_path
+        &isrc,         // 0: isrc
+        "",            // 1: lyricist
+        "1",           // 2: unknown_string_2
+        "",            // 3: unknown_string_3
+        "",            // 4: unknown_string_4
+        "",            // 5: message
+        "ON",          // 6: publish_track_info
+        autoload,      // 7: autoload_hotcues
+        "",            // 8: unknown_string_5
+        "",            // 9: unknown_string_6
+        &date_added,   // 10: date_added (YYYY-MM-DD)
+        &release_date, // 11: release_date
+        &mix_name,     // 12: mix_name
+        "",            // 13: unknown_string_7
+        &analyze_path, // 14: analyze_path
+        &analyze_date, // 15: analyze_date (YYYY-MM-DD)
+        &comment,      // 16: comment
+        &title,        // 17: title
+        "",            // 18: unknown_string_8
+        filename,      // 19: filename
+        &clean_path,   // 20: file_path
     ];
 
     // Share one empty short-ASCII string ([0x03]) right after the fixed header.
@@ -494,9 +508,9 @@ pub fn write_pdb(library: &DeviceLibrary) -> Result<Vec<u8>, PdbError> {
             let album_id = track
                 .album
                 .as_deref()
-                .map(str::trim)
+                .map(|s| sanitize_text(s.trim(), MAX_PDB_FIELD_CHARS))
                 .filter(|s| !s.is_empty())
-                .and_then(|name| album_ids.get(&(artist_id, name.to_owned())).copied())
+                .and_then(|name| album_ids.get(&(artist_id, name)).copied())
                 .unwrap_or(0);
             TrackRefs {
                 id: u32::try_from(idx + 1).expect("track count fits in u32"),

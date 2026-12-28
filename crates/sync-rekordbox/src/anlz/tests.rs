@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use proptest::prelude::*;
 
@@ -99,14 +99,35 @@ fn anlz_paths_are_deterministic_and_fat_safe() {
     assert_eq!(a.pdb_analyze_path, format!("/{}", a.dat_relative));
 }
 
+fn find_local_usbanlz() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("OVERTONE_REKORDBOX_DIR") {
+        let dir = PathBuf::from(dir);
+        let nested = dir.join("share/PIONEER/USBANLZ");
+        if nested.is_dir() {
+            return Some(nested);
+        }
+        if dir.is_dir() {
+            return Some(dir);
+        }
+    }
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for rel in [
+        "../../local/rekordbox/share/PIONEER/USBANLZ",
+        "../../../../../local/rekordbox/share/PIONEER/USBANLZ",
+    ] {
+        let candidate = manifest_dir.join(rel);
+        if candidate.is_dir() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 #[test]
 fn validator_parses_real_pioneer_anlz_files_when_present() {
-    let base = Path::new(
-        "/Users/jacksonferguson/Developer/overtone/local/rekordbox/share/PIONEER/USBANLZ",
-    );
-    if !base.is_dir() {
+    let Some(base) = find_local_usbanlz() else {
         return;
-    }
+    };
     let mut checked = 0usize;
     for bucket in std::fs::read_dir(base).unwrap().flatten() {
         if !bucket.path().is_dir() {
@@ -129,6 +150,54 @@ fn validator_parses_real_pioneer_anlz_files_when_present() {
         }
     }
     assert!(checked > 0);
+}
+
+#[test]
+fn memory_cues_are_sorted_chronologically_and_mapped_to_color_ids() {
+    let input = AnlzTrackInput {
+        file_path: "/Dubs/Loop\0Track.aiff".into(),
+        duration_ms: 180_000,
+        beats: constant_bpm_beatgrid(128.0, 180_000, 0),
+        waveform_buckets: vec![[-0.5, 0.5]],
+        cues: vec![
+            CueEntry {
+                hot_cue_slot: None,
+                position_ms: 90_000,
+                kind: CueKind::Loop { end_ms: 98_000 },
+                color_rgb: Some([0x30, 0x5A, 0xFF]), // Blue -> color_id 7
+                comment: "Late\0Loop".into(),
+            },
+            CueEntry {
+                hot_cue_slot: None,
+                position_ms: 15_000,
+                kind: CueKind::Loop { end_ms: 23_000 },
+                color_rgb: Some([0xE6, 0x28, 0x28]), // Red -> color_id 2
+                comment: "Early Loop".into(),
+            },
+            CueEntry {
+                hot_cue_slot: None,
+                position_ms: 45_000,
+                kind: CueKind::Single,
+                color_rgb: Some([0x30, 0xD2, 0x6E]), // Green -> color_id 5
+                comment: "Mid\0Cue".into(),
+            },
+        ],
+    };
+
+    let files = build_anlz(&input).unwrap();
+    let dat = validate_anlz(&files.dat).unwrap();
+    let ext = validate_anlz(&files.ext).unwrap();
+
+    assert_eq!(dat.path.as_deref(), Some("/Dubs/LoopTrack.aiff"));
+    let dat_times: Vec<u32> = dat.pcob_cues.iter().map(|c| c.time_ms).collect();
+    assert_eq!(dat_times, vec![15_000, 45_000, 90_000]);
+
+    let ext_times: Vec<u32> = ext.pco2_cues.iter().map(|c| c.time_ms).collect();
+    assert_eq!(ext_times, vec![15_000, 45_000, 90_000]);
+    let color_ids: Vec<u8> = ext.pco2_cues.iter().map(|c| c.color_id).collect();
+    assert_eq!(color_ids, vec![2, 5, 7]);
+    assert_eq!(ext.pco2_cues[1].comment.as_deref(), Some("MidCue"));
+    assert_eq!(ext.pco2_cues[2].comment.as_deref(), Some("LateLoop"));
 }
 
 proptest! {

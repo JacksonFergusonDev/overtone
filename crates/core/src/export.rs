@@ -376,7 +376,9 @@ fn ffmpeg_args(job: &Job, ffmpeg_caps: &Caps, temp: &Path) -> Vec<OsString> {
     args.extend(["-map_metadata", tags_from].map(OsString::from));
     for (key, value) in &job.tags {
         args.push("-metadata".into());
-        args.push(format!("{key}={value}").into());
+        // Unix execve rejects NUL bytes in argv; strip any stray NULs from tags.
+        let clean = value.replace('\0', "");
+        args.push(format!("{key}={clean}").into());
     }
     let settings = match &job.mode {
         Mode::Encode(settings) => settings,

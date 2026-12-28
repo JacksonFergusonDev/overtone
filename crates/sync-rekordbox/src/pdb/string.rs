@@ -23,6 +23,30 @@ pub const LONG_UTF16LE_KIND: u8 = 0x90;
 /// Maximum encoded byte length that fits in a 16-bit DeviceSQL length field.
 pub const MAX_LONG_ENCODED_LEN: usize = u16::MAX as usize;
 
+/// Strips embedded NULs and control characters (replacing line breaks and tabs
+/// with spaces) and caps the result to at most `max_chars` Unicode scalar values
+/// on a valid UTF-8 boundary.
+pub fn sanitize_text(value: &str, max_chars: usize) -> String {
+    let mut out = String::with_capacity(value.len().min(max_chars.saturating_mul(4)));
+    let mut count = 0usize;
+    for ch in value.chars() {
+        if count >= max_chars {
+            break;
+        }
+        if ch == '\0' {
+            continue;
+        }
+        if ch == '\r' || ch == '\n' || ch == '\t' {
+            out.push(' ');
+            count += 1;
+        } else if !ch.is_control() {
+            out.push(ch);
+            count += 1;
+        }
+    }
+    out
+}
+
 /// Encodes `value` into a DeviceSQL string.
 ///
 /// Strings containing only ASCII characters up to 126 bytes use the compact

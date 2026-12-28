@@ -690,6 +690,10 @@ impl Planner<'_> {
     }
 }
 
+fn is_device_library_path(path: &str) -> bool {
+    folded(path).starts_with("pioneer/")
+}
+
 pub(super) fn prepare(
     library: &Library,
     profile: &UsbProfile,
@@ -770,21 +774,36 @@ pub(super) fn prepare(
             &planner.copies,
             &mut planner.selected,
         )?;
-        if dl_plan.entry.action.writes() {
-            planner
-                .staging_space
-                .account(dl_plan.estimated_pdb_bytes, dl_plan.pdb_previous_bytes);
+        for track in &dl_plan.tracks {
+            if track.dat.action.writes() {
+                planner
+                    .staging_space
+                    .account(track.dat.estimated_bytes, track.dat.previous_bytes);
+            }
+            if track.ext.action.writes() {
+                planner
+                    .staging_space
+                    .account(track.ext.estimated_bytes, track.ext.previous_bytes);
+            }
         }
         if dl_plan.estimated_anlz_bytes > 0 {
-            let previous_anlz: u64 = dl_plan
-                .tracks
-                .iter()
-                .map(|t| t.dat.previous_bytes + t.ext.previous_bytes)
-                .sum();
-            planner
-                .staging_space
-                .account(dl_plan.estimated_anlz_bytes, previous_anlz);
             planner.view.estimated_seconds += dl_plan.estimated_anlz_bytes.div_ceil(10_000_000);
+        }
+        if dl_plan.entry.action.writes() {
+            if dl_plan.pdb_expected.is_some() {
+                // Replacement temporarily keeps the previous export.pdb, a
+                // sibling backup copy, and the newly staged temp file.
+                planner.staging_space.account(
+                    dl_plan
+                        .pdb_previous_bytes
+                        .saturating_add(dl_plan.estimated_pdb_bytes),
+                    dl_plan.pdb_previous_bytes.saturating_mul(2),
+                );
+            } else {
+                planner
+                    .staging_space
+                    .account(dl_plan.estimated_pdb_bytes, 0);
+            }
         }
         planner.view.anlz_count = dl_plan.anlz_writes;
         planner.view.device_library = Some(dl_plan.entry.clone());
@@ -796,9 +815,41 @@ pub(super) fn prepare(
     planner.drive_limits();
     planner.view.retained = manifest
         .records
-        .keys()
-        .filter(|owner| !planner.selected.contains(*owner))
+        .iter()
+        .filter(|(owner, record)| {
+            !planner.selected.contains(*owner) && !is_device_library_path(&record.path)
+        })
         .count();
+    if profile.device_library && planner.view.retained > 0 {
+        planner.view.notes.push(
+            "PIONEER/rekordbox/export.pdb will only list tracks from this selection on CDJs. Export a parent vibe to keep multiple vibes browsable together."
+                .into(),
+        );
+        if let Some(entry) = planner.view.device_library.as_mut()
+            && entry.action != UsbAction::Conflict
+        {
+            if !entry.message.is_empty() {
+                entry.message.push(' ');
+            }
+            entry.message.push_str(
+                "Only this selection will appear in CDJ playlists; export a parent vibe to include multiple vibes together.",
+            );
+        }
+    } else if !profile.device_library
+        && manifest
+            .records
+            .values()
+            .any(|record| folded(&record.path) == "pioneer/rekordbox/export.pdb")
+        && observe(root, "PIONEER/rekordbox/export.pdb")
+            .ok()
+            .flatten()
+            .is_some()
+    {
+        planner.view.notes.push(
+            "An Overtone-managed PIONEER/rekordbox/export.pdb is still on this drive and will stay stale until you turn Write CDJ Device Library back on or remove PIONEER/."
+                .into(),
+        );
+    }
     let track_inputs: Vec<_> = planner
         .changes
         .iter()
@@ -807,9 +858,26 @@ pub(super) fn prepare(
     let playlist_input = playlist
         .as_ref()
         .map(|change| (&change.record, &change.expected));
-    let device_library_input = device_library
-        .as_ref()
-        .map(|dl| (&dl.pdb_record, &dl.pdb_expected, dl.anlz_writes));
+    let device_library_input = device_library.as_ref().map(|dl| {
+        let anlz_inputs: Vec<_> = dl
+            .tracks
+            .iter()
+            .map(|t| {
+                (
+                    &t.dat.record,
+                    &t.dat.expected,
+                    &t.ext.record,
+                    &t.ext.expected,
+                )
+            })
+            .collect();
+        (
+            &dl.pdb_record,
+            &dl.pdb_expected,
+            dl.anlz_writes,
+            anlz_inputs,
+        )
+    });
     planner.view.token = input_hash(&(
         &manifest.root_id,
         profile,
