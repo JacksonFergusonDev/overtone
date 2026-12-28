@@ -5022,6 +5022,7 @@ dependencies = [
  "overtone-sync-serato",
  "overtone-sync-traktor",
  "overtone-testkit",
+ "proptest",
  "rayon",
  "serde",
  "serde_json",
@@ -5075,6 +5076,7 @@ dependencies = [
  "blake3",
  "log",
  "overtone-model",
+ "proptest",
  "rusqlite",
  "rustix 1.1.6",
  "serde",
@@ -5170,6 +5172,7 @@ name = "overtone-sync-traktor"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "proptest",
  "quick-xml 0.42.0",
  "sysinfo",
  "tempfile",

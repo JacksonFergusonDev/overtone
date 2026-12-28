@@ -500,10 +500,14 @@ fn region(mp4: &Mp4Layout, items: &[Vec<u8>]) -> Result<Option<Region>, RawError
         let meta = mp4.meta.ok_or_else(|| RawError::new("ilst without meta"))?;
         let udta = mp4.udta.ok_or_else(|| RawError::new("meta without udta"))?;
         // Removing the last item undoes a `meta` atom Overtone added.
+        let meta_body = usize::try_from(meta.atom.body().start).unwrap_or(usize::MAX);
         let ours = items.is_empty()
+            && meta.atom.header == 8
             && meta.prefix == 4
+            && mp4.moov.get(meta_body..).and_then(|s| s.get(..4)) == Some(&[0; 4][..])
             && meta_kids.len() == 2
-            && mp4.moov[meta_kids[0].span()] == HDLR[..];
+            && mp4.moov[meta_kids[0].span()] == HDLR[..]
+            && &meta_kids[1].kind == b"ilst";
         if ours {
             let (kids, terminator) = children(&mp4.moov, udta.body(), true)?;
             let (range, parents) = if kids.len() == 1 && terminator == 0 {
@@ -753,8 +757,10 @@ fn is_new_meta(mp4: &Mp4Layout) -> Result<bool, RawError> {
         return Ok(true);
     };
     let kids = mp4.meta_children()?;
-    Ok(meta.prefix == 4
-        && mp4.moov[meta.atom.at() + 8..meta.atom.at() + 12] == [0; 4]
+    let body = usize::try_from(meta.atom.body().start).unwrap_or(usize::MAX);
+    Ok(meta.atom.header == 8
+        && meta.prefix == 4
+        && mp4.moov.get(body..).and_then(|s| s.get(..4)) == Some(&[0; 4][..])
         && kids.len() == 2
         && mp4.moov[kids[0].span()] == HDLR[..]
         && &kids[1].kind == b"ilst")
@@ -765,7 +771,7 @@ fn skeleton(mp4: &Mp4Layout, include_meta: bool) -> Result<Skeleton, RawError> {
         parts: Vec::new(),
         meta_padding: Vec::new(),
     };
-    collect(mp4, "moov", &mp4.moov_children()?, &mut out)?;
+    collect(mp4, "moov", &mp4.moov_children()?, &mut out, 0)?;
     if include_meta && let Some(meta) = mp4.meta {
         let start = usize::try_from(meta.atom.body().start).unwrap_or(usize::MAX);
         let prefix = usize::try_from(meta.prefix).unwrap_or(0);
@@ -785,12 +791,18 @@ fn skeleton(mp4: &Mp4Layout, include_meta: bool) -> Result<Skeleton, RawError> {
     Ok(out)
 }
 
+const MAX_COLLECT_DEPTH: usize = 32;
+
 fn collect(
     mp4: &Mp4Layout,
     path: &str,
     atoms: &[Atom],
     out: &mut Skeleton,
+    depth: usize,
 ) -> Result<(), RawError> {
+    if depth >= MAX_COLLECT_DEPTH {
+        return Err(RawError::new("its atoms are nested too deeply"));
+    }
     for atom in atoms {
         let name = format!("{path}/{}", String::from_utf8_lossy(&atom.kind));
         match &atom.kind {
@@ -798,7 +810,7 @@ fn collect(
                 out.parts
                     .push((name.clone(), atom.header.to_be_bytes().to_vec()));
                 let (kids, _) = children(&mp4.moov, atom.body(), false)?;
-                collect(mp4, &name, &kids, out)?;
+                collect(mp4, &name, &kids, out, depth + 1)?;
             }
             // Only the metadata atom inside it may change.
             b"udta" => {

@@ -134,8 +134,9 @@ pub fn parse_vorbis_comment(body: &[u8]) -> Result<VorbisComment, RawError> {
     let truncated = || RawError::new("the VORBIS_COMMENT block is truncated");
     let mut pos = 0usize;
     let mut take = |len: usize| -> Result<&[u8], RawError> {
-        let slice = body.get(pos..pos + len).ok_or_else(truncated)?;
-        pos += len;
+        let end = pos.checked_add(len).ok_or_else(truncated)?;
+        let slice = body.get(pos..end).ok_or_else(truncated)?;
+        pos = end;
         Ok(slice)
     };
     let read_len = |bytes: &[u8]| {

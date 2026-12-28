@@ -25,10 +25,12 @@ fn children(file: &mut File, start: u64, end: u64) -> io::Result<Vec<Atom>> {
         let mut header = 8;
         let mut size = u64::from(u32::from_be_bytes(short));
         if size == 1 {
+            if end - offset < 16 {
+                break;
+            }
             size = read_u64(file)?;
             header = 16;
-        }
-        if size == 0 {
+        } else if size == 0 {
             size = end - offset;
         }
         if size < header || size > end - offset {
@@ -71,15 +73,22 @@ pub(super) fn chapters(path: &Path) -> io::Result<Vec<SetChapter>> {
     {
         return Ok(chapters);
     }
-    let mut atoms = Vec::new();
+    let mut list = None;
     for atom in movie_atoms {
-        if &atom.kind == b"udta" {
-            atoms.extend(children(&mut file, atom.body, atom.end)?);
-        } else if &atom.kind == b"chpl" {
-            atoms.push(atom);
+        if &atom.kind == b"chpl" {
+            list = Some(atom);
+            break;
+        }
+        if &atom.kind == b"udta"
+            && let Some(found) = children(&mut file, atom.body, atom.end)?
+                .into_iter()
+                .find(|child| &child.kind == b"chpl")
+        {
+            list = Some(found);
+            break;
         }
     }
-    let Some(list) = atoms.into_iter().find(|atom| &atom.kind == b"chpl") else {
+    let Some(list) = list else {
         return Ok(Vec::new());
     };
     file.seek(SeekFrom::Start(list.body))?;
@@ -106,3 +115,6 @@ pub(super) fn chapters(path: &Path) -> io::Result<Vec<SetChapter>> {
 }
 
 mod quicktime;
+
+#[cfg(test)]
+mod proptests;

@@ -352,3 +352,134 @@ fn check_expansion(name: &str, file_bytes: u64, total_bytes: u64) -> Result<(), 
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use proptest::prelude::*;
+    use proptest::test_runner::FileFailurePersistence;
+    use tempfile::TempDir;
+    use zip::write::SimpleFileOptions;
+
+    use super::*;
+
+    fn config(default: u32) -> ProptestConfig {
+        let mut config = ProptestConfig::default();
+        if std::env::var_os("PROPTEST_CASES").is_none() {
+            config.cases = default;
+        }
+        config.failure_persistence = Some(Box::new(FileFailurePersistence::WithSource(
+            "proptest-regressions",
+        )));
+        config
+    }
+
+    fn write_zip(path: &Path, entries: &[(&str, &[u8])], symlinks: &[(&str, &str)]) {
+        let file = File::create(path).expect("create zip");
+        let mut zip = zip::ZipWriter::new(file);
+        for &(name, data) in entries {
+            zip.start_file(name, SimpleFileOptions::default())
+                .expect("start_file");
+            zip.write_all(data).expect("write_all");
+        }
+        for &(name, target) in symlinks {
+            zip.add_symlink(name, target, SimpleFileOptions::default())
+                .expect("add_symlink");
+        }
+        zip.finish().expect("finish zip");
+    }
+
+    #[test]
+    fn refuses_path_traversal_symlinks_hidden_and_special_zip_entries() {
+        let dir = TempDir::new().unwrap();
+        let archive = dir.path().join("evil.zip");
+        let long_name = format!("{}.mp3", "a".repeat(260));
+        write_zip(
+            &archive,
+            &[
+                ("../escape.mp3", b"bad"),
+                ("sub/../../escape.flac", b"bad"),
+                ("/abs/escape.wav", b"bad"),
+                ("C:\\drive\\escape.mp3", b"bad"),
+                ("sub\\..\\back.mp3", b"bad"),
+                (".hidden.mp3", b"bad"),
+                ("__MACOSX/._ghost.mp3", b"bad"),
+                ("ctrl\x07name.mp3", b"bad"),
+                (long_name.as_str(), b"bad"),
+                ("safe/good.mp3", b"audio-bytes"),
+            ],
+            &[("link.mp3", "/etc/passwd")],
+        );
+
+        let dest = dir.path().join("staged");
+        let extracted = extract_audio_entries(&archive, &dest, None, &mut |_| {}).unwrap();
+        assert_eq!(
+            extracted.entries.len(),
+            1,
+            "unexpected entries: {:?}",
+            extracted.entries
+        );
+        assert_eq!(extracted.entries[0].entry_name, "safe/good.mp3");
+        assert!(extracted.entries[0].path.starts_with(&dest));
+        assert_eq!(
+            fs::read(&extracted.entries[0].path).unwrap(),
+            b"audio-bytes"
+        );
+        assert!(!dir.path().join("escape.mp3").exists());
+        assert!(!dir.path().join("escape.flac").exists());
+    }
+
+    proptest! {
+        #![proptest_config(config(128))]
+
+        /// Arbitrary mutated or truncated ZIP archives never panic and never
+        /// extract any file outside `dest`.
+        #[test]
+        fn mutated_or_truncated_zip_never_panics_or_escapes(
+            flips in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..8),
+            cut in prop::option::of(any::<prop::sample::Index>()),
+        ) {
+            let dir = TempDir::new().unwrap();
+            let archive = dir.path().join("test.zip");
+            write_zip(
+                &archive,
+                &[
+                    ("track1.mp3", b"fake-mpeg-frame-data-1234567890"),
+                    ("nested/track2.flac", b"fLaC-fake-payload"),
+                ],
+                &[],
+            );
+            let mut bytes = fs::read(&archive).unwrap();
+            for (idx, val) in flips {
+                let at = idx.index(bytes.len());
+                bytes[at] ^= val | 1;
+            }
+            if let Some(cut) = cut {
+                bytes.truncate(cut.index(bytes.len()));
+            }
+            fs::write(&archive, &bytes).unwrap();
+
+            let dest = dir.path().join("out");
+            if let Ok(extracted) = extract_audio_entries(&archive, &dest, None, &mut |_| {}) {
+                for entry in &extracted.entries {
+                    prop_assert!(entry.path.starts_with(&dest), "escaped dest: {:?}", entry.path);
+                }
+            }
+        }
+
+        /// Arbitrary entry names passed to `audio_entry_name` never panic and
+        /// never accept traversal, absolute paths, colons, or control chars.
+        #[test]
+        fn audio_entry_name_rejects_all_unsafe_paths(name in ".*") {
+            if let Some((normalized, base)) = audio_entry_name(&name) {
+                prop_assert!(!normalized.starts_with('/'));
+                prop_assert!(!normalized.contains('\\'));
+                prop_assert!(!normalized.contains(':'));
+                prop_assert!(!normalized.chars().any(char::is_control));
+                prop_assert!(!normalized.split('/').any(|p| p.is_empty() || p == ".."));
+                prop_assert!(base.len() <= 255);
+            }
+        }
+    }
+}

@@ -88,10 +88,13 @@ pub fn parse_markers2(data: &[u8]) -> Result<Markers2, TagError> {
         let len = be_u32(after, 0)
             .ok_or_else(|| err(&format!("entry {name} is cut off before its length")))?
             as usize;
-        let body = after
-            .get(4..4 + len)
+        let end = 4usize
+            .checked_add(len)
             .ok_or_else(|| err(&format!("entry {name} claims {len} bytes but fewer remain")))?;
-        rest = &after[4 + len..];
+        let body = after
+            .get(4..end)
+            .ok_or_else(|| err(&format!("entry {name} claims {len} bytes but fewer remain")))?;
+        rest = &after[end..];
         apply_entry(&mut out, &name, body).map_err(|m| err(&format!("{name} entry: {m}")))?;
     }
     Ok(out)

@@ -163,6 +163,9 @@ fn read_samples(
     let file_len = file.metadata()?.len();
     for (index, &chunk_offset) in offsets.iter().enumerate() {
         let chunk = index + 1;
+        while runs.peek().is_some_and(|run| (run.first as usize) < chunk) {
+            let _ = runs.next();
+        }
         if runs.peek().is_some_and(|run| run.first as usize == chunk) {
             samples_per_chunk = runs.next().ok_or_else(bad_table)?.samples;
         }

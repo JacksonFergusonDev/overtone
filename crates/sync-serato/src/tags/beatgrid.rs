@@ -46,16 +46,19 @@ impl BeatGrid {
     /// The tempo of the first stretch: the terminal BPM for a single-marker
     /// grid, else computed from the first marker's beats and duration.
     pub fn first_bpm(&self) -> Option<f32> {
-        match (self.markers.first(), self.markers.get(1), &self.terminal) {
+        let bpm = match (self.markers.first(), self.markers.get(1), &self.terminal) {
             (Some(first), Some(second), _) if first.beats_to_next > 0 => {
-                Some(60.0 * first.beats_to_next as f32 / (second.position_s - first.position_s))
+                let dt = second.position_s - first.position_s;
+                (dt > 0.0).then(|| 60.0 * first.beats_to_next as f32 / dt)
             }
             (Some(first), None, Some(last)) if first.beats_to_next > 0 => {
-                Some(60.0 * first.beats_to_next as f32 / (last.position_s - first.position_s))
+                let dt = last.position_s - first.position_s;
+                (dt > 0.0).then(|| 60.0 * first.beats_to_next as f32 / dt)
             }
             (None, _, Some(last)) => Some(last.bpm),
             _ => None,
-        }
+        }?;
+        (bpm.is_finite() && bpm > 0.0).then_some(bpm)
     }
 
     /// The number of markers, terminal included.

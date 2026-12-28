@@ -1,0 +1,1 @@
+- **Tag writing and DJ sync** now guard against deeply nested MP4 atom trees, handle 64-bit and non-zero-flag MP4 `meta` atoms during tag removal and restore, ignore invalid or non-finite Serato BeatGrid and Rekordbox XML BPM values, validate Rekordbox URI percent-escapes strictly, and parse Traktor `collection.nml` attributes with proper quote handling.
