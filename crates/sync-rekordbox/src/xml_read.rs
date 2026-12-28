@@ -85,7 +85,7 @@ fn track_from(
         kind: text(attrs, "Kind"),
         size_bytes: parse_num(attrs, "Size"),
         total_time_s: parse_num(attrs, "TotalTime"),
-        average_bpm: parse_num(attrs, "AverageBpm"),
+        average_bpm: parse_num::<f64>(attrs, "AverageBpm").filter(|v| v.is_finite()),
         tonality: text(attrs, "Tonality"),
         bit_rate_kbps: parse_num(attrs, "BitRate"),
         sample_rate_hz: parse_num(attrs, "SampleRate"),

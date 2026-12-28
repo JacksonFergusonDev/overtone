@@ -210,8 +210,9 @@ fn geob_frames(tag: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
         let size = if major == 4 {
             synchsafe(body.get(..4).ok_or("truncated extended header")?).map(|s| s as usize)
         } else {
-            body.get(..4)
-                .map(|b| 4 + u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize)
+            body.get(..4).and_then(|b| {
+                4usize.checked_add(u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize)
+            })
         };
         pos = size.ok_or("invalid extended header")?;
     }
@@ -226,7 +227,14 @@ fn geob_frames(tag: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
         let size = if major == 4 {
             // Some v2.4 writers use plain sizes; take whichever fits.
             match synchsafe(&raw_size) {
-                Some(s) if pos + 10 + s as usize <= body.len() => s as usize,
+                Some(s)
+                    if pos
+                        .checked_add(10)
+                        .and_then(|p| p.checked_add(s as usize))
+                        .is_some_and(|e| e <= body.len()) =>
+                {
+                    s as usize
+                }
                 _ => plain,
             }
         } else {
@@ -425,23 +433,35 @@ fn from_flac(file: &mut File, len: u64) -> Result<RawTags, SeratoError> {
 /// `(key, value)` for each `key=value` entry, stopping quietly at truncation.
 fn vorbis_entries(body: &[u8]) -> Vec<(String, &[u8])> {
     let read_len = |at: usize| {
-        body.get(at..at + 4)
-            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
+        let end = at.checked_add(4)?;
+        let b = body.get(at..end)?;
+        Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
     };
     let mut out = Vec::new();
     let Some(vendor) = read_len(0) else {
         return out;
     };
-    let Some(count) = read_len(4 + vendor) else {
+    let Some(count_at) = 4usize.checked_add(vendor) else {
         return out;
     };
-    let mut pos = 8 + vendor;
+    let Some(count) = read_len(count_at) else {
+        return out;
+    };
+    let Some(mut pos) = count_at.checked_add(4) else {
+        return out;
+    };
     for _ in 0..count {
         let Some(len) = read_len(pos) else { break };
-        let Some(entry) = body.get(pos + 4..).and_then(|b| b.get(..len)) else {
+        let Some(entry_start) = pos.checked_add(4) else {
             break;
         };
-        pos += 4 + len;
+        let Some(entry_end) = entry_start.checked_add(len) else {
+            break;
+        };
+        let Some(entry) = body.get(entry_start..entry_end) else {
+            break;
+        };
+        pos = entry_end;
         if let Some(eq) = entry.iter().position(|b| *b == b'=') {
             out.push((
                 String::from_utf8_lossy(&entry[..eq]).into_owned(),

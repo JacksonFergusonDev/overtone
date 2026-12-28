@@ -118,21 +118,38 @@ fn show(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// The byte range of attribute `name`'s value inside a raw tag.
+/// The byte range of attribute `name`'s value inside a raw start tag,
+/// scanning attribute tokens properly so decoy `name="..."` text inside
+/// another attribute's quoted value is never matched.
 fn attr_value_span(tag: &[u8], name: &[u8]) -> Option<Range<usize>> {
-    let mut from = 0;
-    while let Some(found) = find(&tag[from..], name) {
-        let start = from + found;
-        from = start + 1;
-        if start == 0 || !tag[start - 1].is_ascii_whitespace() {
-            continue;
+    // Skip `<` and the element name.
+    let mut i = usize::from(tag.first() == Some(&b'<'));
+    while tag
+        .get(i)
+        .is_some_and(|&b| !b.is_ascii_whitespace() && b != b'/' && b != b'>')
+    {
+        i += 1;
+    }
+    while i < tag.len() {
+        while tag.get(i).is_some_and(u8::is_ascii_whitespace) {
+            i += 1;
         }
-        let mut i = start + name.len();
+        if matches!(tag.get(i), None | Some(b'/' | b'>')) {
+            return None;
+        }
+        let key_start = i;
+        while tag
+            .get(i)
+            .is_some_and(|&b| !b.is_ascii_whitespace() && b != b'=' && b != b'/' && b != b'>')
+        {
+            i += 1;
+        }
+        let key = &tag[key_start..i];
         while tag.get(i).is_some_and(u8::is_ascii_whitespace) {
             i += 1;
         }
         if tag.get(i) != Some(&b'=') {
-            continue;
+            return None;
         }
         i += 1;
         while tag.get(i).is_some_and(u8::is_ascii_whitespace) {
@@ -144,13 +161,13 @@ fn attr_value_span(tag: &[u8], name: &[u8]) -> Option<Range<usize>> {
         }
         let value_start = i + 1;
         let len = tag[value_start..].iter().position(|&b| b == quote)?;
-        return Some(value_start..value_start + len);
+        let value_end = value_start + len;
+        if key == name {
+            return Some(value_start..value_end);
+        }
+        i = value_end + 1;
     }
     None
-}
-
-fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|w| w == needle)
 }
 
 fn newline_after(bytes: &[u8], at: usize) -> usize {

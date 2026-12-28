@@ -21,6 +21,10 @@ pub const MAX_MOOV_BYTES: u64 = 256 << 20;
 /// exhaust memory.
 const MAX_SIBLINGS: usize = 1 << 16;
 
+/// Deepest nested container chain accepted inside `moov`, so crafted files
+/// with thousands of nested `udta` boxes cannot overflow the stack.
+const MAX_DEPTH: usize = 32;
+
 /// The `mean` of the freeform (`----`) items Overtone reads and writes.
 pub const ITUNES_MEAN: &[u8] = b"com.apple.iTunes";
 
@@ -407,7 +411,7 @@ fn walk_moov(layout: &mut Mp4Layout) -> Result<(), RawError> {
             b"trak" => walk_trak(layout, atom)?,
             b"udta" => {
                 layout.udta.get_or_insert(atom);
-                refuse_nested_item_locations(&layout.moov, atom)?;
+                refuse_nested_item_locations(&layout.moov, atom, 0)?;
                 let (kids, _) = children(&layout.moov, atom.body(), true)?;
                 metas.extend(
                     kids.into_iter()
@@ -502,12 +506,15 @@ fn item(buf: &[u8], atom: Atom) -> Result<Item, RawError> {
 
 /// Refuses `iloc` in any `meta` atom directly under `parent`, or under a
 /// `udta` there.
-fn refuse_nested_item_locations(buf: &[u8], parent: Atom) -> Result<(), RawError> {
+fn refuse_nested_item_locations(buf: &[u8], parent: Atom, depth: usize) -> Result<(), RawError> {
+    if depth >= MAX_DEPTH {
+        return Err(RawError::new("its atoms are nested too deeply"));
+    }
     let (kids, _) = children(buf, parent.body(), true)?;
     for kid in kids {
         match &kid.kind {
             b"meta" => refuse_item_locations(buf, kid)?,
-            b"udta" => refuse_nested_item_locations(buf, kid)?,
+            b"udta" => refuse_nested_item_locations(buf, kid, depth + 1)?,
             _ => {}
         }
     }
@@ -515,7 +522,7 @@ fn refuse_nested_item_locations(buf: &[u8], parent: Atom) -> Result<(), RawError
 }
 
 fn walk_trak(layout: &mut Mp4Layout, trak: Atom) -> Result<(), RawError> {
-    refuse_nested_item_locations(&layout.moov, trak)?;
+    refuse_nested_item_locations(&layout.moov, trak, 0)?;
     let mut level = vec![trak];
     for kind in [b"mdia", b"minf", b"stbl"] {
         let mut next = Vec::new();

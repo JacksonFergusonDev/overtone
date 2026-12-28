@@ -297,7 +297,12 @@ fn meaning(format: Format, entry: &Entry) -> Vec<u8> {
         Format::Mp4 => {
             // The type and value of each `data` atom inside the item.
             let mut said = Vec::new();
-            let mut rest = entry.bytes.get(8..).unwrap_or_default();
+            let header = if entry.bytes.get(..4) == Some(&[0, 0, 0, 1][..]) {
+                16
+            } else {
+                8
+            };
+            let mut rest = entry.bytes.get(header..).unwrap_or_default();
             while let Some(size) = rest.get(..4) {
                 let size = u32::from_be_bytes([size[0], size[1], size[2], size[3]]) as usize;
                 let Some(atom) = rest.get(..size).filter(|a| a.len() >= 8) else {
