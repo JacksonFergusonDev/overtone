@@ -569,6 +569,111 @@ fn mp4_nonzero_meta_flags_does_not_fail_verification_when_clearing_last_item() {
 }
 
 #[test]
+fn mp4_64bit_largesize_meta_ilst_item_and_data_write_clear_and_restore() {
+    fn atom64(kind: [u8; 4], body: &[u8]) -> Vec<u8> {
+        let len = (body.len() + 16) as u64;
+        let mut out = Vec::with_capacity(body.len() + 16);
+        out.extend_from_slice(&1u32.to_be_bytes());
+        out.extend_from_slice(&kind);
+        out.extend_from_slice(&len.to_be_bytes());
+        out.extend_from_slice(body);
+        out
+    }
+
+    let dir = TempDir::new().unwrap();
+    // 1. 64-bit `largesize` `meta`, `ilst`, and `©cmt` item (with standard
+    // 32-bit `data`, which lofty 0.25.5 reads): full write, byte-exact
+    // restore, and clearing the last item while preserving the 64-bit `meta`.
+    let mut spec = common::m4a::M4a {
+        udta: None,
+        top_padding: None,
+        ..common::m4a::M4a::default()
+    };
+    let data32 = common::m4a::data(1, b"old 64-bit comment");
+    let item64 = atom64(*b"\xa9cmt", &data32);
+    let ilst64 = atom64(*b"ilst", &item64);
+    let hdlr = b"\0\0\0\x21hdlr\0\0\0\0\0\0\0\0mdirappl\0\0\0\0\0\0\0\0\0";
+    let meta_body = [&[0u8; 4][..], &hdlr[..], &ilst64].concat();
+    let meta64 = atom64(*b"meta", &meta_body);
+    spec.udta = Some(common::m4a::Udta {
+        meta: None,
+        others: meta64,
+        terminator: false,
+    });
+    let original = spec.build();
+    let path = dir.path().join("wide64.m4a");
+    fs::write(&path, &original).unwrap();
+
+    let orig_hash = hash_payload(&path).unwrap().hash;
+    assert_eq!(
+        read_metadata(&path).unwrap().tags.comment.as_deref(),
+        Some("old 64-bit comment")
+    );
+
+    // Capture -> overwrite comment -> verify -> restore original 64-bit item.
+    let captured = capture_fields(&path, &[F::Comment]).expect("capture 64-bit comment");
+    write_comment(&roots(), &path, Some("new comment")).expect("write comment");
+    assert_eq!(
+        read_metadata(&path).unwrap().tags.comment.as_deref(),
+        Some("new comment")
+    );
+    assert_eq!(hash_payload(&path).unwrap().hash, orig_hash);
+
+    let originals = common::recorded(&path, &captured);
+    let restored = restore_originals(&roots(), &path, &originals).expect("restore 64-bit item");
+    assert!(restored.kept.is_empty(), "kept: {:?}", restored.kept);
+    assert!(
+        restored.by_value.is_empty(),
+        "by_value: {:?}",
+        restored.by_value
+    );
+    assert_eq!(
+        read_metadata(&path).unwrap().tags.comment.as_deref(),
+        Some("old 64-bit comment")
+    );
+    assert_eq!(fs::read(&path).unwrap(), original, "exact byte restore");
+
+    // Clearing the only item under a 64-bit `meta` atom must preserve the
+    // 64-bit `meta` atom rather than deleting it and failing verification.
+    write_comment(&roots(), &path, None).expect("clear comment under 64-bit meta");
+    assert_eq!(read_metadata(&path).unwrap().tags.comment, None);
+    let layout = raw::inspect(&path, Container::Mp4)
+        .expect("inspect")
+        .mp4
+        .expect("mp4");
+    assert_eq!(layout.meta.expect("64-bit meta preserved").atom.header, 16);
+    assert_eq!(hash_payload(&path).unwrap().hash, orig_hash);
+
+    // 2. A 64-bit `largesize` `data` child atom: Overtone's own MP4 walker
+    // parses it cleanly, while lofty 0.25.5 cannot decode 64-bit `data` atoms,
+    // so `write_comment` must refuse cleanly without touching the file.
+    let data_body = [&1u32.to_be_bytes()[..], &[0u8; 4], b"wide data"].concat();
+    let data64 = atom64(*b"data", &data_body);
+    let item_with_data64 = atom64(*b"\xa9cmt", &data64);
+    let ilst_data64 = atom64(*b"ilst", &item_with_data64);
+    let meta_data64 = atom64(*b"meta", &[&[0u8; 4][..], &hdlr[..], &ilst_data64].concat());
+    let spec_data64 = common::m4a::M4a {
+        udta: Some(common::m4a::Udta {
+            meta: None,
+            others: meta_data64,
+            terminator: false,
+        }),
+        top_padding: None,
+        ..common::m4a::M4a::default()
+    };
+    let bytes_data64 = spec_data64.build();
+    let path_data64 = dir.path().join("wide_data64.m4a");
+    fs::write(&path_data64, &bytes_data64).unwrap();
+    let walked = raw::inspect(&path_data64, Container::Mp4)
+        .expect("raw walker handles 64-bit data atom")
+        .mp4
+        .expect("mp4");
+    assert_eq!(walked.comment().as_deref(), Some("wide data"));
+    assert!(write_comment(&roots(), &path_data64, Some("x")).is_err());
+    assert_eq!(fs::read(&path_data64).unwrap(), bytes_data64);
+}
+
+#[test]
 fn id3v2_numeric_genre_code_mismatch_is_caught_by_reread_leaving_file_untouched() {
     let dir = TempDir::new().unwrap();
     let mut bytes = common::id3_tag(3, &[("TIT2", 0, b"\x00Track".to_vec())], 64);
@@ -723,17 +828,23 @@ fn real_world_apfs_clone_write_and_restore_campaign() {
         };
         let orig_tags = read_metadata(&clone).expect("read_metadata").tags;
 
-        if write_fields(&roots(), &clone, &edits).is_err()
-            || write_comment(&roots(), &clone, Some("#overtone-campaign")).is_err()
-        {
-            // Even if write_comment failed after write_fields succeeded, try restoring;
-            // if write_fields itself refused, file must be untouched.
+        if write_fields(&roots(), &clone, &edits).is_err() {
+            assert_eq!(
+                sha256(&clone),
+                orig_sha,
+                "refused write_fields mutated file ({norm_ext} #{index})"
+            );
+            counts.refused_and_untouched += 1;
+            let _ = fs::remove_file(&clone);
+            continue;
+        }
+        if write_comment(&roots(), &clone, Some("#overtone-campaign")).is_err() {
             let originals = common::recorded(&clone, &captured);
             let _ = restore_originals(&roots(), &clone, &originals);
             assert_eq!(
                 hash_payload(&clone).expect("payload").hash,
                 orig_payload,
-                "payload hash changed on refused file"
+                "payload hash changed on refused write_comment ({norm_ext} #{index})"
             );
             counts.refused_and_untouched += 1;
             let _ = fs::remove_file(&clone);

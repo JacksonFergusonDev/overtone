@@ -255,6 +255,31 @@ proptest! {
         prop_assert_eq!(session.utc_offset, Some(utc_offset));
         prop_assert_eq!(session.device.as_deref(), Some("DDJ-FLX10"));
         prop_assert_eq!(session.entries.len(), distinct.len());
+
+        // Entries are returned sorted by `loaded_at`; match each expected
+        // entry in that same order and verify all decoded fields (including
+        // the deduplicated `"Updated Title"` when `duplicate_first` is true).
+        let mut expected = distinct.clone();
+        expected.sort_by_key(|e| e.loaded_at);
+        for (got, want) in session.entries.iter().zip(&expected) {
+            prop_assert_eq!(got.loaded_at, i64::from(want.loaded_at));
+            prop_assert_eq!(
+                got.released_at,
+                Some(i64::from(want.loaded_at + want.duration))
+            );
+            prop_assert_eq!(got.path.as_deref(), Some(want.path.as_str()));
+            prop_assert_eq!(
+                got.title.as_deref(),
+                Some(want.title.trim()).filter(|t| !t.is_empty())
+            );
+            prop_assert_eq!(
+                got.artist.as_deref(),
+                Some(want.artist.trim()).filter(|t| !t.is_empty())
+            );
+            prop_assert_eq!(got.bpm, Some(f64::from(want.bpm)));
+            prop_assert_eq!(got.deck, Some(i64::from(want.deck)));
+            prop_assert_eq!(got.marked_played, want.played);
+        }
     }
 }
 
@@ -479,6 +504,20 @@ proptest! {
         prop_assert_eq!(parsed.cues.len(), cues.len());
         prop_assert_eq!(parsed.loops.len(), loops.len());
         prop_assert_eq!(parsed.track_color, Some(Rgb(color.0, color.1, color.2)));
+        for (slot, (got, &(pos, r, g, b))) in parsed.cues.iter().zip(&cues).enumerate() {
+            prop_assert_eq!(usize::from(got.index), slot);
+            prop_assert_eq!(got.position_ms, pos);
+            prop_assert_eq!(got.color, Rgb(r, g, b));
+        }
+        for (slot, (got, &(start, end, r, g, b, locked))) in
+            parsed.loops.iter().zip(&loops).enumerate()
+        {
+            prop_assert_eq!(usize::from(got.index), slot);
+            prop_assert_eq!(got.start_ms, start);
+            prop_assert_eq!(got.end_ms, end);
+            prop_assert_eq!(got.color, Rgb(r, g, b));
+            prop_assert_eq!(got.locked, locked);
+        }
     }
 
     /// Generated `Serato Markers2` tags with every base64 flavour (padded,

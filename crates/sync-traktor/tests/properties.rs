@@ -45,10 +45,15 @@ fn xml_text() -> impl Strategy<Value = String> {
 }
 
 fn track_path_components() -> impl Strategy<Value = Vec<String>> {
-    prop::collection::vec("[a-zA-Z0-9 _.:é-]{1,12}", 1..5)
-        .prop_filter("normal non-dot path components", |parts| {
-            parts.iter().all(|p| p != "." && p != "..")
-        })
+    // Windows treats `<letter>:` as a drive prefix in `PathBuf::push`, so only
+    // include colons in path components on Unix.
+    #[cfg(unix)]
+    let pattern = "[a-zA-Z0-9 _.:é-]{1,12}";
+    #[cfg(not(unix))]
+    let pattern = "[a-zA-Z0-9 _.é-]{1,12}";
+    prop::collection::vec(pattern, 1..5).prop_filter("normal non-dot path components", |parts| {
+        parts.iter().all(|p| p != "." && p != "..")
+    })
 }
 
 fn playlist_tree(keys: Vec<String>, depth: u32) -> BoxedStrategy<PlaylistNode> {
@@ -320,6 +325,7 @@ proptest! {
 
     /// Unix absolute paths with colons, spaces, Unicode, and external volumes
     /// round-trip through `location_for` -> `path_from_key`.
+    #[cfg(unix)]
     #[test]
     fn traktor_track_keys_round_trip(
         external in any::<bool>(),

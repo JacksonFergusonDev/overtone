@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use overtone_library::{BackupPolicy, BackupReason, Library, OrganizationKind, ScannedTrack};
 use overtone_model::{
@@ -238,8 +239,63 @@ fn failed_bulk_transaction_discards_pending_snapshot_and_keeps_earlier_snapshot(
     assert_eq!(lib.backup_status().unwrap().snapshots, vec![original]);
 }
 
+fn sample_exported_archive() -> &'static [u8] {
+    static ARCHIVE: OnceLock<Vec<u8>> = OnceLock::new();
+    ARCHIVE.get_or_init(|| {
+        let dir = TempDir::new().expect("seed dir");
+        let (source, ids) = seed_library(&dir, "source.sqlite");
+        let v = source.create_vibe(&"House/Deep".parse().unwrap()).unwrap();
+        source.assign_vibe(&[ids[0], ids[1]], v.id).unwrap();
+        source
+            .set_user_field(ids[0], MetadataField::Title, Some("Seed Title"))
+            .unwrap();
+        let archive = dir.path().join("seed.overtone-backup");
+        source.export_archive(&archive).unwrap();
+        fs::read(&archive).unwrap()
+    })
+}
+
 proptest! {
     #![proptest_config(config(48))]
+
+    /// Bit-flipping or truncating a real exported `.overtone-backup` SQLite
+    /// archive exercises B-tree/header/schema corruption paths: it must never
+    /// panic, never publish a partial restored file, and never corrupt an
+    /// empty library on failed import.
+    #[test]
+    fn corrupted_or_truncated_exported_archive_never_panics_or_corrupts(
+        flips in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..8),
+        cut in prop::option::of(any::<prop::sample::Index>()),
+    ) {
+        let mut bytes = sample_exported_archive().to_vec();
+        for (idx, val) in flips {
+            let at = idx.index(bytes.len());
+            bytes[at] ^= val | 1;
+        }
+        if let Some(cut) = cut {
+            bytes.truncate(cut.index(bytes.len()));
+        }
+        let dir = TempDir::new().unwrap();
+        let mutated = dir.path().join("mutated.overtone-backup");
+        fs::write(&mutated, &bytes).unwrap();
+        let dest = dir.path().join("restored.sqlite");
+
+        let verified = Library::verify_archive(&mutated).is_ok();
+        if verified {
+            // If a flip hit unused free space and SQLite integrity/schema
+            // checks still pass, restoring must produce an intact database.
+            Library::restore_archive_to(&mutated, &dest).expect("verified archive restores");
+            check_db_integrity(&dest);
+        } else {
+            prop_assert!(Library::restore_archive_to(&mutated, &dest).is_err());
+            prop_assert!(!dest.exists());
+            let empty_path = dir.path().join("empty.sqlite");
+            let empty = Library::open(&empty_path).unwrap();
+            prop_assert!(empty.import_archive(&mutated).is_err());
+            prop_assert!(empty.vibes().unwrap().is_empty());
+            check_db_integrity(&empty_path);
+        }
+    }
 
     /// Arbitrary or bit-flipped/truncated SQLite archives never panic during
     /// `verify_archive`, `restore_archive_to`, or `import_archive`, never

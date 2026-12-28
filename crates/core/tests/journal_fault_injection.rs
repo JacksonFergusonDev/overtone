@@ -322,6 +322,13 @@ fn db_logical_state(path: &Path) -> Vec<(String, Vec<String>)> {
         fixture::credential_row(&copy).expect("cred"),
         Some(fixture::CREDENTIAL_SECRET.to_owned())
     );
+    assert_eq!(
+        db.my_tags_named(fixture::WAL_ONLY_TAG)
+            .expect("wal tag")
+            .len(),
+        1,
+        "WAL-only user tag was lost"
+    );
     let tags = db.overtone_tags().expect("overtone_tags");
     let ids: Vec<String> = tags.iter().map(|t| t.id.clone()).collect();
     let mut assigned = db.tag_assignments(&ids).expect("assignments");
@@ -393,6 +400,13 @@ fn every_phase_crash_recovers_cleanly_without_temp_files_and_restores_exact_orig
                 rolled_back += 1;
             } else {
                 rolled_forward += 1;
+                if target == Target::RekordboxDb {
+                    assert!(
+                        !h.data.join("master.db-wal").exists()
+                            && !h.data.join("master.db-shm").exists(),
+                        "rolled-forward master.db left stale WAL/SHM sidecars after crash at {at}"
+                    );
+                }
                 // When rolled forward, restoring the backup puts back the
                 // exact pre-sync state (byte-for-byte for Serato/XML/Traktor;
                 // verified row/integrity state for master.db).
@@ -531,8 +545,6 @@ fn missing_or_corrupted_staged_copy_reports_needs_decision_without_touching_live
 fn structurally_unsound_and_future_version_journals_are_rejected_without_touching_files() {
     let h = Harness::new(Target::Serato);
     let live_before = snapshot_tree(&h.data);
-    let jdir = h.folders.journal.join("20261228-000000");
-    fs::create_dir_all(&jdir).unwrap();
 
     let bad_journals = [
         // Truncated JSON
@@ -550,7 +562,6 @@ fn structurally_unsound_and_future_version_journals_are_rejected_without_touchin
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("journal.json"), payload).unwrap();
     }
-    let _ = fs::remove_dir_all(&jdir);
 
     let listed = interrupted_writes_with(&h.library, &h.folders, None).expect("list");
     assert_eq!(listed.len(), bad_journals.len());
@@ -579,29 +590,48 @@ fn structurally_unsound_and_future_version_journals_are_rejected_without_touchin
     assert_eq!(snapshot_tree(&h.data), live_before);
 }
 
+/// Precomputed post-journal, pre-swap crash point and clean before/after
+/// snapshots for `Target::RekordboxXml`.
+fn xml_post_journal_crash_point() -> &'static (usize, Snapshot, Snapshot) {
+    static INFO: OnceLock<(usize, Snapshot, Snapshot)> = OnceLock::new();
+    INFO.get_or_init(|| {
+        let (before, after, points) = measure_before_after_and_points(Target::RekordboxXml);
+        for at in 0..points {
+            let h = Harness::new(Target::RekordboxXml);
+            let _ = run(at, Fault::Crash, || h.sync());
+            let has_journal = h
+                .journal_folders()
+                .into_iter()
+                .any(|d| d.join("journal.json").is_file());
+            if has_journal && snapshot_tree(&h.data) == before {
+                return (at, before, after);
+            }
+        }
+        panic!("never found a post-journal pre-swap crash point for RekordboxXml");
+    })
+}
+
 proptest! {
     #![proptest_config(config(64))]
 
     /// Arbitrary byte flips or truncations on a live `journal.json` never
-    /// panic during `interrupted_writes_with` or `recover_with`, and never
-    /// leave the live DJ target corrupted.
+    /// panic during `interrupted_writes_with` or `recover_with`, and leave
+    /// the live DJ target byte-identical to either `live_before` or `live_after`.
     #[test]
     fn mutated_or_truncated_journal_json_never_panics_or_corrupts(
         flips in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..6),
         cut in prop::option::of(any::<prop::sample::Index>()),
     ) {
+        let &(crash_at, ref live_before, ref live_after) = xml_post_journal_crash_point();
         let h = Harness::new(Target::RekordboxXml);
-        let live_before = snapshot_tree(&h.data);
-        // Crash right after journal.json is written.
-        let mut journal_path = None;
-        for at in 0..20 {
-            let _ = run(at, Fault::Crash, || h.sync());
-            if let Some(dir) = h.journal_folders().into_iter().find(|d| d.join("journal.json").is_file()) {
-                journal_path = Some(dir.join("journal.json"));
-                break;
-            }
-        }
-        let journal_path = journal_path.expect("journal created");
+        prop_assert!(matches!(run(crash_at, Fault::Crash, || h.sync()), Run::Crashed));
+        let journal_path = h
+            .journal_folders()
+            .into_iter()
+            .find(|d| d.join("journal.json").is_file())
+            .expect("journal created")
+            .join("journal.json");
+
         let mut bytes = fs::read(&journal_path).unwrap();
         for (idx, val) in flips {
             let at = idx.index(bytes.len());
@@ -621,12 +651,10 @@ proptest! {
             None,
         );
         prop_assert!(res.is_ok(), "recover errored unexpectedly: {res:?}");
-        // Live XML must still be valid XML (either before or after, never garbage).
-        let xml = fs::read_to_string(&h.path).unwrap();
+        let now = snapshot_tree(&h.data);
         prop_assert!(
-            overtone_sync_rekordbox::parse_xml(&xml).is_ok(),
-            "live XML corrupted after mutated journal recovery"
+            now == *live_before || now == *live_after,
+            "live XML left in unexpected state after mutated journal recovery"
         );
-        let _ = live_before;
     }
 }

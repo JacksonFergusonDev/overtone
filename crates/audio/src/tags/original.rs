@@ -298,29 +298,36 @@ fn meaning(format: Format, entry: &Entry) -> Vec<u8> {
             // The type and value of each `data` atom inside the item.
             let mut said = Vec::new();
             let header = if entry.bytes.get(..4) == Some(&[0, 0, 0, 1][..]) {
-                16
+                16u64
             } else {
-                8
+                8u64
             };
-            let mut rest = entry.bytes.get(header..).unwrap_or_default();
-            while let Some(size) = rest.get(..4) {
-                let size = u32::from_be_bytes([size[0], size[1], size[2], size[3]]) as usize;
-                let Some(atom) = rest.get(..size).filter(|a| a.len() >= 8) else {
-                    break;
-                };
-                if atom[4..8] == *b"data" && atom.len() >= 16 {
-                    let (kind, value) = (&atom[8..12], &atom[16..]);
-                    said.extend_from_slice(kind);
-                    // A big-endian integer may be stored at any width; text
-                    // may or may not be terminated.
-                    if kind == 21u32.to_be_bytes() {
-                        let from = value.iter().position(|b| *b != 0);
-                        said.extend_from_slice(&value[from.unwrap_or(value.len())..]);
-                    } else {
-                        said.extend(trimmed(value));
+            let end = entry.bytes.len() as u64;
+            if header <= end
+                && let Ok((kids, _)) = super::raw::mp4::children(&entry.bytes, header..end, false)
+            {
+                for kid in kids {
+                    if &kid.kind != b"data" {
+                        continue;
+                    }
+                    let body_range = kid.body();
+                    let body_start = usize::try_from(body_range.start).unwrap_or(usize::MAX);
+                    let body_end = usize::try_from(body_range.end).unwrap_or(usize::MAX);
+                    if let Some(body) = entry.bytes.get(body_start..body_end)
+                        && body.len() >= 8
+                    {
+                        let (kind, value) = (&body[..4], &body[8..]);
+                        said.extend_from_slice(kind);
+                        // A big-endian integer may be stored at any width; text
+                        // may or may not be terminated.
+                        if kind == 21u32.to_be_bytes() {
+                            let from = value.iter().position(|b| *b != 0);
+                            said.extend_from_slice(&value[from.unwrap_or(value.len())..]);
+                        } else {
+                            said.extend(trimmed(value));
+                        }
                     }
                 }
-                rest = &rest[size..];
             }
             if said.is_empty() {
                 entry.bytes.clone()
@@ -966,5 +973,45 @@ mod tests {
         assert!(same(&[0, 174], &[174]));
         assert!(!same(&[1, 0], &[1]), "256 isn't 1");
         assert!(!same(&[0, 174], &[0, 175]));
+    }
+
+    #[test]
+    fn mp4_meaning_compares_64bit_largesize_item_and_data_children() {
+        let atom32 = |kind: &[u8; 4], body: &[u8]| {
+            let size = u32::try_from(body.len() + 8).expect("small");
+            [&size.to_be_bytes()[..], &kind[..], body].concat()
+        };
+        let atom64 = |kind: &[u8; 4], body: &[u8]| {
+            let size = (body.len() + 16) as u64;
+            [
+                &1u32.to_be_bytes()[..],
+                &kind[..],
+                &size.to_be_bytes(),
+                body,
+            ]
+            .concat()
+        };
+        let payload = [&1u32.to_be_bytes()[..], &[0; 4], b"hello"].concat();
+        let plain = [Entry {
+            at: 0,
+            id: String::new(),
+            flags: 0,
+            bytes: atom32(b"\xa9cmt", &atom32(b"data", &payload)),
+        }];
+        let wide = [Entry {
+            at: 0,
+            id: String::new(),
+            flags: 0,
+            bytes: atom64(b"\xa9cmt", &atom64(b"data", &payload)),
+        }];
+        let other_payload = [&1u32.to_be_bytes()[..], &[0; 4], b"world"].concat();
+        let wide_other = [Entry {
+            at: 0,
+            id: String::new(),
+            flags: 0,
+            bytes: atom64(b"\xa9cmt", &atom64(b"data", &other_payload)),
+        }];
+        assert!(same_value(Format::Mp4, &plain, &wide));
+        assert!(!same_value(Format::Mp4, &plain, &wide_other));
     }
 }

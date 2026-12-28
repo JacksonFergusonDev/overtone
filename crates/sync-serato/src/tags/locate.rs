@@ -217,7 +217,7 @@ fn geob_frames(tag: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
         pos = size.ok_or("invalid extended header")?;
     }
     let mut out = Vec::new();
-    while pos + 10 <= body.len() {
+    while body.len().saturating_sub(pos) >= 10 {
         let id = &body[pos..pos + 4];
         if id[0] == 0 {
             break; // padding

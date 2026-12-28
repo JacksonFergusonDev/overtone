@@ -502,8 +502,9 @@ fn region(mp4: &Mp4Layout, items: &[Vec<u8>]) -> Result<Option<Region>, RawError
         // Removing the last item undoes a `meta` atom Overtone added.
         let meta_body = usize::try_from(meta.atom.body().start).unwrap_or(usize::MAX);
         let ours = items.is_empty()
+            && meta.atom.header == 8
             && meta.prefix == 4
-            && mp4.moov.get(meta_body..meta_body + 4) == Some(&[0; 4][..])
+            && mp4.moov.get(meta_body..).and_then(|s| s.get(..4)) == Some(&[0; 4][..])
             && meta_kids.len() == 2
             && mp4.moov[meta_kids[0].span()] == HDLR[..]
             && &meta_kids[1].kind == b"ilst";
@@ -757,8 +758,9 @@ fn is_new_meta(mp4: &Mp4Layout) -> Result<bool, RawError> {
     };
     let kids = mp4.meta_children()?;
     let body = usize::try_from(meta.atom.body().start).unwrap_or(usize::MAX);
-    Ok(meta.prefix == 4
-        && mp4.moov.get(body..body + 4) == Some(&[0; 4][..])
+    Ok(meta.atom.header == 8
+        && meta.prefix == 4
+        && mp4.moov.get(body..).and_then(|s| s.get(..4)) == Some(&[0; 4][..])
         && kids.len() == 2
         && mp4.moov[kids[0].span()] == HDLR[..]
         && &kids[1].kind == b"ilst")

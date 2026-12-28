@@ -329,3 +329,98 @@ fn largesize_zero_and_truncated_largesize_do_not_misparse() {
     let file = atom(*b"moov", &bad64);
     assert!(run_chapters(&file).unwrap().is_empty());
 }
+
+#[test]
+fn quicktime_stsc_skips_invalid_zero_and_duplicate_first_chunk() {
+    // Build a 2-chunk QuickTime chapter track whose `stsc` table starts with
+    // an invalid `first = 0` entry and repeats `first = 1`, followed by a
+    // valid `first = 2` entry. Both chunks must still decode cleanly.
+    let ftyp = atom(*b"ftyp", b"M4A \0\0\0\0M4A isom");
+    let mut payload = Vec::new();
+    for title in ["Intro", "Drop"] {
+        let len = u16::try_from(title.len()).unwrap();
+        payload.extend_from_slice(&len.to_be_bytes());
+        payload.extend_from_slice(title.as_bytes());
+    }
+    let chunk1_off = u32::try_from(ftyp.len() + 8).unwrap();
+    let chunk2_off = chunk1_off + 2 + 5;
+    let mdat = atom(*b"mdat", &payload);
+
+    let chap = atom(*b"chap", &2u32.to_be_bytes());
+    let tref = atom(*b"tref", &chap);
+    let mut tkhd1 = vec![0u8; 20];
+    tkhd1[12..16].copy_from_slice(&1u32.to_be_bytes());
+    let trak1 = atom(*b"trak", &[atom(*b"tkhd", &tkhd1), tref].concat());
+
+    let mut tkhd2 = vec![0u8; 20];
+    tkhd2[12..16].copy_from_slice(&2u32.to_be_bytes());
+    let mut mdhd = vec![0u8; 20];
+    mdhd[12..16].copy_from_slice(&1000u32.to_be_bytes());
+
+    let stts = full_atom(
+        *b"stts",
+        0,
+        &[
+            2u32.to_be_bytes(),
+            1u32.to_be_bytes(),
+            5000u32.to_be_bytes(),
+            1u32.to_be_bytes(),
+            5000u32.to_be_bytes(),
+        ]
+        .concat(),
+    );
+    // 4 stsc entries: invalid first=0, valid first=1, duplicate first=1, valid first=2.
+    let stsc = full_atom(
+        *b"stsc",
+        0,
+        &[
+            4u32.to_be_bytes(),
+            0u32.to_be_bytes(),
+            99u32.to_be_bytes(),
+            1u32.to_be_bytes(),
+            1u32.to_be_bytes(),
+            1u32.to_be_bytes(),
+            1u32.to_be_bytes(),
+            1u32.to_be_bytes(),
+            50u32.to_be_bytes(),
+            1u32.to_be_bytes(),
+            2u32.to_be_bytes(),
+            1u32.to_be_bytes(),
+            1u32.to_be_bytes(),
+        ]
+        .concat(),
+    );
+    let stco = full_atom(
+        *b"stco",
+        0,
+        &[
+            2u32.to_be_bytes(),
+            chunk1_off.to_be_bytes(),
+            chunk2_off.to_be_bytes(),
+        ]
+        .concat(),
+    );
+    let stsz = full_atom(
+        *b"stsz",
+        0,
+        &[
+            0u32.to_be_bytes(),
+            2u32.to_be_bytes(),
+            7u32.to_be_bytes(),
+            6u32.to_be_bytes(),
+        ]
+        .concat(),
+    );
+    let stbl = atom(*b"stbl", &[stts, stsc, stco, stsz].concat());
+    let minf = atom(*b"minf", &stbl);
+    let mdia = atom(*b"mdia", &[atom(*b"mdhd", &mdhd), minf].concat());
+    let trak2 = atom(*b"trak", &[atom(*b"tkhd", &tkhd2), mdia].concat());
+    let moov = atom(*b"moov", &[trak1, trak2].concat());
+
+    let parsed = run_chapters(&[ftyp, mdat, moov].concat()).expect("stsc recovers");
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(parsed[0].title, "Intro");
+    assert!((parsed[0].start_sec - 0.0).abs() < 1e-6);
+    assert_eq!(parsed[1].title, "Drop");
+    assert!((parsed[1].start_sec - 5.0).abs() < 1e-6);
+}

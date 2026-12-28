@@ -262,15 +262,18 @@ fn percent_encoding_rejects_sign_prefix_and_bad_hex() {
 }
 
 #[test]
-fn non_finite_bpm_in_rekordbox_xml_is_ignored() {
+fn non_finite_and_non_positive_bpm_in_rekordbox_xml_is_ignored() {
     let xml = r#"<DJ_PLAYLISTS Version="1.0.0">
-        <COLLECTION Entries="2">
+        <COLLECTION Entries="4">
             <TRACK TrackID="1" AverageBpm="NaN" Location="file://localhost/a.mp3"/>
             <TRACK TrackID="2" AverageBpm="inf" Location="file://localhost/b.mp3"/>
+            <TRACK TrackID="3" AverageBpm="0.00" Location="file://localhost/c.mp3"/>
+            <TRACK TrackID="4" AverageBpm="-120.0" Location="file://localhost/d.mp3"/>
         </COLLECTION>
         <PLAYLISTS><NODE Type="0" Name="ROOT" Count="0"/></PLAYLISTS>
     </DJ_PLAYLISTS>"#;
     let doc = parse_xml(xml).expect("parses");
-    assert_eq!(doc.tracks[0].average_bpm, None);
-    assert_eq!(doc.tracks[1].average_bpm, None);
+    for track in &doc.tracks {
+        assert_eq!(track.average_bpm, None, "track {}", track.track_id);
+    }
 }
