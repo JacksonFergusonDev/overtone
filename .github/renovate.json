@@ -13,19 +13,57 @@
   },
   "packageRules": [
     {
-      "description": "Group Android library updates into one PR.",
+      "description": "Group routine Android Gradle updates into one PR.",
       "matchManagers": [
         "gradle"
-      ],
-      "matchPackageNames": [
-        "androidx.**",
-        "com.google.android.material:**"
       ],
       "matchUpdateTypes": [
         "minor",
         "patch"
       ],
       "groupName": "android-libraries"
+    },
+    {
+      "description": "Group routine frontend dependency, dev tooling, and packageManager updates into one PR, keeping Tauri updates separate.",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchDepTypes": [
+        "dependencies",
+        "devDependencies",
+        "packageManager"
+      ],
+      "matchPackageNames": [
+        "!@tauri-apps/*"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "frontend-dependencies"
+    },
+    {
+      "description": "Group routine GitHub Actions and pre-commit hook updates, keeping repository linters and shared CI infrastructure separate.",
+      "matchManagers": [
+        "github-actions",
+        "pre-commit"
+      ],
+      "matchPackageNames": [
+        "!JacksonFergusonDev/ci-cd-release-infrastructure",
+        "!JacksonFergusonDev/ci-cd-release-infrastructure/**",
+        "!ghcr.io/zizmorcore/zizmor",
+        "!rhysd/actionlint",
+        "!rvben/rumdl",
+        "!rvben/rumdl-pre-commit",
+        "!zizmorcore/zizmor-pre-commit"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest"
+      ],
+      "groupName": "ci-and-hooks"
     },
     {
       "description": "Group Python dev tooling updates verified by CI into one PR.",
