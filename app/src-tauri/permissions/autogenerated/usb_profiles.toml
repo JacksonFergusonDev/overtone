@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-usb-profiles"
+description = "Enables the usb_profiles command without any pre-configured scope."
+commands.allow = ["usb_profiles"]
+
+[[permission]]
+identifier = "deny-usb-profiles"
+description = "Denies the usb_profiles command without any pre-configured scope."
+commands.deny = ["usb_profiles"]

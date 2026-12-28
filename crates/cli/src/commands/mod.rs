@@ -13,6 +13,7 @@ pub mod scan;
 pub mod sync;
 pub mod tag;
 pub mod tracks;
+pub mod usb;
 pub mod vibes;
 
 use overtone_core::CoreError;

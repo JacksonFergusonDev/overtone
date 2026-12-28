@@ -1,6 +1,6 @@
 import { screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { PlayerExportPlan, PlayerProfile } from "../lib/types";
+import type { PlayerExportPlan, PlayerProfile, UsbProfile } from "../lib/types";
 import { backend, resetBackend } from "../test/backendMock";
 import { renderApp, resetStores } from "../test/render";
 
@@ -148,5 +148,101 @@ describe("USB stick export", () => {
       "This drive is formatted as exFAT.",
     );
     expect(within(usb).getByRole("button", { name: "Export" })).toBeDisabled();
+  });
+
+  it("previews the saved profile selection and submits the checked plan", async () => {
+    const profile: UsbProfile = {
+      name: "Booth",
+      folder: "/Volumes/USB/Set",
+      players: ["cdj-2000nxs"],
+      recursive: true,
+      layout: "vibe_folders",
+      playlist: true,
+    };
+    const { user, usb } = await openUsbCard();
+    backend.usbProfiles.mockResolvedValue([profile]);
+    backend.previewUsbExport.mockResolvedValue({
+      folder: profile.folder,
+      volume: null,
+      entries: [
+        {
+          track_id: 1,
+          source: "/music/Alpha.flac",
+          path: "Dubs/Deep/Alpha.aiff",
+          action: "add",
+          message: "",
+        },
+        {
+          track_id: 2,
+          source: "/music/Missing.flac",
+          path: null,
+          action: "missing",
+          message: "The source file is missing.",
+        },
+      ],
+      playlist: {
+        track_id: null,
+        source: "Dubs",
+        path: "Dubs.m3u8",
+        action: "add",
+        message: "",
+      },
+      problems: [],
+      notes: [],
+      retained: 0,
+      estimated_bytes: 12e6,
+      estimated_seconds: 4,
+      token: "reviewed-plan",
+    });
+    backend.runUsbExport.mockResolvedValue({
+      tracks: { exported: [], failures: [], skipped: [], cancelled: true },
+      unchanged: 0,
+      playlist_written: false,
+      playlist_error: null,
+    });
+    await user.click(within(usb).getByRole("button", { name: "Use profile" }));
+    await within(usb).findByRole("option", { name: "Booth" });
+    await user.selectOptions(
+      within(usb).getByRole("combobox", { name: "Saved USB profile" }),
+      "Booth",
+    );
+    await user.selectOptions(
+      within(usb).getByRole("combobox", { name: "Vibe for profile export" }),
+      "1",
+    );
+    const check = within(usb).getByRole("button", { name: "Check changes" });
+    const exportButton = within(usb).getByRole("button", {
+      name: "Export changes",
+    });
+    await user.click(check);
+
+    const selection = { vibe_id: 1, track_ids: [] };
+    expect(backend.previewUsbExport).toHaveBeenCalledWith(profile, selection);
+    expect(await within(usb).findByText("Dubs/Deep/Alpha.aiff")).toBeVisible();
+    expect(within(usb).getByText("Dubs.m3u8")).toBeVisible();
+    expect(within(usb).getByText("Missing.flac")).toBeVisible();
+    expect(exportButton).toBeEnabled();
+
+    await user.click(
+      within(usb).getByRole("checkbox", { name: "Include nested vibes" }),
+    );
+    expect(exportButton).toBeDisabled();
+    await user.click(
+      within(usb).getByRole("checkbox", { name: "Include nested vibes" }),
+    );
+    await user.click(check);
+    await user.click(exportButton);
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Export" }));
+
+    expect(backend.runUsbExport).toHaveBeenCalledWith(
+      profile,
+      selection,
+      "reviewed-plan",
+      expect.any(Function),
+    );
+    expect(
+      await within(usb).findByText("Check again to resume the export."),
+    ).toBeVisible();
   });
 });

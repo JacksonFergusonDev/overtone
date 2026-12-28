@@ -1,0 +1,1 @@
+- **USB export** can save your drive and player settings, preview changes, and resume interrupted exports. Profile exports skip unchanged copies, include nested vibes, and can write an M3U8 playlist.

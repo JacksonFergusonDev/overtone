@@ -17,7 +17,7 @@ use overtone_core::CoreError;
 
 use crate::commands::{
     apple, audit, check, convert, duplicates, export, history, key_bpm, meta, repair, roots, scan,
-    sync, tag, tracks, vibes,
+    sync, tag, tracks, usb, vibes,
 };
 use crate::output::Output;
 
@@ -87,6 +87,9 @@ enum Command {
     /// Write copies of tracks in another format (CDJ-safe AIFF, AAC, MP3,
     /// FLAC, WAV) into a folder. Originals are only read.
     Export(export::ExportArgs),
+    /// Update USB drives using saved destinations, players, and layouts.
+    #[command(subcommand)]
+    Usb(usb::UsbCommand),
     /// Import key and BPM from Serato, Traktor, and Rekordbox libraries,
     /// for tracks whose files don't carry them. DJ app libraries are only
     /// read.
@@ -153,6 +156,7 @@ fn run(cli: &Cli, out: &Output) -> Result<(), CoreError> {
         Command::Vibe(command) => vibes::run(&mut library, command, out),
         Command::Convert(args) => convert::run(&library, args, out),
         Command::Export(args) => export::run(&library, args, out),
+        Command::Usb(command) => usb::run(&library, command, out),
         Command::Repair(args) => repair::run(&mut library, args, out),
         Command::KeyBpm(args) => key_bpm::run(&mut library, args, out),
         Command::History(command) => history::run(&library, command, out),

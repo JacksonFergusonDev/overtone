@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-run-usb-export"
+description = "Enables the run_usb_export command without any pre-configured scope."
+commands.allow = ["run_usb_export"]
+
+[[permission]]
+identifier = "deny-run-usb-export"
+description = "Denies the run_usb_export command without any pre-configured scope."
+commands.deny = ["run_usb_export"]

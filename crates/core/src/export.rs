@@ -34,7 +34,9 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::CoreError;
 use crate::audit::DEFAULT_AUDIT_THREADS;
-use crate::players::{self, Player, PlayerAction, PlayerExportPlan};
+use crate::players::{self, PlannedTrack, Player, PlayerAction, PlayerExportPlan};
+
+pub mod usb;
 
 /// What to export to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS, Deserialize)]
@@ -154,7 +156,7 @@ pub struct ExportProgress {
 }
 
 /// How a job makes its copy.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 enum Mode {
     Encode(ExportSettings),
     /// The audio stream copied unchanged into the same container, with
@@ -580,26 +582,39 @@ fn export_planned(
     let mut jobs = Vec::new();
     let mut skipped = Vec::new();
     for planned in &plan.tracks {
-        let mode = match &planned.action {
-            PlayerAction::Skip => {
-                skipped.push(ExportFailure {
-                    track_id: planned.track_id,
-                    message: planned.reasons.join(" "),
-                });
-                continue;
-            }
-            PlayerAction::Convert { settings } => Mode::Encode(settings.clone()),
-            PlayerAction::Copy => {
-                let format = library.track(planned.track_id)?.properties.format;
-                match format.filter(|f| copy_container(*f).is_some()) {
-                    Some(format) => Mode::Copy(format),
-                    None => Mode::Encode(ExportSettings::cdj()),
-                }
-            }
+        let Some(mode) = player_mode(library, planned)? else {
+            skipped.push(ExportFailure {
+                track_id: planned.track_id,
+                message: planned.reasons.join(" "),
+            });
+            continue;
         };
         jobs.push(job(library, planned.track_id, dir, mode, true, &mut taken)?);
     }
     run_jobs(&ffmpeg, &jobs, dir, options, on_progress, skipped)
+}
+
+fn player_mode(library: &Library, planned: &PlannedTrack) -> Result<Option<Mode>, CoreError> {
+    Ok(match &planned.action {
+        PlayerAction::Skip => None,
+        PlayerAction::Convert { settings } => Some(Mode::Encode(settings.clone())),
+        PlayerAction::Copy => {
+            let format = library.track(planned.track_id)?.properties.format;
+            Some(match format.filter(|f| copy_container(*f).is_some()) {
+                Some(format) => Mode::Copy(format),
+                None => Mode::Encode(ExportSettings::cdj()),
+            })
+        }
+    })
+}
+
+impl Mode {
+    fn container_and_extension(&self) -> (AudioFormat, &'static str) {
+        match self {
+            Self::Encode(settings) => (settings.format.decoded_as(), settings.format.extension()),
+            Self::Copy(format) => (*format, copy_container(*format).map_or("wav", |(_, e)| e)),
+        }
+    }
 }
 
 fn job(
@@ -612,14 +627,23 @@ fn job(
 ) -> Result<Job, CoreError> {
     let track = library.track(id)?;
     let source = PathBuf::from(&track.path);
-    let (container, extension) = match &mode {
-        Mode::Encode(settings) => (settings.format.decoded_as(), settings.format.extension()),
-        Mode::Copy(format) => (*format, copy_container(*format).map_or("wav", |(_, e)| e)),
-    };
+    let (_, extension) = mode.container_and_extension();
+    let dest = destination(dir, &source, extension, portable, taken);
+    job_at(library, &track, dest, mode)
+}
+
+fn job_at(
+    library: &Library,
+    track: &overtone_model::Track,
+    dest: PathBuf,
+    mode: Mode,
+) -> Result<Job, CoreError> {
+    let id = track.id;
+    let (container, _) = mode.container_and_extension();
     Ok(Job {
         track: id,
-        dest: destination(dir, &source, extension, portable, taken),
-        source,
+        dest,
+        source: PathBuf::from(&track.path),
         source_rate: track.properties.sample_rate_hz,
         source_bits: track.properties.bit_depth,
         source_lossy: !matches!(
@@ -635,6 +659,35 @@ fn job(
         m4a_tags: m4a_tags(library, id, container)?,
         mode,
     })
+}
+
+impl Caps {
+    fn detect(ffmpeg: &Ffmpeg) -> Result<Self, CoreError> {
+        Ok(Self {
+            aac_at: ffmpeg.has_encoder("aac_at")?,
+            soxr: ffmpeg.has_soxr()?,
+        })
+    }
+}
+
+fn render(
+    ffmpeg: &Ffmpeg,
+    caps: &Caps,
+    job: &Job,
+    temp: &Path,
+    cancel: &AtomicBool,
+) -> Result<(), FsError> {
+    let roots = ProtectedRoots::global();
+    roots.check(temp)?;
+    let args = ffmpeg_args(job, caps, temp);
+    ffmpeg
+        .job(&job.source, args)
+        .run(cancel, |_| {})
+        .map_err(|e| failed(&job.source, e.to_string()))?;
+    if !job.m4a_tags.is_empty() {
+        write_fields(roots, temp, &job.m4a_tags).map_err(|e| failed(&job.source, e.to_string()))?;
+    }
+    verify(job, temp).map_err(|e| failed(&job.source, e))
 }
 
 fn run_jobs(
@@ -654,10 +707,7 @@ fn run_jobs(
             message: "this ffmpeg has no MP3 encoder (libmp3lame)".into(),
         }));
     }
-    let caps = Caps {
-        aac_at: ffmpeg.has_encoder("aac_at")?,
-        soxr: ffmpeg.has_soxr()?,
-    };
+    let caps = Caps::detect(ffmpeg)?;
     let roots = ProtectedRoots::global();
     let total = u32::try_from(jobs.len()).unwrap_or(u32::MAX);
     let done = std::sync::atomic::AtomicU32::new(0);
@@ -682,16 +732,7 @@ fn run_jobs(
                     return None;
                 }
                 let outcome = overtone_fs::create_new_via_temp(roots, &job.dest, |temp| {
-                    let args = ffmpeg_args(job, &caps, temp);
-                    ffmpeg
-                        .job(&job.source, args)
-                        .run(&AtomicBool::new(false), |_| {})
-                        .map_err(|e| failed(&job.source, e.to_string()))?;
-                    if !job.m4a_tags.is_empty() {
-                        write_fields(roots, temp, &job.m4a_tags)
-                            .map_err(|e| failed(&job.source, e.to_string()))?;
-                    }
-                    verify(job, temp).map_err(|e| failed(&job.source, e))
+                    render(ffmpeg, &caps, job, temp, &AtomicBool::new(false))
                 });
                 let n = done.fetch_add(1, Ordering::Relaxed) + 1;
                 on_progress(ExportProgress {

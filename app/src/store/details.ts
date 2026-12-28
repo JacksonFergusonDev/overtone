@@ -12,6 +12,8 @@ import type {
   Track,
   TrackDetails,
   TrackId,
+  UsbProfile,
+  UsbSelection,
 } from "../lib/types";
 import { confirmAction } from "./confirm";
 import { useJobs } from "./jobs";
@@ -250,6 +252,18 @@ export const runPlayerExport = (
       backend.exportForPlayers(trackIds, folder, players, onProgress),
     (r) =>
       `Exported ${plural(r.exported.length, "track")}${r.skipped.length ? `, ${r.skipped.length} left out` : ""}${r.failures.length ? `, ${r.failures.length} failed` : ""}`,
+  );
+
+export const runUsbExport = (
+  profile: UsbProfile,
+  selection: UsbSelection,
+  token: string,
+) =>
+  run(
+    "export",
+    (onProgress) => backend.runUsbExport(profile, selection, token, onProgress),
+    (r) =>
+      `${r.tracks.cancelled ? "Export paused after writing" : "Exported"} ${plural(r.tracks.exported.length, "copy", "copies")}, ${r.unchanged} unchanged${r.playlist_written ? ", playlist written" : ""}${r.tracks.failures.length ? `, ${r.tracks.failures.length} failed` : ""}`,
   );
 
 export const runConvert = (trackIds: TrackId[] | null) =>
