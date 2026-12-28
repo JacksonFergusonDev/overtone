@@ -318,10 +318,7 @@ impl GridCapture {
         }
         let count = segments.len() as u32;
         if sample_rate > MAX_NATIVE_RATE_HZ {
-            let mut best = FrameGridCheck::Searched {
-                segments: count,
-                strongest: None,
-            };
+            let mut best = FrameGridCheck::NotRun;
             for &target in resample::resample_targets(sample_rate) {
                 let converted = resample::convert(&segments, sample_rate, target);
                 if converted.len() < MIN_SEGMENTS as usize {
@@ -340,9 +337,7 @@ impl GridCapture {
                 if candidate.found().is_some() {
                     return candidate;
                 }
-                if best.found().is_none() {
-                    best = candidate;
-                }
+                best = stronger_searched(best, candidate);
             }
             return best;
         }
@@ -636,11 +631,49 @@ fn search_excluding(
     })
 }
 
+/// Keeps whichever `Searched` check carries the stronger sub-threshold
+/// candidate, preferring any `Searched` result over `NotRun`.
+fn stronger_searched(a: FrameGridCheck, b: FrameGridCheck) -> FrameGridCheck {
+    match (&a, &b) {
+        (FrameGridCheck::NotRun, _) => b,
+        (
+            FrameGridCheck::Searched {
+                strongest: Some(ga),
+                ..
+            },
+            FrameGridCheck::Searched {
+                strongest: Some(gb),
+                ..
+            },
+        ) => {
+            if ga
+                .hits
+                .cmp(&gb.hits)
+                .then(ga.zero_share.total_cmp(&gb.zero_share))
+                .is_ge()
+            {
+                a
+            } else {
+                b
+            }
+        }
+        (_, FrameGridCheck::NotRun)
+        | (
+            FrameGridCheck::Searched {
+                strongest: Some(_), ..
+            },
+            _,
+        ) => a,
+        _ => b,
+    }
+}
+
 /// Standard deviation of a share `p` measured over `n` coefficients, with
-/// `p` floored at one coefficient.
+/// `p` clamped inside `(0, 1)` by one coefficient at each end so `p == 0`
+/// and `p == 1` never produce a zero standard deviation.
 fn binomial_sd(p: f32, n: usize) -> f32 {
-    let n = n.max(1) as f32;
-    let p = p.max(1.0 / n);
+    let n = n.max(2) as f32;
+    let p = p.clamp(1.0 / n, 1.0 - 1.0 / n);
     (p * (1.0 - p) / n).sqrt()
 }
 
@@ -899,5 +932,35 @@ mod tests {
             capture.finish_lossy(AudioFormat::Mp3, 44_100, Some(128)),
             FrameGridCheck::NotRun
         );
+    }
+
+    #[test]
+    fn unsupported_hires_rate_returns_not_run() {
+        let mut capture = GridCapture::for_rate(64_000);
+        capture.push(&vec![0.1; 64_000 * 30]);
+        assert_eq!(capture.finish(64_000), FrameGridCheck::NotRun);
+    }
+
+    #[test]
+    fn short_hires_clip_without_enough_downsampled_segments_returns_not_run() {
+        // Enough samples for 4 audible 8,192-sample heads at 96 kHz, but each
+        // segment is far shorter than CAPTURE_LEN_HIRES (20,000), so
+        // downsampling yields zero usable segments.
+        let mut capture = GridCapture::for_rate(96_000);
+        for i in 0..4 {
+            capture.done.push(Segment {
+                start: i * 100_000,
+                samples: vec![0.1; SEGMENT_LEN],
+            });
+        }
+        assert_eq!(capture.finish(96_000), FrameGridCheck::NotRun);
+    }
+
+    #[test]
+    fn binomial_sd_is_positive_at_extremes() {
+        assert!(binomial_sd(0.0, 100) > 0.0);
+        assert!(binomial_sd(1.0, 100) > 0.0);
+        assert!(binomial_sd(1.0, 1) > 0.0);
+        assert!(binomial_sd(0.0, 0) > 0.0);
     }
 }

@@ -95,7 +95,7 @@ use super::spectrum::{FLOOR_DB, Summary};
 // | HIRES_UPSAMPLE_WARNING_DROP | 14 dB      | Smaller Nyquist drop onto empty/flat floor: Warning         |
 // | LOSSY_SUSPECT_MARGIN_HZ     | 1500 Hz    | Wall this far under the bitrate's expected cutoff: upscaled |
 // | LOSSY_WARNING_MARGIN_HZ     | 700 Hz     | Wall this far under it: Warning                             |
-// | LAME_EXPECTED_CAP_HZ        | 19.5 kHz   | Cap when raising expected cutoff from verified LAME lowpass |
+// | LAME_EXPECTED_CAP_HZ        | 19.6 kHz   | Cap when raising expected cutoff from verified LAME lowpass |
 // | OPUS_LOSSY_MIN_STEP_DB      | 12 dB      | 20 kHz step onto flat floor in 48 kHz lossy (15.5+ Suspect) |
 // | ROLLOFF_REF_DROP_DB         | 28 dB      | Pre-wall rolloff protecting genuinely low-passed lossy      |
 
@@ -785,15 +785,16 @@ impl Grid {
 
     /// Scans below a high-bitrate lossy file's outer lowpass wall (`end >= 19 kHz`)
     /// for an inner encoder's cliff onto a flat shelf (such as a 192 kbps MP3
-    /// at 18.6 kHz re-encoded to 320 kbps MP3 at 20.1 kHz).
-    fn reencode_step_above_shelf(&self, end: f32) -> Option<f32> {
+    /// at 18.6 kHz re-encoded to 320 kbps MP3 at 20.1 kHz). Returns
+    /// `(cutoff_hz, step_drop_db, step_steepness_db_per_oct)`.
+    fn reencode_step_above_shelf(&self, end: f32) -> Option<(f32, f32, f32)> {
         let floor = self.mean(end + 250.0, (end + 1000.0).min(self.top_hz))?;
         let lo = (end - REENCODE_SHELF_MAX_HZ).max(SCAN_MIN_HZ);
         let hi = (end - REENCODE_SHELF_MIN_HZ).min(REENCODE_STEP_MAX_HZ);
         if lo > hi {
             return None;
         }
-        let mut best: Option<(f32, f32, f32, f32)> = None;
+        let mut best: Option<(f32, f32, f32, f32, f32)> = None;
         let mut s = (lo / GRID_HZ).ceil() * GRID_HZ;
         while s <= hi {
             let hit = (|| {
@@ -811,12 +812,12 @@ impl Grid {
                     && music - shelf_max >= REENCODE_SHELF_PEAK_BELOW_DB
                     && shelf - floor >= REENCODE_SHELF_OVER_FLOOR_DB
                     && std_dev(shelf_vals) <= REENCODE_SHELF_MAX_SPREAD_DB)
-                    .then_some((fall, upper, lower))
+                    .then_some((fall, upper, lower, music - shelf))
             })();
             match hit {
-                Some((fall, upper, lower)) => {
-                    if best.is_none_or(|(_, best_fall, _, _)| fall > best_fall) {
-                        best = Some((s, fall, upper, lower));
+                Some((fall, upper, lower, drop_db)) => {
+                    if best.is_none_or(|(_, best_fall, _, _, _)| fall > best_fall) {
+                        best = Some((s, fall, upper, lower, drop_db));
                     }
                 }
                 None if best.is_some() => break,
@@ -824,7 +825,7 @@ impl Grid {
             }
             s += GRID_HZ;
         }
-        let (peak, _, upper, lower) = best?;
+        let (peak, _, upper, lower, drop_db) = best?;
         let mid = f32::midpoint(upper, lower);
         let mut cutoff = peak;
         if self.at(cutoff) >= mid {
@@ -836,7 +837,9 @@ impl Grid {
                 cutoff -= GRID_HZ;
             }
         }
-        Some(cutoff)
+        let octaves = ((cutoff + 250.0) / (cutoff - 250.0)).log2();
+        let steepness = (upper - lower) / octaves;
+        Some((cutoff, drop_db, steepness))
     }
 
     /// True when the spectrum has already rolled off steeply before `cutoff_hz`,
@@ -1073,8 +1076,10 @@ pub(crate) fn judge(summary: &Summary, context: &Context) -> Judgement {
         } else {
             None
         }
-    } else {
+    } else if context.sample_rate < HIRES_MIN_RATE_HZ {
         grid.opus_edge()
+    } else {
+        None
     };
     let mut features = SpectralFeatures {
         reference_db: Grid::median_of(grid.smooth.get(grid.range(1000.0, 8000.0)))
@@ -1542,9 +1547,17 @@ fn judge_lossy(grid: &Grid, features: &mut SpectralFeatures, context: &Context) 
     if kbps >= REENCODE_MIN_BITRATE_KBPS
         && let Some(wall) = features.wall.as_mut()
         && wall.cutoff_hz >= REENCODE_OUTER_MIN_HZ
-        && let Some(step) = grid.reencode_step_above_shelf(wall.shelf_end_hz)
+        && let Some((step_cutoff, step_drop_db, step_steepness)) =
+            grid.reencode_step_above_shelf(wall.shelf_end_hz)
     {
-        wall.cutoff_hz = step;
+        wall.cutoff_hz = step_cutoff;
+        wall.drop_db = step_drop_db;
+        wall.steepness_db_per_oct = step_steepness;
+        wall.kind = if step_steepness >= HARD_STEEPNESS_DB_PER_OCT {
+            WallKind::Hard
+        } else {
+            WallKind::Soft
+        };
         reencode_inner_step = true;
     }
     if let Some(wall) = features.wall {
@@ -2287,6 +2300,11 @@ mod tests {
         );
         let cutoff = res.cutoff_hz.expect("cutoff");
         assert!((cutoff - 18_400.0).abs() <= 150.0, "{res:?}");
+        let wall = res.features.wall.expect("wall");
+        assert!(
+            (wall.drop_db - 16.0).abs() <= 2.0,
+            "inner step drop should be ~16 dB, not outer wall: {wall:?}"
+        );
     }
 
     #[test]
@@ -2401,5 +2419,45 @@ mod tests {
             },
         );
         assert_eq!(res.verdict, QualityVerdict::Suspect, "{res:?}");
+    }
+
+    #[test]
+    fn hires_88_2_and_192_khz_upsamples_and_genuine_masters_are_judged_and_skip_opus_edge() {
+        for rate in [88_200, 192_000] {
+            let ctx = Context {
+                format: AudioFormat::Flac,
+                sample_rate: rate,
+                bitrate_kbps: None,
+                frame_grid: FrameGridCheck::NotRun,
+                lame_lowpass_hz: None,
+            };
+            // CD-rate audio upsampled onto flat ultrasonic splatter with a
+            // 20 kHz step: must be Suspect and must NOT expose opus_edge.
+            let upsampled = summary_at(
+                rate,
+                |f| if f < 20_000.0 { -55.0 } else { -80.0 },
+                |f| if f < 20_000.0 { -45.0 } else { -70.0 },
+            );
+            let res_up = judge(&upsampled, &ctx);
+            assert_eq!(
+                res_up.verdict,
+                QualityVerdict::Suspect,
+                "{rate}: {res_up:?}"
+            );
+            assert!(
+                res_up.features.opus_edge.is_none(),
+                "hi-res {rate} Hz must not populate opus_edge: {res_up:?}"
+            );
+
+            // Genuine hi-res master with real ultrasonic rolloff passes.
+            let genuine = summary_at(
+                rate,
+                |f| -48.0 - 4.0 * (f.max(1000.0) / 1000.0).log2(),
+                |f| -36.0 - 4.0 * (f.max(1000.0) / 1000.0).log2(),
+            );
+            let res_ok = judge(&genuine, &ctx);
+            assert_eq!(res_ok.verdict, QualityVerdict::Pass, "{rate}: {res_ok:?}");
+            assert!(res_ok.features.opus_edge.is_none());
+        }
     }
 }
