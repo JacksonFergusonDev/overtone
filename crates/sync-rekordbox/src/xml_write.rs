@@ -14,7 +14,7 @@ use crate::uri::location_uri;
 /// become spaces, because XML readers normalize them inside attributes
 /// anyway.
 pub fn to_xml(doc: &RekordboxXml) -> String {
-    let mut writer = Writer::new_with_indent(Vec::new(), b' ', 2);
+    let mut writer = Writer::new_with_indent(Vec::new(), ' ', 2);
     // Writing to a Vec<u8> can't fail.
     let _ = write_document(&mut writer, doc);
     String::from_utf8(writer.into_inner()).unwrap_or_default()

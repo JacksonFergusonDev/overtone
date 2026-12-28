@@ -59,7 +59,7 @@ impl Library {
             )
             .map_err(|err| match &err {
                 rusqlite::Error::SqliteFailure(e, _)
-                    if e.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY =>
+                    if e.extended_code.get() == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY =>
                 {
                     LibraryError::NotFound {
                         kind: "track",

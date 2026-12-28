@@ -126,6 +126,19 @@
         "symphonia-opus"
       ],
       "enabled": false
+    },
+    {
+      "description": "Keep jni on 0.21 until tauri and wry upgrade, because crates/underlay passes jni types into wry::JniHandle::exec.",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchFileNames": [
+        "crates/underlay/Cargo.toml"
+      ],
+      "matchPackageNames": [
+        "jni"
+      ],
+      "allowedVersions": "<0.22"
     }
   ]
 }
