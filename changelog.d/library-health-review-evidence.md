@@ -1,0 +1,1 @@
+- **Library health** keeps tracks marked for replacement visible after a new audit, flags unreadable files under **Files**, and reopens dismissed decode errors when the evidence changes.

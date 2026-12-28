@@ -2,6 +2,7 @@ import {
   ChevronDown,
   ChevronRight,
   Headphones,
+  HeartPulse,
   FolderInput,
   History,
   MoreHorizontal,
@@ -675,6 +676,13 @@ function ToolItems({ page = false }: { page?: boolean }) {
         highlight
       />
       {!page && <QuickDoubleNavItem />}
+      {!isAndroid() && (
+        <NavItem
+          view="health"
+          icon={<HeartPulse size={16} aria-hidden="true" />}
+          label="Library health"
+        />
+      )}
       <NavItem
         view="duplicates"
         icon={<DuplicatesIcon size={16} aria-hidden="true" />}

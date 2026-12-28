@@ -9,6 +9,7 @@ mod companion;
 mod conversions;
 mod edit_times;
 mod error;
+mod health;
 mod import_checks;
 mod integrity;
 mod key_bpm;
@@ -39,6 +40,10 @@ pub use companion::{
     CompanionPinnedVibe, CompanionRejectedOp, CompanionTrack,
 };
 pub use error::LibraryError;
+pub use health::{
+    HealthAction, HealthCategory, HealthCount, HealthEvidence, HealthFinding, HealthIntegrity,
+    HealthSeverity, HealthSnapshot, LibraryHealthReport,
+};
 pub use key_bpm::{Analyzed, Analyzer, DjKeyBpm};
 pub use metadata::FieldOverrides;
 pub use migrations::SCHEMA_VERSION;

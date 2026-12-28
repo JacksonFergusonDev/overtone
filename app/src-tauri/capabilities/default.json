@@ -22,6 +22,8 @@
     "allow-menu-state",
     "allow-list-tracks",
     "allow-get-track",
+    "allow-library-health",
+    "allow-review-library-health",
     "allow-find-duplicates",
     "allow-list-vibes",
     "allow-list-roots",

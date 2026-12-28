@@ -561,6 +561,7 @@ const COMMANDS: Record<string, Command> = {
   "view.review": view("review", () => openTable("review")),
   "view.check": view("check"),
   "view.double": view("double"),
+  "view.health": { ...view("health"), enabled: () => !isAndroid() },
   "view.duplicates": view("duplicates"),
   "view.visualizer": view("visualizer"),
   // DJ software sync is desktop-only.

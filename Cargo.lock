@@ -5008,6 +5008,7 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "caseless",
+ "image",
  "jiff",
  "overtone-apple-helper",
  "overtone-audio",

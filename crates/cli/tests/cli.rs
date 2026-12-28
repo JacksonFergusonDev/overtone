@@ -908,3 +908,43 @@ fn a_damaged_history_is_reported_and_changes_nothing() {
     assert_eq!(done["entries_added"], 0);
     assert_eq!(std::fs::read(&master).expect("read"), b"not a database");
 }
+
+#[test]
+fn library_health_filters_reviews_and_keeps_trend_points_as_json() {
+    let dir = TempDir::new().expect("tempdir");
+    let (ok, value) = run_json(&dir, &["vibe", "create", "Dubs"]);
+    assert!(ok, "{value}");
+    let (ok, first) = run_json(
+        &dir,
+        &[
+            "health",
+            "--category",
+            "organization",
+            "--severity",
+            "notice",
+            "--search",
+            "DUBS",
+        ],
+    );
+    assert!(ok, "{first}");
+    let findings = first["findings"].as_array().expect("findings");
+    assert_eq!(findings.len(), 1, "{first}");
+    assert_eq!(findings[0]["title"], "Empty vibe");
+    let id = findings[0]["id"].as_str().expect("finding ID");
+    assert_eq!(first["snapshots"].as_array().expect("snapshots").len(), 1);
+
+    let (ok, dismissed) = run_json(&dir, &["health", "dismiss", id]);
+    assert!(ok, "{dismissed}");
+    assert_eq!(dismissed["updated"], 1);
+    let (ok, filtered) = run_json(&dir, &["health"]);
+    assert!(ok, "{filtered}");
+    assert_eq!(filtered["findings"], serde_json::json!([]));
+    let (ok, second) = run_json(&dir, &["health", "--refresh", "--status", "dismissed"]);
+    assert!(ok, "{second}");
+    assert_eq!(second["findings"][0]["id"], id);
+    assert_eq!(second["snapshots"].as_array().expect("snapshots").len(), 2);
+
+    let (ok, restored) = run_json(&dir, &["health", "restore", id]);
+    assert!(ok, "{restored}");
+    assert_eq!(restored["updated"], 1);
+}

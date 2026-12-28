@@ -37,6 +37,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0027_companion_opus.sql"),
     include_str!("../migrations/0028_opus_vorbis_tracks.sql"),
     include_str!("../migrations/0029_play_history.sql"),
+    include_str!("../migrations/0030_library_health.sql"),
 ];
 
 /// Schema version this build creates and understands.

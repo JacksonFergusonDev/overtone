@@ -44,6 +44,8 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         apple::map_music,
         library::list_tracks,
         library::get_track,
+        library::library_health,
+        library::review_library_health,
         library::find_duplicates,
         library::list_roots,
         library::add_root,
@@ -414,6 +416,11 @@ mod tests {
         for (cmd, body) in [
             ("app_status", serde_json::json!({})),
             ("list_tracks", serde_json::json!({})),
+            ("library_health", serde_json::json!({ "refresh": false })),
+            (
+                "review_library_health",
+                serde_json::json!({ "ids": [], "dismissed": true }),
+            ),
             (
                 "find_duplicates",
                 serde_json::json!({ "exactOnly": false, "onProgress": "__CHANNEL__:0" }),
