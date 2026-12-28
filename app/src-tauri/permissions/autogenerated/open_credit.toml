@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-credit"
+description = "Enables the open_credit command without any pre-configured scope."
+commands.allow = ["open_credit"]
+
+[[permission]]
+identifier = "deny-open-credit"
+description = "Denies the open_credit command without any pre-configured scope."
+commands.deny = ["open_credit"]

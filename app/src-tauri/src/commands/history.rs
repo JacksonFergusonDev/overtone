@@ -10,8 +10,9 @@ use overtone_core::CoreError;
 use overtone_core::library::Library;
 use overtone_core::model::TrackId;
 use overtone_core::play_history::{
-    self, DEFINITIONS, Definition, History, HistoryComparison, HistoryImportReport, HistoryLogRow,
-    HistoryQuery, HistorySources, HistoryTable, PlayHistoryReport, SetHistory, SetLabel, TimeZone,
+    self, DEFINITIONS, Definition, History, HistoryComparison, HistoryDecision,
+    HistoryImportReport, HistoryLogRow, HistoryQuery, HistorySources, HistoryTable,
+    PlayHistoryReport, ReconciliationPage, ReconciliationQuery, SetHistory, SetLabel, TimeZone,
     TrackHistory,
 };
 use tauri::State;
@@ -64,6 +65,27 @@ pub async fn play_history_report(
 ) -> Result<PlayHistoryReport, CommandError> {
     with_history(&state, move |library, history| {
         history.report(library, &query)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn play_history_reconciliation(
+    state: State<'_, AppState>,
+    query: ReconciliationQuery,
+) -> Result<ReconciliationPage, CommandError> {
+    with_history(&state, move |_, history| Ok(history.reconciliation(&query))).await
+}
+
+#[tauri::command]
+pub async fn decide_play_history_match(
+    state: State<'_, AppState>,
+    entry_id: i64,
+    track_id: TrackId,
+    decision: HistoryDecision,
+) -> Result<(), CommandError> {
+    with_history(&state, move |library, history| {
+        history.set_reconciliation_decision(library, entry_id, track_id, decision)
     })
     .await
 }

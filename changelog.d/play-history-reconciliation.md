@@ -1,0 +1,1 @@
+- Review Serato tracks that Overtone couldn't match under **History**, **Data**, **Matches**. See suggested tracks and the evidence for each, link a track yourself, or reject a suggestion. Overtone remembers your decisions and checks for matches again after a library scan.

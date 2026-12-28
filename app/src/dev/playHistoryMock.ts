@@ -6,6 +6,10 @@
  */
 import type { ComparedSide } from "../bindings/ComparedSide";
 import type { Definition } from "../bindings/Definition";
+import type { HistoryCandidate } from "../bindings/HistoryCandidate";
+import type { HistoryDecision } from "../bindings/HistoryDecision";
+import type { ReconciliationPage } from "../bindings/ReconciliationPage";
+import type { ReconciliationQuery } from "../bindings/ReconciliationQuery";
 import type { HistoryBin } from "../bindings/HistoryBin";
 import type { HistoryComparison } from "../bindings/HistoryComparison";
 import type { HistoryImportReport } from "../bindings/HistoryImportReport";
@@ -30,6 +34,7 @@ interface Load {
   id: number;
   at: number;
   track: Track | null;
+  source: Track;
   title: string;
   artist: string;
   seconds: number;
@@ -141,6 +146,7 @@ function makeLoads(
         id: id++,
         at: when,
         track: unknown ? null : best,
+        source: best,
         title: unknown
           ? `White label ${best.id}`
           : (best.tags.title ?? "Untitled"),
@@ -157,6 +163,7 @@ function makeLoads(
           id: id++,
           at: when + 20_000,
           track: tried,
+          source: tried,
           title: tried.tags.title ?? "Untitled",
           artist: tried.tags.artist ?? "",
           seconds: 4 + Math.round(random() * 40),
@@ -178,6 +185,21 @@ export function createPlayHistoryMock(
   now: number,
 ) {
   const all = makeLoads(library().tracks, random, now);
+  const original = new Map(all.map((load) => [load.id, load.track]));
+  const sourcePath = (load: Load) =>
+    original.get(load.id)?.path ?? `/Users/dj/Old/${load.title}.mp3`;
+  const decisions = new Map<string, Map<number, HistoryDecision>>();
+  const method = (load: Load): HistoryLogRow["method"] => {
+    const saved = decisions.get(sourcePath(load));
+    if (load.track)
+      return saved?.get(load.track.id) === "associate"
+        ? "manual"
+        : load.id % 2
+          ? "path"
+          : "file_name";
+    if (saved?.has(load.source.id)) return "rejected";
+    return load.source.id % 3 === 0 ? "none" : "ambiguous";
+  };
   const labels = new Map<number, SetLabel>();
   for (const [at, set] of [...new Set(all.map((l) => l.set))].entries()) {
     if (at % 5 === 0) labels.set(set, "gig");
@@ -467,14 +489,19 @@ export function createPlayHistoryMock(
             entries: all.filter((l) => verdict(l, query) === reason).length,
           }))
           .filter((row) => row.entries > 0),
-        matching: (["path", "file_name", "none"] as const).map((method) => {
+        matching: (
+          [
+            "path",
+            "file_name",
+            "manual",
+            "ambiguous",
+            "rejected",
+            "none",
+          ] as const
+        ).map((kind) => {
           const of = (loads: Load[]) =>
-            loads.filter(
-              (l) =>
-                method ===
-                (l.track ? (l.id % 2 ? "path" : "file_name") : "none"),
-            ).length;
-          return { method, entries: of(all), plays: of(plays) };
+            loads.filter((load) => method(load) === kind).length;
+          return { method: kind, entries: of(all), plays: of(plays) };
         }),
         on_deck: bins(
           HALF_MINUTES,
@@ -788,15 +815,11 @@ export function createPlayHistoryMock(
         genre: l.track?.tags.genre ?? null,
         bpm: l.track?.key_bpm.bpm ?? null,
         musical_key: camelot(l.track),
-        path: l.track?.path ?? `/Users/dj/Old/${l.title}.mp3`,
+        path: sourcePath(l),
         marked_played: l.marked,
         not_counted: verdict(l, query),
         set: verdict(l, query) === null ? l.set : null,
-        method: l.track
-          ? l.id % 2
-            ? ("path" as const)
-            : ("file_name" as const)
-          : ("none" as const),
+        method: method(l),
         track_id: l.track?.id ?? null,
       }))
       .reverse();
@@ -830,6 +853,98 @@ export function createPlayHistoryMock(
     };
   }
 
+  function reconciliation(query: ReconciliationQuery): ReconciliationPage {
+    const byPath = new Map<string, Load[]>();
+    for (const load of all) {
+      const path = sourcePath(load);
+      const group = byPath.get(path) ?? [];
+      group.push(load);
+      byPath.set(path, group);
+    }
+    const groups = [...byPath].reverse().filter(([path, group]) => {
+      const load = group[group.length - 1];
+      return (
+        (query.include_matched || !load.track || decisions.has(path)) &&
+        [load.artist, load.title, path].some((text) =>
+          text.toLowerCase().includes(query.search.toLowerCase()),
+        )
+      );
+    });
+    return {
+      total: groups.length,
+      rows: groups
+        .slice(query.offset, query.offset + (query.limit || 25))
+        .map(([path, group]) => {
+          const load = group[group.length - 1];
+          const saved = decisions.get(path);
+          const suggestions = method(load) === "none" ? [] : [load.source.id];
+          if (!original.get(load.id) && method(load) === "ambiguous") {
+            const alternate = library().tracks.find(
+              (track) =>
+                track.id !== load.source.id &&
+                track.tags.artist === load.source.tags.artist,
+            );
+            if (alternate) suggestions.push(alternate.id);
+          }
+          const candidates: HistoryCandidate[] = library()
+            .tracks.filter(
+              (track) => suggestions.includes(track.id) || saved?.has(track.id),
+            )
+            .map((track) => ({
+              track_id: track.id,
+              title: track.tags.title,
+              artist: track.tags.artist,
+              path: track.path,
+              missing: track.missing_since !== null,
+              method: suggestions.includes(track.id) ? "artist_title" : null,
+              confidence: suggestions.includes(track.id) ? "strong" : null,
+              evidence: suggestions.includes(track.id)
+                ? ["artist", "title"]
+                : [],
+              decision: saved?.get(track.id) ?? null,
+            }));
+          return {
+            entry_id: load.id,
+            artist: load.artist,
+            title: load.title,
+            file_name: path.split("/").at(-1) ?? null,
+            path,
+            file_size: null,
+            duration_ms: null,
+            loads: group.length,
+            method: method(load),
+            track_id: load.track?.id ?? null,
+            candidates,
+          };
+        }),
+    };
+  }
+
+  function decide(entryId: number, trackId: number, decision: HistoryDecision) {
+    const load = all.find((item) => item.id === entryId);
+    if (!load) return;
+    const path = sourcePath(load);
+    const saved = decisions.get(path) ?? new Map();
+    if (decision === "associate") {
+      for (const [id, value] of saved)
+        if (value === "associate") saved.delete(id);
+    }
+    if (decision === "clear") saved.delete(trackId);
+    else saved.set(trackId, decision);
+    if (saved.size > 0) decisions.set(path, saved);
+    else decisions.delete(path);
+    const linked = [...saved].find(([, value]) => value === "associate")?.[0];
+    for (const item of all) {
+      if (sourcePath(item) !== path) continue;
+      const before = original.get(item.id);
+      item.track = linked
+        ? (library().tracks.find((track) => track.id === linked) ?? null)
+        : before && saved.get(before.id) !== "reject"
+          ? before
+          : null;
+    }
+  }
+
   const definitions: Definition[] = [
     {
       name: "Play",
@@ -847,6 +962,8 @@ export function createPlayHistoryMock(
 
   return {
     report,
+    reconciliation,
+    decide,
     track: trackHistory,
     set: setHistory,
     log,

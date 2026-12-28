@@ -17,7 +17,7 @@ export type HistoryLevel = "overview" | "explore" | "data";
 export type ExploreTab =
   "tracks" | "artists" | "sets" | "transitions" | "vibes";
 export type DataTab =
-  "habits" | "library" | "mixing" | "compare" | "log" | "rules";
+  "habits" | "library" | "mixing" | "compare" | "log" | "matches" | "rules";
 
 export interface HistoryFilter {
   period: Period;
@@ -126,11 +126,18 @@ function loadPlayed(): Promise<void> {
 }
 
 /** After the history itself changed: every count may be different. */
-async function historyChanged(): Promise<void> {
+export async function historyChanged(): Promise<void> {
   const before = useHistory.getState().played;
   await loadHistory();
   // The page's own report brought them if it isn't filtered.
   if (before && useHistory.getState().played === before) await loadPlayed();
+}
+
+/** Refresh cached history when the set of library tracks changes. */
+export async function refreshHistoryAfterScan(): Promise<void> {
+  const { report, played } = useHistory.getState();
+  if (report) await historyChanged();
+  else if (played) await loadPlayed();
 }
 
 export async function loadHistory(): Promise<void> {

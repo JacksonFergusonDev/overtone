@@ -1,0 +1,1 @@
+- **History** shows when a suggested track has a different edit or mix in its file name. Repeated loads with different recorded file details can be reviewed separately.

@@ -316,8 +316,11 @@ pub async fn check_play(
 #[tauri::command]
 pub fn check_reveal_file(state: State<'_, AppState>, item_id: u32) -> Result<(), CommandError> {
     let (_, item) = session_item(&state, item_id)?;
-    tauri_plugin_opener::reveal_item_in_dir(&item.source_path)
-        .map_err(|err| CommandError::io(format!("couldn't reveal {}: {err}", item.source_path)))
+    #[cfg(target_os = "linux")]
+    let result = crate::linux_desktop::reveal(Path::new(&item.source_path));
+    #[cfg(not(target_os = "linux"))]
+    let result = tauri_plugin_opener::reveal_item_in_dir(&item.source_path);
+    result.map_err(|err| CommandError::io(format!("couldn't reveal {}: {err}", item.source_path)))
 }
 
 #[cfg(test)]

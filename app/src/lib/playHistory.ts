@@ -59,11 +59,16 @@ export const NOT_COUNTED: Record<NotCounted, string> = {
 
 export const MATCH_NAMES: Record<MatchMethod, string> = {
   path: "Same path",
+  relocated: "Same folders on a different path",
   file_name: "Same file name",
   stem: "Same name, other format",
   artist_title: "Same artist and title",
+  normalized: "Normalized names or tags",
+  manual: "Manually linked",
   ambiguous: "Several tracks fit",
-  none: "Not in your library",
+  insufficient_evidence: "Possible match to review",
+  rejected: "Match rejected",
+  none: "No candidate found",
   streaming: "Streamed",
 };
 

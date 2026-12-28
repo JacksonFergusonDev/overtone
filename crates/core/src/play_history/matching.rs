@@ -1,15 +1,9 @@
-//! Which library track a past load was.
-//!
-//! Half of a long history points at files that have since moved, so the path
-//! alone finds too few. Each step takes only a single candidate, and every
-//! step after the path also needs the title, BPM or key to agree: a file name
-//! can be reused for other music. Measured in
-//! `engineering/decisions/play-history.md`.
+//! Match Serato's recorded file identity against the current library.
 
 use std::collections::HashMap;
 
-use overtone_library::NewEntry;
-use overtone_model::{MusicalKey, Track};
+use overtone_library::{NewEntry, StoredEntry};
+use overtone_model::{MusicalKey, Track, TrackId, is_audio_extension};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use unicode_normalization::UnicodeNormalization;
@@ -20,25 +14,31 @@ use unicode_normalization::UnicodeNormalization;
 #[serde(rename_all = "snake_case")]
 pub enum MatchMethod {
     Path,
+    Relocated,
     FileName,
-    /// The same name with another extension.
     Stem,
     ArtistTitle,
-    /// Several tracks fit equally well.
+    Normalized,
+    Manual,
     Ambiguous,
-    /// No track fits.
+    InsufficientEvidence,
+    Rejected,
     None,
-    /// Streamed, so there is no file to find.
     Streaming,
 }
 
 impl MatchMethod {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 12] = [
         Self::Path,
+        Self::Relocated,
         Self::FileName,
         Self::Stem,
         Self::ArtistTitle,
+        Self::Normalized,
+        Self::Manual,
         Self::Ambiguous,
+        Self::InsufficientEvidence,
+        Self::Rejected,
         Self::None,
         Self::Streaming,
     ];
@@ -46,26 +46,78 @@ impl MatchMethod {
     pub fn matched(self) -> bool {
         matches!(
             self,
-            Self::Path | Self::FileName | Self::Stem | Self::ArtistTitle
+            Self::Path
+                | Self::Relocated
+                | Self::FileName
+                | Self::Stem
+                | Self::ArtistTitle
+                | Self::Normalized
+                | Self::Manual
         )
     }
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Path => "path",
+            Self::Relocated => "relocated",
             Self::FileName => "file_name",
             Self::Stem => "stem",
             Self::ArtistTitle => "artist_title",
+            Self::Normalized => "normalized",
+            Self::Manual => "manual",
             Self::Ambiguous => "ambiguous",
+            Self::InsufficientEvidence => "insufficient_evidence",
+            Self::Rejected => "rejected",
             Self::None => "none",
             Self::Streaming => "streaming",
         }
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum MatchConfidence {
+    Strong,
+    Possible,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum MatchEvidence {
+    Title,
+    Artist,
+    Duration,
+    FileSize,
+    Bpm,
+    Key,
+    ArtistConflict,
+    TitleConflict,
+    DurationConflict,
+    VersionConflict,
+}
+
 /// Lowercase, NFC and single spaces, so spellings of one name compare equal.
 pub(super) fn fold(text: &str) -> String {
     let text: String = text.nfc().flat_map(char::to_lowercase).collect();
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Treat punctuation and separators as word boundaries. Keep diacritics and
+/// every word, including version information like "live", "edit" and "remix".
+fn words(text: &str) -> String {
+    let text: String = text
+        .nfc()
+        .flat_map(char::to_lowercase)
+        .map(|ch| {
+            if ch.is_alphanumeric() || unicode_normalization::char::is_combining_mark(ch) {
+                ch
+            } else {
+                ' '
+            }
+        })
+        .collect();
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -82,147 +134,226 @@ fn bpm_agrees(a: f64, b: f64) -> bool {
 }
 
 fn path_key(path: &str) -> String {
-    path.trim_start_matches('/').nfc().collect()
+    path.replace('\\', "/")
+        .trim_start_matches('/')
+        .nfc()
+        .collect()
 }
 
 fn name_of(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
-fn stem_of(name: &str) -> &str {
-    name.rsplit_once('.')
-        .map_or(name, |(stem, _)| if stem.is_empty() { name } else { stem })
+fn entry_name(entry: &NewEntry) -> Option<&str> {
+    entry
+        .file_name
+        .as_deref()
+        .or_else(|| entry.path.as_deref().map(name_of))
 }
 
-/// Indexes into the track list. Files that are there and files that are
-/// missing are kept apart, so a moved file's new record wins over its old.
+fn stem_of(name: &str) -> &str {
+    name.rsplit_once('.')
+        .filter(|(stem, extension)| !stem.is_empty() && is_audio_extension(extension))
+        .map_or(name, |(stem, _)| stem)
+}
+
+fn edition(s: Option<&str>) -> Option<String> {
+    s.map(words).filter(|text| !text.is_empty())
+}
+
+fn tags(artist: Option<&str>, title: Option<&str>) -> Option<(String, String)> {
+    edition(artist).zip(edition(title))
+}
+
+/// A filename can carry version information absent from its tags. Keep the
+/// words after the title when possible, including a remixer's name.
+fn version_hint(stem: &str, title: Option<&str>) -> Option<String> {
+    let stem = words(stem);
+    let suffix = title
+        .map(words)
+        .filter(|title| !title.is_empty())
+        .and_then(|title| {
+            let haystack = format!(" {stem} ");
+            let needle = format!(" {title} ");
+            haystack
+                .split_once(&needle)
+                .map(|(_, suffix)| suffix.trim().to_owned())
+        });
+    let version = suffix.as_deref().unwrap_or(&stem);
+    version
+        .split_whitespace()
+        .any(|word| {
+            matches!(
+                word,
+                "edit"
+                    | "mix"
+                    | "remix"
+                    | "rework"
+                    | "version"
+                    | "extended"
+                    | "instrumental"
+                    | "acapella"
+                    | "bootleg"
+                    | "vip"
+                    | "dub"
+                    | "live"
+            )
+        })
+        .then(|| version.to_owned())
+}
+
+fn agrees_on_suffix(a: &str, b: &str) -> bool {
+    a.rsplit(['/', '\\'])
+        .zip(b.rsplit(['/', '\\']))
+        .take_while(|(a, b)| !a.is_empty() && fold(a) == fold(b))
+        .take(3)
+        .count()
+        == 3
+}
+
 #[derive(Default)]
 struct Index {
-    path: HashMap<String, usize>,
-    name: HashMap<String, Vec<usize>>,
+    path: HashMap<String, Vec<usize>>,
     stem: HashMap<String, Vec<usize>>,
     artist_title: HashMap<(String, String), Vec<usize>>,
 }
 
 pub(super) struct Matcher<'a> {
     tracks: &'a [Track],
-    present: Index,
-    missing: Index,
+    by_id: HashMap<TrackId, usize>,
+    index: Index,
+}
+
+#[derive(Debug)]
+pub(super) struct Candidate {
+    pub at: usize,
+    pub method: MatchMethod,
+    pub strong: bool,
+    pub evidence: Vec<MatchEvidence>,
+}
+
+impl Candidate {
+    pub fn confidence(&self) -> MatchConfidence {
+        if self.strong {
+            MatchConfidence::Strong
+        } else {
+            MatchConfidence::Possible
+        }
+    }
 }
 
 impl<'a> Matcher<'a> {
     pub fn new(tracks: &'a [Track]) -> Self {
-        let (mut present, mut missing) = (Index::default(), Index::default());
+        let mut index = Index::default();
+        let mut by_id = HashMap::new();
         for (at, track) in tracks.iter().enumerate() {
-            let index = if track.missing_since.is_none() {
-                &mut present
-            } else {
-                &mut missing
-            };
-            index.path.insert(path_key(&track.path), at);
-            let name = fold(name_of(&track.path));
+            by_id.insert(track.id, at);
             index
-                .stem
-                .entry(stem_of(&name).to_owned())
+                .path
+                .entry(path_key(&track.path))
                 .or_default()
                 .push(at);
-            index.name.entry(name).or_default().push(at);
-            if let (Some(artist), Some(title)) = (&track.tags.artist, &track.tags.title) {
-                index
-                    .artist_title
-                    .entry((fold(artist), fold(title)))
-                    .or_default()
-                    .push(at);
+            let stem = words(stem_of(name_of(&track.path)));
+            if !stem.is_empty() {
+                index.stem.entry(stem).or_default().push(at);
+            }
+            if let Some(tags) = tags(track.tags.artist.as_deref(), track.tags.title.as_deref()) {
+                index.artist_title.entry(tags).or_default().push(at);
             }
         }
         Self {
             tracks,
-            present,
-            missing,
+            by_id,
+            index,
         }
     }
 
-    /// The index of the track, and how it was found.
-    pub fn find(&self, entry: &NewEntry) -> (Option<usize>, MatchMethod) {
+    pub fn candidates(&self, entry: &NewEntry) -> Vec<Candidate> {
         if entry.stream_uri.is_some() {
-            return (None, MatchMethod::Streaming);
+            return Vec::new();
         }
-        let mut ambiguous = false;
-        for index in [&self.present, &self.missing] {
-            let (found, method) = self.find_in(index, entry);
-            if found.is_some() {
-                return (found, method);
-            }
-            ambiguous |= method == MatchMethod::Ambiguous;
-        }
-        let method = if ambiguous {
-            MatchMethod::Ambiguous
-        } else {
-            MatchMethod::None
-        };
-        (None, method)
+        let path = entry.path.as_deref().map(path_key);
+        let exact = path.as_ref().and_then(|path| self.index.path.get(path));
+        let stem = entry_name(entry).map(|name| words(stem_of(name)));
+        let from_stem = stem.as_ref().and_then(|stem| self.index.stem.get(stem));
+        let tags = tags(entry.artist.as_deref(), entry.title.as_deref());
+        let from_tags = tags
+            .as_ref()
+            .and_then(|tags| self.index.artist_title.get(tags));
+        let mut found: Vec<_> = [exact, from_stem, from_tags]
+            .into_iter()
+            .flatten()
+            .flatten()
+            .copied()
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        let mut candidates: Vec<_> = found
+            .into_iter()
+            .map(|at| self.candidate(at, entry, path.as_deref()))
+            .collect();
+        candidates.sort_by_key(|candidate| {
+            let track = &self.tracks[candidate.at];
+            (
+                track.missing_since.is_some(),
+                !candidate.strong,
+                candidate.method,
+                std::cmp::Reverse(
+                    candidate
+                        .evidence
+                        .iter()
+                        .filter(|evidence| {
+                            !matches!(
+                                evidence,
+                                MatchEvidence::ArtistConflict
+                                    | MatchEvidence::TitleConflict
+                                    | MatchEvidence::DurationConflict
+                                    | MatchEvidence::VersionConflict
+                            )
+                        })
+                        .count(),
+                ),
+                track.id,
+            )
+        });
+        candidates
     }
 
-    fn find_in(&self, index: &Index, entry: &NewEntry) -> (Option<usize>, MatchMethod) {
-        if let Some(at) = entry
-            .path
-            .as_deref()
-            .and_then(|path| index.path.get(&path_key(path)))
-        {
-            return (Some(*at), MatchMethod::Path);
-        }
-        let name = entry.file_name.as_deref().map(fold);
-        let steps = [
-            (
-                name.as_ref().and_then(|name| index.name.get(name)),
-                MatchMethod::FileName,
-            ),
-            (
-                name.as_deref()
-                    .and_then(|name| index.stem.get(stem_of(name))),
-                MatchMethod::Stem,
-            ),
-            (
-                entry
-                    .artist
-                    .as_deref()
-                    .zip(entry.title.as_deref())
-                    .and_then(|(a, t)| index.artist_title.get(&(fold(a), fold(t)))),
-                MatchMethod::ArtistTitle,
-            ),
-        ];
-        for (candidates, method) in steps {
-            let agreeing: Vec<usize> = candidates
-                .into_iter()
-                .flatten()
-                .copied()
-                .filter(|at| self.agrees(*at, entry, method))
-                .collect();
-            match agreeing.as_slice() {
-                [] => {}
-                [one] => return (Some(*one), method),
-                several => {
-                    // Only entries Serato DJ 4 recorded itself have a size.
-                    let mut same_size = several.iter().filter(|at| {
-                        i64::try_from(self.tracks[**at].file_size).ok() == entry.file_size
-                    });
-                    return match (same_size.next(), same_size.next()) {
-                        (Some(one), None) => (Some(*one), method),
-                        _ => (None, MatchMethod::Ambiguous),
-                    };
-                }
-            }
-        }
-        (None, MatchMethod::None)
-    }
-
-    fn agrees(&self, at: usize, entry: &NewEntry, method: MatchMethod) -> bool {
+    fn candidate(&self, at: usize, entry: &NewEntry, path: Option<&str>) -> Candidate {
         let track = &self.tracks[at];
-        let title = entry
-            .title
+        let name = entry_name(entry).map(fold);
+        let target_name = fold(name_of(&track.path));
+        let same_name = name.as_ref() == Some(&target_name);
+        let same_stem = name
             .as_deref()
-            .zip(track.tags.title.as_deref())
-            .is_some_and(|(a, b)| fold(a) == fold(b));
+            .is_some_and(|name| stem_of(name) == stem_of(&target_name));
+        let same_format = name
+            .as_deref()
+            .zip(target_name.rsplit_once('.'))
+            .is_some_and(|(name, (_, ext))| {
+                name.rsplit_once('.')
+                    .is_some_and(|(_, source_ext)| source_ext == ext)
+            });
+        let changed_format = name.as_deref().is_some_and(|name| {
+            !same_format && stem_of(name) != name && stem_of(&target_name) != target_name
+        });
+        let title = edition(entry.title.as_deref()).zip(edition(track.tags.title.as_deref()));
+        let artist = edition(entry.artist.as_deref()).zip(edition(track.tags.artist.as_deref()));
+        let duration = entry
+            .duration_ms
+            .and_then(|ms| u64::try_from(ms).ok())
+            .zip(track.properties.duration_ms)
+            .filter(|(a, b)| *a > 0 && *b > 0);
+        let title_agrees = title.as_ref().is_some_and(|(a, b)| a == b);
+        let artist_agrees = artist.as_ref().is_some_and(|(a, b)| a == b);
+        let duration_agrees = duration.is_some_and(|(a, b)| a.abs_diff(b) <= 2_000);
+        let title_conflict = title.is_some_and(|(a, b)| a != b);
+        let artist_conflict = artist.is_some_and(|(a, b)| a != b);
+        let duration_conflict = duration.is_some() && !duration_agrees;
+        let size = same_format
+            && entry
+                .file_size
+                .is_some_and(|size| size > 0 && u64::try_from(size).ok() == Some(track.file_size));
         let bpm = entry
             .bpm
             .zip(track.key_bpm.bpm)
@@ -236,13 +367,123 @@ impl<'a> Matcher<'a> {
                     .key_bpm
                     .key
                     .as_ref()
-                    .and_then(|k| MusicalKey::parse(&k.raw)),
+                    .and_then(|key| MusicalKey::parse(&key.raw)),
             )
             .is_some_and(|(a, b)| a == b);
-        match method {
-            // The title is already part of this one.
-            MatchMethod::ArtistTitle => bpm || key,
-            _ => title || bpm || key,
+        let exact_tags = title_agrees
+            && artist_agrees
+            && entry.title.as_deref().map(fold) == track.tags.title.as_deref().map(fold)
+            && entry.artist.as_deref().map(fold) == track.tags.artist.as_deref().map(fold);
+        let metadata = title_agrees && artist_agrees;
+        let corroboration = duration_agrees || size || bpm || key;
+        let version_conflict = !same_stem
+            && name.as_deref().is_some_and(|name| {
+                version_hint(stem_of(name), entry.title.as_deref())
+                    != version_hint(stem_of(&target_name), track.tags.title.as_deref())
+            });
+
+        let (method, strong) = if path.is_some_and(|path| path == path_key(&track.path)) {
+            (MatchMethod::Path, true)
+        } else if same_name && path.is_some_and(|path| agrees_on_suffix(path, &track.path)) {
+            (
+                MatchMethod::Relocated,
+                title_agrees || duration_agrees || size,
+            )
+        } else if same_name {
+            (
+                MatchMethod::FileName,
+                title_agrees || size || (duration_agrees && (artist_agrees || bpm || key)),
+            )
+        } else if changed_format && same_stem {
+            (
+                MatchMethod::Stem,
+                metadata && corroboration || title_agrees && duration_agrees,
+            )
+        } else if exact_tags {
+            (MatchMethod::ArtistTitle, corroboration)
+        } else {
+            (
+                MatchMethod::Normalized,
+                metadata && (duration_agrees || size || (bpm && key)),
+            )
+        };
+        let evidence = [
+            (title_agrees, MatchEvidence::Title),
+            (artist_agrees, MatchEvidence::Artist),
+            (duration_agrees, MatchEvidence::Duration),
+            (size, MatchEvidence::FileSize),
+            (bpm, MatchEvidence::Bpm),
+            (key, MatchEvidence::Key),
+            (title_conflict, MatchEvidence::TitleConflict),
+            (artist_conflict, MatchEvidence::ArtistConflict),
+            (duration_conflict, MatchEvidence::DurationConflict),
+            (version_conflict, MatchEvidence::VersionConflict),
+        ]
+        .into_iter()
+        .filter_map(|(given, evidence)| given.then_some(evidence))
+        .collect();
+        Candidate {
+            at,
+            method,
+            strong: strong
+                && !duration_conflict
+                && !artist_conflict
+                && !title_conflict
+                && !version_conflict,
+            evidence,
         }
+    }
+
+    pub fn find(
+        &self,
+        stored: &StoredEntry,
+        decisions: Option<&HashMap<TrackId, bool>>,
+        candidates: &[Candidate],
+    ) -> (Option<usize>, MatchMethod) {
+        if stored.entry.stream_uri.is_some() {
+            return (None, MatchMethod::Streaming);
+        }
+        if let Some(at) = decisions
+            .into_iter()
+            .flatten()
+            .find_map(|(id, accepted)| accepted.then(|| self.by_id.get(id)).flatten().copied())
+        {
+            return (Some(at), MatchMethod::Manual);
+        }
+        let Some(first) = candidates.iter().find(|candidate| candidate.strong) else {
+            return (
+                None,
+                if candidates.is_empty() {
+                    MatchMethod::None
+                } else {
+                    MatchMethod::InsufficientEvidence
+                },
+            );
+        };
+        let present = self.tracks[first.at].missing_since.is_none();
+        let mut top = candidates.iter().filter(|candidate| {
+            candidate.strong
+                && candidate.method == first.method
+                && self.tracks[candidate.at].missing_since.is_none() == present
+        });
+        let first = top
+            .next()
+            .expect("first strong candidate belongs to its own tier");
+        let chosen = if let Some(second) = top.next() {
+            let mut sized = [first, second]
+                .into_iter()
+                .chain(top)
+                .filter(|candidate| candidate.evidence.contains(&MatchEvidence::FileSize));
+            match (sized.next(), sized.next()) {
+                (Some(only), None) => only,
+                _ => return (None, MatchMethod::Ambiguous),
+            }
+        } else {
+            first
+        };
+        if decisions.and_then(|d| d.get(&self.tracks[chosen.at].id)) == Some(&false) {
+            return (None, MatchMethod::Rejected);
+        }
+        (Some(chosen.at), chosen.method)
     }
 }

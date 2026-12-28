@@ -53,6 +53,7 @@ import {
   ShareCurve,
   type Cell,
 } from "./HistoryCharts";
+import { HistoryMatches } from "./HistoryMatches";
 import { KeptPanels, useShown } from "./HistoryPanels";
 import { HistoryTable, type HistoryColumn } from "./HistoryTable";
 import { importSummary, Search, sourceProblem, Tabs } from "./HistoryView";
@@ -63,6 +64,7 @@ const TABS: Record<DataTab, string> = {
   mixing: "Mixing",
   compare: "Compare",
   log: "Log",
+  matches: "Matches",
   rules: "Rules and export",
 };
 
@@ -86,6 +88,7 @@ export function HistoryData({ report }: { report: PlayHistoryReport }) {
           mixing: () => <Mixing report={report} />,
           compare: () => <Compare report={report} />,
           log: () => <Log report={report} />,
+          matches: () => <HistoryMatches report={report} />,
           rules: () => <Rules report={report} />,
         }}
       />
@@ -1148,8 +1151,14 @@ function Rules({ report }: { report: PlayHistoryReport }) {
         </Figure>
         <Figure title="Found in your library">
           <p className="dim">
-            How each load was matched to a track. Overtone never guesses between
-            two that fit.
+            How each load was matched to a track.{" "}
+            <button
+              type="button"
+              className="link-button"
+              onClick={() => useHistory.setState({ dataTab: "matches" })}
+            >
+              Review matches
+            </button>
           </p>
           <DataTable
             head={["Match", "Loads", "Plays here"]}

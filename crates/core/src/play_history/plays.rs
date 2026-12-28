@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::{Offset, TimeZone};
-use overtone_library::{Library, SetLabel, StoredEntry, StoredSession};
+use overtone_library::{HistoryDecisions, Library, SetLabel, StoredEntry, StoredSession};
 use overtone_model::{Track, UnixMillis, Vibe};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -168,6 +168,7 @@ pub struct History {
     pub(super) sessions: Vec<StoredSession>,
     pub(super) entries: Vec<StoredEntry>,
     pub(super) labels: HashMap<i64, SetLabel>,
+    pub(super) decisions: HistoryDecisions,
     pub(super) tracks: Vec<Track>,
     pub(super) vibes: Vec<Vibe>,
     pub(super) songs: Vec<Song>,
@@ -210,12 +211,16 @@ impl History {
         let tracks = library.tracks()?;
         let vibes = library.vibes()?;
 
+        let decisions = library.play_history_decisions()?;
         let matcher = Matcher::new(&tracks);
         let mut songs: Vec<Song> = Vec::new();
         let mut known: HashMap<String, usize> = HashMap::new();
         let mut matches = Vec::with_capacity(entries.len());
-        for StoredEntry { id, entry, .. } in &entries {
-            let (track, method) = matcher.find(entry);
+        for stored in &entries {
+            let StoredEntry { id, entry, .. } = stored;
+            let candidates = matcher.candidates(entry);
+            let (track, method) =
+                matcher.find(stored, decisions.get(&stored.decision_key()), &candidates);
             let title = entry.title.as_deref().or(entry.file_name.as_deref());
             // An unmatched song is its stream, or its file name and title.
             let identity = match (track, &entry.stream_uri) {
@@ -257,6 +262,7 @@ impl History {
             sessions,
             entries,
             labels,
+            decisions,
             tracks,
             vibes,
             songs,

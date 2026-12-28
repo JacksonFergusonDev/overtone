@@ -109,7 +109,7 @@ bench *args:
 # Check dependency licenses, RustSec advisories, and sources (deny.toml); the advisory database needs the network
 deny:
     printf "\n{{ blue }}=== Checking Dependencies ==={{ nc }}\n"
-    cargo deny --locked check
+    uv run --directory scripts --locked python check_dependencies.py
 
 # Run the local CI suite on demand
 ci: fmt-check lint typecheck deny test

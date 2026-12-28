@@ -9,6 +9,8 @@
 mod commands;
 mod error;
 pub mod ipc;
+#[cfg(target_os = "linux")]
+mod linux_desktop;
 mod media;
 #[cfg(target_os = "macos")]
 mod menu;
@@ -78,6 +80,7 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         sets::set_analysis,
         sets::set_waveform_preview,
         sets::set_open_link,
+        sets::open_credit,
         check::check_reveal_file,
         vibes::list_vibes,
         vibes::create_vibe,
@@ -201,6 +204,10 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         #[cfg(desktop)]
         history::play_history_report,
         #[cfg(desktop)]
+        history::play_history_reconciliation,
+        #[cfg(desktop)]
+        history::decide_play_history_match,
+        #[cfg(desktop)]
         history::play_history_track,
         #[cfg(desktop)]
         history::play_history_set,
@@ -285,9 +292,9 @@ pub fn run() {
     let app_builder = builder::<tauri::Wry>()
         // First, so everything after it is logged.
         .plugin(logging())
-        .plugin(tauri_plugin_dialog::init())
-        // Only for the addresses listed in `capabilities/default.json`.
-        .plugin(tauri_plugin_opener::init());
+        .plugin(tauri_plugin_dialog::init());
+    #[cfg(not(target_os = "linux"))]
+    let app_builder = app_builder.plugin(tauri_plugin_opener::init());
     #[cfg(target_os = "android")]
     let app_builder = app_builder.plugin(media::android::plugin());
     #[cfg(desktop)]
@@ -464,6 +471,10 @@ mod tests {
             ("play_history_report", serde_json::json!({ "query": {} })),
             ("play_history_log", serde_json::json!({ "query": {} })),
             (
+                "play_history_reconciliation",
+                serde_json::json!({ "query": {} }),
+            ),
+            (
                 "play_history_track",
                 serde_json::json!({ "query": {}, "key": "track:1" }),
             ),
@@ -595,7 +606,12 @@ mod tests {
             .as_array()
             .expect("permissions")
             .iter()
-            .filter_map(serde_json::Value::as_str)
+            .map(|permission| {
+                permission
+                    .as_str()
+                    .or_else(|| permission["identifier"].as_str())
+                    .expect("permission name or scoped permission")
+            })
             .collect();
         let commands: Vec<&str> = list
             .split(',')

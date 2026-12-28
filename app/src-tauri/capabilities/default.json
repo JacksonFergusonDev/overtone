@@ -11,7 +11,7 @@
     "dialog:allow-message",
     "dialog:allow-save",
     {
-      "identifier": "opener:allow-open-url",
+      "identifier": "allow-open-credit",
       "allow": [
         {
           "url": "https://www.shadertoy.com/user/kishimisu"
@@ -161,6 +161,8 @@
     "allow-mirror-reconnect",
     "allow-import-play-history",
     "allow-play-history-report",
+    "allow-play-history-reconciliation",
+    "allow-decide-play-history-match",
     "allow-play-history-track",
     "allow-play-history-set",
     "allow-play-history-log",

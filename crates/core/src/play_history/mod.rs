@@ -2,7 +2,7 @@
 //!
 //! [`import()`] stores what Serato recorded. [`History::load`] reads it back
 //! and matches it to the library's tracks, and its methods work out plays,
-//! sets and statistics for a [`HistoryQuery`]. Nothing derived is stored, and
+//! sets and statistics for a [`HistoryQuery`]. Automatic matches are computed on each read, and
 //! the page, the CLI and the exports all call the same methods, so they can't
 //! disagree. The rules and what was measured to choose them are in
 //! `engineering/decisions/play-history.md`.
@@ -11,6 +11,7 @@ mod export;
 mod import;
 mod matching;
 mod plays;
+mod reconciliation;
 mod report;
 mod stats;
 
@@ -22,6 +23,7 @@ pub use jiff::tz::TimeZone;
 pub use matching::MatchMethod;
 pub use overtone_library::SetLabel;
 pub use plays::{History, HistoryQuery, NotCounted, PlayRules, SetFilter};
+pub use reconciliation::*;
 pub use report::*;
 
 use overtone_library::Library;

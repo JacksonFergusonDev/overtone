@@ -1,0 +1,1 @@
+- On Linux, Overtone now uses an updated D-Bus client to keep media controls working when another application sends unfamiliar message headers.

@@ -262,6 +262,9 @@ Built and measured on clones, never with Serato running. See [play history](deci
 Known limit, nothing to check: the start time of a set played in another time zone is local to that place only when its older `.session` file is there, because that is where Serato keeps the offset. Without one, Overtone uses this computer's time zone.
 
 - [ ] Open **History** in the packaged app and choose **Import from Serato**. It reads your real library, and the numbers look like your own playing. In **Data**, **Rules and export**, check how many plays were found in your library, and that the ones that weren't are tracks you don't have there.
+- [x] Chromium development build at 1280 × 860 and 840 × 560 with mock history. Opened **Matches**, reviewed ranked candidates, rejected and restored a candidate, linked and cleared a track, and paged through the list without horizontal clipping. Checked December 27, 2026 on macOS.
+- [ ] With the packaged app pointed to scratch copies, review matched and unmatched loads from a real Serato history. Spot-check moved and converted files and distinguish edits by ear or metadata. Compare the load and play breakdown with the original baseline. Review two distinct versions with similar names before accepting a match.
+- [ ] In a scratch library, reject a suggestion, link a different track, quit and reopen, and scan after adding a previously missing file. Check that the new file gets a match and your saved decisions are still visible. Compare the same entries with `overtone-cli --json history reconcile --all`.
 - [ ] Compare one set you remember with its track list under **Explore**, **Sets**: the tracks, the order, the start time and the date are right.
 - [ ] While Serato plays on two decks, open **History** a few times. Serato doesn't stutter or complain, and after you quit Serato and reopen the page the new set appears by itself.
 - [ ] Find out when Serato marks a track as played: load one and don't play it, play one for 5 seconds, and play one only in the headphones for over a minute. Then look at the three in **Data**, **Log**.
@@ -890,3 +893,8 @@ An automated run of the app confirmed that the items follow the page. These need
 - [ ] Open the **View** menu in and out of full screen: the last item says **Exit Full Screen**, then **Enter Full Screen**, also after you use the window's green button.
 - [ ] With VoiceOver on, go through the menu bar with `⌃⌥ M` and the arrows: it reads each title, shortcut, checkmark, and whether the item is dimmed. Choose **Track > Write Metadata to File…**: it reads the dialog that opens.
 - [ ] Close the window with **File > Close Window**, with `⌘ W`, and with the red button, once with music playing: note whether the app quits and whether that's what you want. This comes from Tauri's defaults and is the same as before the menu bar.
+
+### Linux desktop D-Bus client
+
+- [ ] On a Linux desktop, play the visualizer, confirm the screen stays awake, then leave it and confirm normal screen blanking resumes. Try the media keys.
+- [ ] Reveal a file from Check, open a set search and a visualizer credit, and confirm the file manager and external apps open while Overtone stays on its own page.

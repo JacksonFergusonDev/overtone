@@ -20,7 +20,7 @@ The three thresholds can only be changed on the Data level, and go back to the d
 
 ## Storage
 
-Migration 29 stores sources, sessions, entries and set labels. Nothing derived is stored: plays, sets, matches and statistics are worked out on every request. The plan had a table of matches. It was dropped because matching the whole history takes milliseconds and a stored match goes stale whenever a file is moved, retagged, added or removed.
+Migration 29 stores sources, sessions, entries and set labels. Plays, sets, automatic matches and statistics are worked out on each request against the current library. Migration 31 adds explicit associations and rejections keyed by recorded path and the file and tag evidence used for matching. Different sizes, durations or other evidence form separate review groups. Loads without a recorded path use their entry ID. Reviewed loads keep their decision group when a later import updates their metadata. Decisions reference the library track ID. Marking a library file missing keeps the track record and its decisions. Removing the track record removes those decisions.
 
 History that disappears from Serato stays in Overtone. The tables have no companion triggers, so nothing goes to phones or a home server.
 
@@ -37,9 +37,9 @@ A test copies a database 8 times while another thread writes to it in WAL mode, 
 
 ## Matching
 
-Tiers, in order: same path, same file name, same name with another extension, artist and title. A tier below the path needs exactly one candidate, and a file name also needs the title, BPM (allowing half and double) or key to agree. Two candidates are left unmatched and reported as such.
+Automatic matching considers the exact path, the same file name under two matching parent folders, the same file name, the same stem with a different audio extension, artist and title, and punctuation-normalized names and tags. The path comparison ignores slash spelling and normalizes Unicode, while the suffix comparison can follow a drive change. Present tracks take precedence over missing records. Lower tiers require corroboration from recorded metadata, duration, same-format size, or tempo and key. Known disagreements in title, artist, duration or filename version text prevent an automatic match. The duration tolerance is two seconds, and tempo comparison allows half and double time. Normalization folds case and separators while preserving words that distinguish edits and remixes. Candidate rank is a rule-based confidence label. Only a unique eligible candidate at the strongest tier is linked, with same-format file size as the tiebreaker. Rejecting the chosen track leaves the load open for review, and rejecting a candidate in a tie cannot decide the tie.
 
-Measured on clones of the current Serato history and Overtone library (1,152 tracks):
+The original matcher was measured on clones of Serato history and an Overtone library with 1,152 tracks:
 
 | Match | Loads (4,552) | Plays (2,314) |
 |---|---|---|
@@ -52,6 +52,8 @@ Measured on clones of the current Serato history and Overtone library (1,152 tra
 | Streamed | 148 | 77 |
 
 So 60% of plays match, or 62% without streamed ones. The plan's stand-in, Serato's own list of 6,670 files, gave 88%. The difference is the library: this one holds 1,152 files, under a different folder from the one Serato plays from, which is also why no path matches. A looser comparison of names (letters and digits only) finds no further matches, so the remaining plays are of tracks the library doesn't have. Of the file name matches, 99% carry the same title in both, or one title inside the other.
+
+Those clones were unavailable during reconciliation development. Deterministic tests cover drive and folder relocation, format conversion, punctuation differences, reused names and conflicting versions, tied candidates, persisted decisions and a subsequent scan. The earlier measurement remains the baseline for a future comparison with a read-only Serato copy.
 
 Plays without a match still count everywhere except where an Overtone track is needed (vibes, played and owned, quality flags, not played). Those say how many plays they cover.
 
