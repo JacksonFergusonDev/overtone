@@ -433,6 +433,7 @@ describe("Dedicated track inspection page", () => {
         hit_times_sec: [20, 60, 120],
         zero_share: 0.42,
         control_share: 0.11,
+        resampled_to_hz: null,
       },
       padded_spans: [{ start_sec: 40, end_sec: 55 }],
       model_windows: [
@@ -443,6 +444,7 @@ describe("Dedicated track inspection page", () => {
           bitrate_kbps: 128,
         },
       ],
+      lame_lowpass_hz: null,
     });
 
     const { user } = await renderApp();
@@ -531,6 +533,7 @@ describe("Dedicated track inspection page", () => {
       frame_grid: null,
       padded_spans: [],
       model_windows: [],
+      lame_lowpass_hz: null,
     });
 
     const { user } = await renderApp();

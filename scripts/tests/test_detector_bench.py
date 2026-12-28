@@ -450,8 +450,14 @@ def test_signals_name_the_evidence() -> None:
     assert stats.signals(row("warning", spectral_verdict="pass", model=model)) == (
         "model",
     )
-    # An edge found in a lossy file isn't what judged it.
-    assert stats.signals(row(format="mp3", opus_edge={"step_db": 20})) == ("spectrum",)
+    # An Opus edge found in a high-bitrate 48 kHz lossy file judges it too.
+    assert stats.signals(
+        row(format="mp3", sample_rate=48_000, opus_edge={"step_db": 20})
+    ) == ("Opus edge",)
+    # Hi-res files are judged by the hi-res upsample rules, not the 20 kHz Opus edge.
+    assert stats.signals(row(sample_rate=96_000, opus_edge={"step_db": 20})) == (
+        "spectrum",
+    )
 
 
 def test_reasons_are_read_back() -> None:

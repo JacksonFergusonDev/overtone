@@ -17,13 +17,14 @@ use super::spectrum::Summary;
 use super::{ANALYZER_VERSION, Analysis, second_opinion, verdict};
 
 const MAGIC: &[u8; 4] = b"OTSR";
-const FORMAT_VERSION: u8 = 2;
+const FORMAT_VERSION: u8 = 3;
 
 /// The inputs of the verdict rules for one file.
 #[derive(Debug, Clone)]
 pub struct SpectralRecord {
     format: AudioFormat,
     bitrate_kbps: Option<u32>,
+    lame_lowpass_hz: Option<u32>,
     frame_grid: FrameGridCheck,
     summary: Summary,
     model: Option<ModelOpinion>,
@@ -34,6 +35,7 @@ impl SpectralRecord {
         Self {
             format: analysis.stream.format,
             bitrate_kbps: analysis.features.bitrate_kbps,
+            lame_lowpass_hz: analysis.features.lame_lowpass_hz,
             frame_grid: analysis.features.frame_grid.clone(),
             summary: analysis.summary.clone(),
             model: analysis.report.model.clone(),
@@ -50,6 +52,7 @@ impl SpectralRecord {
                 sample_rate: self.summary.sample_rate,
                 bitrate_kbps: self.bitrate_kbps,
                 frame_grid: self.frame_grid.clone(),
+                lame_lowpass_hz: self.lame_lowpass_hz,
             },
         );
         let mut report = QualityReport {
@@ -77,6 +80,7 @@ impl SpectralRecord {
         out.write_all(&[FORMAT_VERSION, format_code(self.format)])?;
         write_text(out, key)?;
         write_u32(out, self.bitrate_kbps.unwrap_or(0))?;
+        write_u32(out, self.lame_lowpass_hz.unwrap_or(0))?;
         match &self.frame_grid {
             FrameGridCheck::NotRun => out.write_all(&[0])?,
             FrameGridCheck::Searched {
@@ -129,6 +133,7 @@ impl SpectralRecord {
         let format = format_from(read_u8(input)?)?;
         let key = read_text(input)?;
         let bitrate_kbps = Some(read_u32(input)?).filter(|&kbps| kbps > 0);
+        let lame_lowpass_hz = Some(read_u32(input)?).filter(|&hz| hz > 0);
         let frame_grid = if read_u8(input)? == 0 {
             FrameGridCheck::NotRun
         } else {
@@ -183,6 +188,7 @@ impl SpectralRecord {
             Self {
                 format,
                 bitrate_kbps,
+                lame_lowpass_hz,
                 frame_grid,
                 summary,
                 model,
@@ -296,6 +302,7 @@ mod tests {
         SpectralRecord {
             format: AudioFormat::Flac,
             bitrate_kbps: None,
+            lame_lowpass_hz: None,
             frame_grid: FrameGridCheck::Searched {
                 segments: 12,
                 strongest: Some(FrameGrid {

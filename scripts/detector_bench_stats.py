@@ -143,10 +143,9 @@ def genuine_table(groups: Iterable[tuple[str, Sequence[Row]]]) -> str:
 def signals(row: Row) -> tuple[str, ...]:
     """What flagged a file: the evidence the verdict was drawn from."""
     found = []
-    lossless = row.get("format") in ("flac", "wav", "aiff", "alac")
     if row.get("grid"):
         found.append("frame grid")
-    elif lossless and row.get("opus_edge") and row.get("sample_rate", 0) < 88_200:
+    elif row.get("opus_edge") and row.get("sample_rate", 0) < 88_200:
         found.append("Opus edge")
     elif row.get("spectral_verdict") in ("warning", "suspect"):
         found.append("spectrum")

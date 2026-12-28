@@ -132,6 +132,7 @@ fn describe(id: &str, analysis: &Analysis) -> Value {
     row["format"] = json!(analysis.stream.format);
     row["sample_rate"] = json!(analysis.sample_rate_hz);
     row["bitrate_kbps"] = json!(features.bitrate_kbps);
+    row["lame_lowpass_hz"] = json!(features.lame_lowpass_hz);
     row["wall"] = json!(features.wall.map(|wall| json!({
         "hard": wall.kind == WallKind::Hard,
         "cutoff_hz": wall.cutoff_hz,

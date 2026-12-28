@@ -123,6 +123,47 @@ The trained model matters: without it the spectral rules pass 22% of the lossles
 - **A second encoder grid inside an MP3 or AAC file** was not tried: the file's own grid is the strongest one present.
 - **AC-3, E-AC-3 and upsampled CD audio** have no new rule. Why the upsampled files pass wasn't investigated.
 
+## Changes in analyzer version 9
+
+Measured December 27, 2026 on the M3 (release builds of version 8 and version 9 scoring the exact same excerpts and files side by side) against a 1,144-file inventory from `local/music` (429 lossless: 214 dev, 215 held-out; 715 high-bitrate lossy: 368 dev, 347 held-out). All rules and thresholds in [analyzer version 9](../decisions/audio-quality-analysis.md#analyzer-version-9-lossy-to-lossy-and-hi-res-upsample-forensics) were chosen on the development split (24 sources) and synthetic fixtures, then evaluated once on the held-out split (24 unseen sources, 2,818 variant files covering all plain transcodes, disguises, upsamples, fake-bitrate re-encodes, genuine controls, and honest lossy encodes).
+
+### Summary (held-out split, 24 unseen sources, 2,818 variant files)
+
+| Metric | Version 8 | Version 9 |
+|---|---|---|
+| Plain fake lossless missed (696 files) | 20 (2.9%) | 20 (2.9%) |
+| Disguised fake lossless Suspect rate (594 files) | 69.5% (413/594) | 76.8% (456/594) |
+| Of those, upsampled to 96 kHz Suspect rate (48 files) | 6.2% (3/48) | 95.8% (46/48) |
+| CD audio upsampled to 96 kHz missed (24 files) | 95.8% (23/24) | 4.2% (1/24) |
+| CD audio upsampled to 96 kHz marked Suspect (24 files) | 0.0% (0/24) | 87.5% (21/24) |
+| Fake bitrate missed (720 files) | 52.6% (379/720) | 19.7% (142/720) |
+| Fake bitrate marked Suspect (720 files) | 15.8% (114/720) | 58.8% (423/720) |
+| Held-out real lossless files flagged (215 files) | 14 (6.5%) | 14 (6.5%) |
+| Genuine excerpts and controls flagged (184 files) | 10 (5.4%) | 10 (5.4%) |
+| Honest lossy encodes flagged, all 24 sources (600 files) | 10 (1.7%) | 9 (1.5%) |
+| Honest lossy encodes flagged, 23 clean sources (575 files) | 3 (0.5%) | 1 (0.2%) |
+| Of those, MP3s of 12 kHz low-passed audio (48 files, all sources) | 5 (10.4%) | 0 (0.0%) |
+| Held-out real high-bitrate lossy files flagged (347 files: 292 MP3, 55 AAC) | 17 (4.9%) | 22 (6.3%, 0 of 55 AAC) |
+
+On the development split (24 sources, focused on upsamples, fake-bitrate re-encodes, and negatives): CD-to-96 kHz misses fell from 83.3% (20/24) to 0.0% (0/24; 95.8% Suspect), disguised 96 kHz Suspect rate rose from 4.2% (2/48) to 97.9% (47/48), fake-bitrate misses fell from 51.1% (368/720) to 21.5% (155/720; Suspect 17.6% to 55.3%, with cross-encoder AAC improved further after phase-excluded dual-window search), honest 12 kHz low-passed MP3 false alarms fell from 16.7% (8/48) to 0.0% (0/48), and full dev lossless files had 0 verdict changes (17/214 in both).
+
+### Held-out fake bitrate breakdown by source codec
+
+| Low-bitrate source | n | Missed, v8 | Missed, v9 | Suspect, v8 | Suspect, v9 |
+|---|---|---|---|---|---|
+| MP3 96 kbps | 96 | 0.0% | 0.0% | 74.0% | 85.4% |
+| MP3 128 kbps | 96 | 20.8% | 5.2% | 16.7% | 74.0% |
+| AAC 128 kbps (Apple + FFmpeg) | 192 | 46.4% | 19.3% | 9.9% | 63.5% |
+| AAC 128 kbps (Apple `aac_at`) | 96 | 75.0% | 32.3% | 0.0% | 47.9% |
+| AAC 128 kbps (FFmpeg `aac`) | 96 | 17.7% | 6.2% | 19.8% | 79.2% |
+| MP3 160 kbps | 96 | 55.2% | 5.2% | 4.2% | 72.9% |
+| MP3 192 kbps | 96 | 94.8% | 29.2% | 0.0% | 27.1% |
+| Opus 96 kbps | 96 | 100.0% | 39.6% | 0.0% | 50.0% |
+| Dual-mono MP3 128 to 320 kbps | 24 | 25.0% | 25.0% | 16.7% | 16.7% |
+| Single-channel MP3 128 to 320 kbps | 24 | 100.0% | 95.8% | 0.0% | 0.0% |
+
+Of the 565 held-out fake-bitrate files flagged by version 9 (up from 328 in version 8), 214 are caught by cross-codec or dual-window frame grids, 58 by the lossy Opus edge detector, and 293 by spectral rules (inner shelves, LAME low-pass expectations, and the flat-splatter guard). The main remaining blind spots are `Opus 96 -> MP3 320` (where LAME 320's 20.5 kHz low-pass removes Opus's 20 kHz leakage band), same-encoder `AAC 128 -> AAC 256` (whose inner and outer grids share both window shape and phase), and single-channel `MP3 128 -> MP3 320`.
+
 ## Limits
 
 - **One library.** Mostly electronic music plus some live recordings, one person's sources. Run it on yours before trusting the rates.

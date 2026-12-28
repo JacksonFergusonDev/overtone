@@ -134,6 +134,7 @@ function createBackend(): Mocked<Backend> {
       frame_grid: null,
       padded_spans: [],
       model_windows: [],
+      lame_lowpass_hz: null,
     })),
     createVibe: vi.fn(),
     renameVibe: vi.fn(),
@@ -571,6 +572,7 @@ function createBackend(): Mocked<Backend> {
       frame_grid: null,
       padded_spans: [],
       model_windows: [],
+      lame_lowpass_hz: null,
     })),
     checkWaveform: vi.fn(async () => ({
       buckets: Array.from(

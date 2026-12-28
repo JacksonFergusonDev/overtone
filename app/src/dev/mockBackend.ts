@@ -1213,6 +1213,7 @@ export function createMockBackend(): (
         frame_grid: null,
         padded_spans: [],
         model_windows: [],
+        lame_lowpass_hz: null,
       };
     },
     create_vibe: ({ path }) => {

@@ -23,6 +23,7 @@ mod embedded_model;
 pub mod fingerprint;
 pub mod frame_grid;
 pub mod key;
+pub mod lame_header;
 #[cfg(feature = "bench-records")]
 #[doc(hidden)]
 pub mod record;
@@ -55,7 +56,7 @@ use crate::AudioError;
 
 /// Version of the analyzer's heuristics. Bump it whenever thresholds or
 /// measurements change, so stored reports from older versions are re-run.
-pub const ANALYZER_VERSION: u32 = 8;
+pub const ANALYZER_VERSION: u32 = 9;
 
 /// Points in [`Analysis::spectrum_summary`].
 pub const SPECTRUM_SUMMARY_POINTS: usize = 512;
@@ -184,9 +185,10 @@ fn forensics_from_source(
 ) -> Result<(TrackForensics, overtone_model::AudioFormat), AudioError> {
     let mut sample_rate = decoder.info().sample_rate_hz;
     let declared_bits = decoder.info().bits_per_sample;
+    let format = decoder.info().format;
     let mut welch = None;
     let mut mono = Vec::new();
-    let mut grid = (!info_is_lossy(decoder.info().format)).then(frame_grid::GridCapture::new);
+    let mut grid: Option<frame_grid::GridCapture> = None;
     let mut depth: Option<bit_depth::BitDepthCheck> = None;
 
     while let Some(block) = decoder.next_block()? {
@@ -202,6 +204,8 @@ fn forensics_from_source(
                 });
             }
             welch = Some(spectrum::Welch::new(sample_rate));
+            grid = should_capture_grid(format, sample_rate)
+                .then(|| frame_grid::GridCapture::for_rate(sample_rate));
             depth = bit_depth::BitDepthCheck::new(declared_bits, sample_rate, channels);
         }
         if let Some(check) = depth.as_mut() {
@@ -249,12 +253,10 @@ fn forensics_from_source(
     let duration_secs = frames as f64 / f64::from(sample_rate);
     let bitrate_kbps = decoder.bitrate_kbps(duration_secs);
     let info = decoder.info().clone();
-    let frame_grid_check = match grid {
-        Some(capture) if sample_rate <= frame_grid::MAX_SAMPLE_RATE_HZ => {
-            capture.finish(sample_rate)
-        }
-        _ => frame_grid::FrameGridCheck::NotRun,
-    };
+    let lame_lowpass_hz = (info.format == overtone_model::AudioFormat::Mp3)
+        .then(|| lame_header::read(path).and_then(|h| h.lowpass_hz))
+        .flatten();
+    let frame_grid_check = finish_grid(grid, info.format, sample_rate, bitrate_kbps);
     let judgement = verdict::judge(
         &summary,
         &verdict::Context {
@@ -262,6 +264,7 @@ fn forensics_from_source(
             sample_rate,
             bitrate_kbps,
             frame_grid: frame_grid_check.clone(),
+            lame_lowpass_hz,
         },
     );
     let padded_spans = depth
@@ -283,7 +286,7 @@ fn forensics_from_source(
         .collect();
 
     let (expected_cutoff_hz, expected_cutoff_label) =
-        match verdict::expected_ceiling(info.format, sample_rate, bitrate_kbps) {
+        match verdict::expected_ceiling(info.format, sample_rate, bitrate_kbps, lame_lowpass_hz) {
             Some((hz, label)) => (Some(hz), Some(label)),
             None => (None, None),
         };
@@ -315,6 +318,7 @@ fn forensics_from_source(
                 hit_times_sec: g.hit_times_sec.clone(),
                 zero_share: g.zero_share,
                 control_share: g.control_share,
+                resampled_to_hz: g.resampled_to_hz,
             })
         }
         _ => None,
@@ -338,6 +342,7 @@ fn forensics_from_source(
             frame_grid,
             padded_spans,
             model_windows: Vec::new(),
+            lame_lowpass_hz,
         },
         info.format,
     ))
@@ -479,6 +484,7 @@ fn analyze_source(
 ) -> Result<Analysis, AudioError> {
     let mut sample_rate = decoder.info().sample_rate_hz;
     let declared_bits = decoder.info().bits_per_sample;
+    let format = decoder.info().format;
 
     let mut welch = None;
     let mut image = None;
@@ -491,7 +497,7 @@ fn analyze_source(
     let mut true_peak: Option<true_peak::TruePeak> = None;
     let mut frames_seen = 0_u64;
     let mut first_sound: Option<u64> = None;
-    let mut grid = (!info_is_lossy(decoder.info().format)).then(frame_grid::GridCapture::new);
+    let mut grid: Option<frame_grid::GridCapture> = None;
     let mut key_analyzer: Option<key::KeyAnalyzer> = None;
     let mut depth: Option<bit_depth::BitDepthCheck> = None;
 
@@ -517,6 +523,8 @@ fn analyze_source(
                 .clone()
                 .map(|o| spectrogram::SpectrogramBuilder::new(o, w.bins(), w.bin_hz()));
             welch = Some(w);
+            grid = should_capture_grid(format, sample_rate)
+                .then(|| frame_grid::GridCapture::for_rate(sample_rate));
             if options.key {
                 key_analyzer = key::KeyAnalyzer::new(sample_rate);
             }
@@ -624,12 +632,10 @@ fn analyze_source(
         (duration_secs * 1000.0).round() as u64,
     );
     let info = decoder.info().clone();
-    let frame_grid = match grid {
-        Some(capture) if sample_rate <= frame_grid::MAX_SAMPLE_RATE_HZ => {
-            capture.finish(sample_rate)
-        }
-        _ => frame_grid::FrameGridCheck::NotRun,
-    };
+    let lame_lowpass_hz = (info.format == overtone_model::AudioFormat::Mp3)
+        .then(|| lame_header::read(path).and_then(|h| h.lowpass_hz))
+        .flatten();
+    let frame_grid = finish_grid(grid, info.format, sample_rate, bitrate_kbps);
     let judgement = verdict::judge(
         &summary,
         &verdict::Context {
@@ -637,6 +643,7 @@ fn analyze_source(
             sample_rate,
             bitrate_kbps,
             frame_grid,
+            lame_lowpass_hz,
         },
     );
 
@@ -688,16 +695,38 @@ fn analyze_source(
     })
 }
 
-/// Lossy files carry their own codec framing, so the lossless frame-grid
-/// detector skips them.
-fn info_is_lossy(format: overtone_model::AudioFormat) -> bool {
-    matches!(
-        format,
-        overtone_model::AudioFormat::Mp3
-            | overtone_model::AudioFormat::Aac
-            | overtone_model::AudioFormat::Opus
-            | overtone_model::AudioFormat::Vorbis
-    )
+/// Whether this stream can use frame-grid search: lossless up to 96 kHz
+/// (88.2/96 kHz are downsampled to 44.1/48 kHz) or MP3/AAC up to 48 kHz
+/// (searched cross-codec when the measured bitrate is 224 kbps or higher).
+fn should_capture_grid(format: overtone_model::AudioFormat, sample_rate: u32) -> bool {
+    match format {
+        overtone_model::AudioFormat::Mp3 | overtone_model::AudioFormat::Aac => {
+            sample_rate <= frame_grid::MAX_NATIVE_RATE_HZ
+        }
+        overtone_model::AudioFormat::Opus | overtone_model::AudioFormat::Vorbis => false,
+        _ => sample_rate <= frame_grid::MAX_SAMPLE_RATE_HZ,
+    }
+}
+
+fn finish_grid(
+    grid: Option<frame_grid::GridCapture>,
+    format: overtone_model::AudioFormat,
+    sample_rate: u32,
+    bitrate_kbps: Option<u32>,
+) -> frame_grid::FrameGridCheck {
+    let Some(capture) = grid else {
+        return frame_grid::FrameGridCheck::NotRun;
+    };
+    match format {
+        overtone_model::AudioFormat::Mp3 | overtone_model::AudioFormat::Aac => {
+            capture.finish_lossy(format, sample_rate, bitrate_kbps)
+        }
+        overtone_model::AudioFormat::Opus | overtone_model::AudioFormat::Vorbis => {
+            frame_grid::FrameGridCheck::NotRun
+        }
+        _ if sample_rate <= frame_grid::MAX_SAMPLE_RATE_HZ => capture.finish(sample_rate),
+        _ => frame_grid::FrameGridCheck::NotRun,
+    }
 }
 
 fn to_db(linear: f64) -> Option<f64> {
