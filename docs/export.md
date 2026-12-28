@@ -47,7 +47,7 @@ These come from each player's manual. MP3 and AAC must be 44.1 or 48 kHz and at 
 
 In the desktop app, use the **USB stick** card in **Sync**.
 
-The players browse a stick written this way by folder. Your cue points, loops, and beatgrids aren't on it. For those, use your DJ software's own USB export.
+The players browse a one-off stick written this way by folder. To browse playlists, waveforms, beatgrids, and Serato cues directly on Pioneer and AlphaTheta CDJs, use a saved USB export profile with **Write CDJ Device Library** turned on (see [Update a stick with a saved profile](#update-a-stick-with-a-saved-profile)).
 
 ## Formats
 
@@ -77,11 +77,13 @@ In **Sync → USB stick**, choose **Use profile**. Name the profile, pick an exi
 
 Turn on **Include nested vibes** to include tracks from the whole branch. **One folder** keeps one copy of each selected track. **Vibe folders** creates a folder for the selected vibe and its included descendants, with a copy in each folder where you assigned the track. Turn on **Write M3U8 playlist** to get a UTF-8 playlist beside the exported folders and files. It uses relative paths so it still works when the drive mounts somewhere else. Open it in software that reads M3U8.
 
+Turn on **Write CDJ Device Library** to build a Pioneer and AlphaTheta Rekordbox Device Library on the stick (`PIONEER/rekordbox/export.pdb` plus per-track `PIONEER/USBANLZ/` `.DAT` and `.EXT` analysis files). CDJ-2000NXS, CDJ-2000NXS2, CDJ-3000, XDJ-1000MK2, and XDJ-RX players then show your exported vibes as playlists, along with track metadata, monochrome and color waveforms, beatgrids from Overtone's cached analysis or track BPM, and hot cues and loops read from Serato tags on the source files. When targeting a removable USB drive with **Write CDJ Device Library** on, pick the top folder of the drive (for example `/Volumes/USB`) so `PIONEER/` sits where CDJs look for it. If an existing `PIONEER/rekordbox/export.pdb` was written by Rekordbox or modified outside Overtone, Overtone reports a conflict and leaves it untouched.
+
 From the CLI, save the profile once and reuse it:
 
 ```bash
-overtone-cli usb profile save "Club stick" --to /Volumes/USB/Set \
-  --player cdj-2000nxs --recursive --layout vibe-folders --playlist
+overtone-cli usb profile save "Club stick" --to /Volumes/USB \
+  --player cdj-2000nxs --recursive --layout vibe-folders --playlist --device-library
 overtone-cli usb preview "Club stick" --vibe "Dubs"
 overtone-cli usb export "Club stick" --vibe "Dubs"
 ```

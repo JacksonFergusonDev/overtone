@@ -30,6 +30,10 @@ pub struct UsbProfile {
     pub recursive: bool,
     pub layout: UsbLayout,
     pub playlist: bool,
+    /// Write Pioneer/AlphaTheta `PIONEER/rekordbox/export.pdb` and per-track
+    /// `PIONEER/USBANLZ/` `.DAT`/`.EXT` analysis files for CDJ/XDJ browsing.
+    #[serde(default)]
+    pub device_library: bool,
 }
 
 pub fn profiles(library: &Library) -> Result<Vec<UsbProfile>, CoreError> {

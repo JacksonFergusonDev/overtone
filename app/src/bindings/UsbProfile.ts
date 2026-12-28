@@ -2,4 +2,9 @@
 import type { Player } from "./Player";
 import type { UsbLayout } from "./UsbLayout";
 
-export type UsbProfile = { name: string, folder: string, players: Array<Player>, recursive: boolean, layout: UsbLayout, playlist: boolean, };
+export type UsbProfile = { name: string, folder: string, players: Array<Player>, recursive: boolean, layout: UsbLayout, playlist: boolean, 
+/**
+ * Write Pioneer/AlphaTheta `PIONEER/rekordbox/export.pdb` and per-track
+ * `PIONEER/USBANLZ/` `.DAT`/`.EXT` analysis files for CDJ/XDJ browsing.
+ */
+device_library: boolean, };

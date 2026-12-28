@@ -1,0 +1,1 @@
+- USB export profiles can now write a Pioneer and AlphaTheta CDJ Device Library (`PIONEER/rekordbox/export.pdb` and `PIONEER/USBANLZ/` `.DAT` and `.EXT` files) with playlists, waveforms, beatgrids, and Serato hot cues and loops (see [USB export](../docs/export.md)).

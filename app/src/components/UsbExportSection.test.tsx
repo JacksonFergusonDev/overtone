@@ -158,6 +158,7 @@ describe("USB stick export", () => {
       recursive: true,
       layout: "vibe_folders",
       playlist: true,
+      device_library: false,
     };
     const { user, usb } = await openUsbCard();
     backend.usbProfiles.mockResolvedValue([profile]);
@@ -187,6 +188,8 @@ describe("USB stick export", () => {
         action: "add",
         message: "",
       },
+      device_library: null,
+      anlz_count: 0,
       problems: [],
       notes: [],
       retained: 0,
@@ -199,6 +202,9 @@ describe("USB stick export", () => {
       unchanged: 0,
       playlist_written: false,
       playlist_error: null,
+      device_library_written: false,
+      anlz_written: 0,
+      device_library_error: null,
     });
     await user.click(within(usb).getByRole("button", { name: "Use profile" }));
     await within(usb).findByRole("option", { name: "Booth" });
@@ -244,5 +250,70 @@ describe("USB stick export", () => {
     expect(
       await within(usb).findByText("Check again to resume the export."),
     ).toBeVisible();
+  });
+
+  it("toggles CDJ Device Library and shows export.pdb in the preview", async () => {
+    const profile: UsbProfile = {
+      name: "CDJ Stick",
+      folder: "/Volumes/USB",
+      players: ["cdj-3000"],
+      recursive: true,
+      layout: "vibe_folders",
+      playlist: false,
+      device_library: true,
+    };
+    const { user, usb } = await openUsbCard();
+    backend.usbProfiles.mockResolvedValue([profile]);
+    backend.previewUsbExport.mockResolvedValue({
+      folder: profile.folder,
+      volume: null,
+      entries: [
+        {
+          track_id: 1,
+          source: "/music/Alpha.flac",
+          path: "Dubs/Alpha.flac",
+          action: "unchanged",
+          message: "",
+        },
+      ],
+      playlist: null,
+      device_library: {
+        track_id: null,
+        source: "Rekordbox Device Library",
+        path: "PIONEER/rekordbox/export.pdb",
+        action: "add",
+        message:
+          "Rekordbox Device Library for 1 tracks (2 analysis files to write).",
+      },
+      anlz_count: 2,
+      problems: [],
+      notes: [],
+      retained: 0,
+      estimated_bytes: 120_000,
+      estimated_seconds: 1,
+      token: "dl-plan",
+    });
+    await user.click(within(usb).getByRole("button", { name: "Use profile" }));
+    await within(usb).findByRole("option", { name: "CDJ Stick" });
+    await user.selectOptions(
+      within(usb).getByRole("combobox", { name: "Saved USB profile" }),
+      "CDJ Stick",
+    );
+    expect(
+      within(usb).getByRole("checkbox", { name: "Write CDJ Device Library" }),
+    ).toBeChecked();
+    await user.selectOptions(
+      within(usb).getByRole("combobox", { name: "Vibe for profile export" }),
+      "1",
+    );
+    await user.click(
+      within(usb).getByRole("button", { name: "Check changes" }),
+    );
+    expect(
+      await within(usb).findByText("PIONEER/rekordbox/export.pdb"),
+    ).toBeVisible();
+    expect(
+      within(usb).getByRole("button", { name: "Export changes" }),
+    ).toBeEnabled();
   });
 });

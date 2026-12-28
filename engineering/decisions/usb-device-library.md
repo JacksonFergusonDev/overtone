@@ -1,0 +1,34 @@
+# Native CDJ USB device library export (`export.pdb` and ANLZ)
+
+Decided December 28, 2026. Implemented in `crates/sync-rekordbox/src/pdb/` and `crates/sync-rekordbox/src/anlz/`, wired into incremental USB profiles in `crates/core/src/export/usb/device_library.rs`, `crates/cli/src/commands/usb.rs`, and `app/src/components/ManagedUsbExport.tsx`.
+
+## Decision
+
+- Incremental USB export profiles gain an opt-in `device_library: bool` flag (`#[serde(default)]` for backwards compatibility with saved profiles). When enabled, Overtone writes a Pioneer and AlphaTheta Rekordbox Device Library alongside the exported audio copies: `PIONEER/rekordbox/export.pdb` plus per-track `PIONEER/USBANLZ/Pxxx/<8-hex>/ANLZ0000.DAT` and `ANLZ0000.EXT`.
+- The binary codecs are written in clean-room safe Rust (`unsafe_code = "forbid"`) inside `overtone-sync-rekordbox` with no new third-party runtime dependencies, avoiding license-incompatible code (EPL-2.0 `crate-digger` and `dysentery`, AGPL-3.0 `dj-usb-tkit`) while matching the documented Pioneer byte formats and real Pioneer ANLZ files under `local/rekordbox/share/PIONEER/USBANLZ/`.
+- Every write stays strictly inside the profile's destination folder and is guarded by `ProtectedRoots` and `.overtone-usb.json`. On removable drives (`volume.external`), CDJs only look for `/PIONEER/rekordbox/export.pdb` at the top of the drive, so `preview` refuses a subfolder target when `device_library` is on and tells you to pick the drive root.
+- Existing `PIONEER/rekordbox/export.pdb` or `ANLZ0000.{DAT,EXT}` files that Overtone did not create (or that changed outside Overtone) are reported as `Conflict` and never overwritten, protecting live Rekordbox USB sticks. Overtone-owned `export.pdb` updates write a sibling `.export.pdb.overtone-bak` backup before staging, self-validate the new binary with `validate_pdb`, atomically rename into place with fsync and read-back verification, and restore the backup if replacement fails.
+
+## Binary format layout
+
+### DeviceSQL `export.pdb`
+
+- Fixed 4096-byte pages (`PAGE_SIZE = 4096`), little-endian integers throughout.
+- Page 0 carries the file header (`len_page = 4096`, `num_tables = 20`, `next_unused_page`, `sequence`) and the 20-entry table directory covering table types `0..=19`: `Tracks` (0), `Genres` (1), `Artists` (2), `Albums` (3), `Labels` (4), `Keys` (5), `Colors` (6), `PlaylistTree` (7), `PlaylistEntries` (8), `Unknown9..12` (9..=12), `Artwork` (13), `Unknown14..15` (14..=15), `Columns` (16), `HistoryPlaylists` (17), `HistoryEntries` (18), and `History` (19).
+- Every table starts with a 4096-byte Index Page (`page_flags = 0x64`, `0x03EC` magic, `0x1FFFFFF8` empty slots) linked to zero or more Data Pages (`page_flags = 0x24`). Rows are 4-byte aligned in the page heap starting at `0x28` (for Renesas SH-4A / ARM alignment safety on CDJs), capped at 240 rows per page so both 13-bit `num_row_offsets` readers and legacy 8-bit `num_rows_small` readers agree. The row index footer grows backwards from byte 4096 in 16-row groups (`ofs[15..0]`, `row_pf`, `tran_rf`).
+- `DeviceSqlString` encodes ASCII strings up to 126 bytes as compact Short ASCII (`((len + 1) << 1) | 1`), longer ASCII strings as `0x40` with a 16-bit length, and any non-ASCII Unicode string as `0x90` UTF-16LE.
+- Entity tables (`Genres`, `Artists`, `Albums`, `Labels`, `Keys`, `Artwork`) are deduplicated and sorted case-insensitively with 1-based IDs. `Colors` carries the standard 8 Rekordbox colors (1..=8), and `Columns` carries the standard CDJ browse columns. `TrackRow` (subtype `0x0024`) writes `tempo = round(bpm * 100)`, actual exported file size, sample rate, sample depth, bitrate, duration in seconds, `file_type` (`MP3=0x01`, `M4A=0x04`, `FLAC=0x05`, `WAV=0x0B`, `AIFF=0x0C`), leading-slash forward-slash `file_path`, `analyze_path`, `analyze_date`, and `autoload_hotcues = "ON"` when the track carries hot cues. `PlaylistTree` and `PlaylistEntries` mirror the exported vibe hierarchy (a folder with a child playlist for direct tracks when a vibe has child vibes, matching Overtone's Rekordbox XML convention).
+
+### ANLZ `.DAT` and `.EXT`
+
+- Deterministic, FAT32-safe paths `PIONEER/USBANLZ/Pxxx/<8-hex>/ANLZ0000.{DAT,EXT}` derived from the BLAKE3 hash of the normalized USB `file_path` (`P001`..`P999` + 8 uppercase hex characters).
+- `ANLZ0000.DAT`: `PMAI` header (28 bytes) followed by `PPTH` (UTF-16BE NUL-terminated path matching `export.pdb`), `PQTZ` (beatgrid from Overtone's cached/fused beat grid, falling back to Serato `BeatGrid` and then a constant-BPM grid from track BPM), `PWAV` (400-byte monochrome preview), `PWV2` (100-byte tiny preview), and two `PCOB` cue lists (hot cues and memory cues).
+- `ANLZ0000.EXT`: `PMAI` header followed by `PPTH`, `PWV3` (monochrome detail waveform at 150 entries/sec), `PCOB` (hot + memory cues), `PCO2` (extended hot + memory cues with UTF-16BE labels, nearest Rekordbox color codes, and RGB values read from Serato `Markers2` / `Markers_` tags on the source file), `PWV5` (RGB detail waveform at 150 entries/sec, 2 bytes/entry), and `PWV4` (1200-column color preview waveform, 6 bytes/entry).
+- Waveform peaks come from `library.waveform(track.id)` when cached, falling back to a loudness-skipped Symphonia decode only for tracks whose ANLZ files need writing.
+
+## Verification and measurements
+
+- **Pure-Rust validators and property tests:** `validate_pdb` checks page sizes, page chains, `used_size + free_size + footer_size`, row bitmasks, string decoding, playlist tree acyclicity, and every cross-table foreign key. `validate_anlz` checks `PMAI` lengths, tag boundaries, `PPTH`, `PQTZ`, `PWAV`/`PWV2`/`PWV3`/`PWV4`/`PWV5`, `PCOB`, and `PCO2`, and is also tested directly against real Pioneer `.DAT`/`.EXT` files in `local/rekordbox/share/PIONEER/USBANLZ/`. `proptest` suites fuzz `DeviceSqlString` Unicode round-trips, multi-page `export.pdb` builds, and ANLZ path/beatgrid/cue encoding.
+- **Measured on real tracks from `local/music/` (December 28, 2026, Apple Silicon Mac, debug CLI):** 6 APFS-cloned tracks (2 FLAC, 2 MP3, 2 M4A) across a two-level vibe branch (`Booth` and `Booth/Warmup`) targeting `cdj-2000nxs2` exported in 4.46 s, writing `PIONEER/rekordbox/export.pdb` (126,976 bytes, 31 pages) and 12 ANLZ files (720,589 bytes total). A follow-up `usb preview` reported `device_library = unchanged`, `anlz_count = 0`, and `estimated_bytes = 0`.
+- **Independent external parser (`pyrekordbox 0.5.0`):** `pyrekordbox.anlz.AnlzFile.parse_file` parsed all 6 generated `.DAT` and 6 generated `.EXT` files cleanly with zero errors, reading 2,634 `PQTZ` beats, 400-byte `PWAV`, 100-byte `PWV2`, 150 Hz `PWV3`/`PWV5`, 1200-column `PWV4`, and 2 Serato-sourced cues in both `PCOB` and `PCO2`.
+- **Hardware verification:** Real CDJ/XDJ hardware loading and Rekordbox Device view checks cannot run in CI and are tracked in [CDJ USB device library export](../manual-verification.md#cdj-usb-device-library-export).

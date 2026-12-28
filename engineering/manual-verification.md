@@ -906,3 +906,14 @@ An automated run of the app confirmed that the items follow the page. These need
 
 - [ ] On a Linux desktop, play the visualizer, confirm the screen stays awake, then leave it and confirm normal screen blanking resumes. Try the media keys.
 - [ ] Reveal a file from Check, open a set search and a visualizer credit, and confirm the file manager and external apps open while Overtone stays on its own page.
+
+## CDJ USB device library export
+
+Use a spare FAT32 USB stick (or a fresh staging folder copied to the top of a FAT32 stick). Never point a test profile at a live Rekordbox performance stick you rely on.
+
+- [ ] Save a USB profile pointing at the top of the stick (`/Volumes/<USB>`) with **Write CDJ Device Library** turned on (`--device-library` in the CLI), export a vibe branch that includes both lossless and lossy tracks plus tracks with Serato hot cues and loops, and confirm `PIONEER/rekordbox/export.pdb` and `PIONEER/USBANLZ/Pxxx/<8-hex>/ANLZ0000.{DAT,EXT}` appear at the drive root.
+- [ ] Plug the stick into a CDJ-3000, CDJ-2000NXS2, CDJ-2000NXS, XDJ-1000MK2, or XDJ-RX (and open it under **Devices** in Rekordbox 6 or 7). Confirm the exported vibes appear in the Playlist menu in the expected hierarchy, tracks load with correct title, artist, genre, key, and BPM, preview and detail waveforms render cleanly in monochrome and RGB modes, beatgrids line up on the first downbeat, and Serato hot cues and loops appear with their labels and colors. On older firmware (CDJ-2000NXS and XDJ-RX), also confirm the browse menu columns (Table 16 plain Short ASCII column names such as GENRE, ARTIST, ALBUM, TRACK, BPM, KEY) display and sort cleanly.
+- [ ] Edit one track's title in Overtone, run **Check changes**, and confirm only the changed track copy and `PIONEER/rekordbox/export.pdb` are marked **Update** while unchanged tracks keep their existing ANLZ files. Re-export and confirm the updated title shows on hardware without losing other tracks.
+- [ ] Point a profile with **Write CDJ Device Library** at a subfolder on a removable stick (for example `/Volumes/<USB>/Set`) and confirm Overtone refuses with a problem telling you to choose the drive's top folder.
+- [ ] Point a profile with **Write CDJ Device Library** at a stick that already has a Rekordbox-created `PIONEER/rekordbox/export.pdb`, run **Check changes**, and confirm Overtone flags `PIONEER/rekordbox/export.pdb` as **Changed on drive** (conflict) and leaves the existing file byte-identical.
+- [ ] In **Sync → USB stick → Use profile** at 1280×860 and 840×560, confirm the **Write CDJ Device Library** checkbox, preview row for `PIONEER/rekordbox/export.pdb`, and export confirmation dialog fit cleanly without horizontal clipping.

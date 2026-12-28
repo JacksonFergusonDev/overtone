@@ -14,6 +14,9 @@ use crate::players::{
 };
 
 use super::super::{self as export, Job};
+use super::device_library::{
+    DeviceLibraryPlan, ExportedCopySpec, output_spec, plan_device_library,
+};
 use super::manifest::{
     Manifest, Record, destination_root, digest, ensure_directory, folded, observe, refusal,
 };
@@ -54,6 +57,9 @@ pub struct UsbPlan {
     pub volume: Option<Volume>,
     pub entries: Vec<UsbEntry>,
     pub playlist: Option<UsbEntry>,
+    pub device_library: Option<UsbEntry>,
+    /// Number of ANLZ `.DAT`/`.EXT` files to write or update in this run.
+    pub anlz_count: usize,
     pub problems: Vec<String>,
     pub notes: Vec<String>,
     /// Copies from earlier exports that this selection leaves on the drive.
@@ -81,6 +87,7 @@ pub(super) struct Prepared {
     pub view: UsbPlan,
     pub changes: Vec<Change>,
     pub playlist: Option<PlaylistChange>,
+    pub device_library: Option<DeviceLibraryPlan>,
     pub manifest: Manifest,
 }
 
@@ -157,7 +164,7 @@ fn safe_component(name: &str) -> String {
     }
 }
 
-fn track_folder(path: &VibePath, root_depth: usize) -> String {
+pub(super) fn track_folder(path: &VibePath, root_depth: usize) -> String {
     path.segments()[root_depth - 1..]
         .iter()
         .map(|segment| safe_component(segment))
@@ -421,6 +428,7 @@ struct Planner<'a> {
     view: UsbPlan,
     staging_space: StagingSpace,
     changes: Vec<Change>,
+    copies: Vec<ExportedCopySpec>,
 }
 
 impl Planner<'_> {
@@ -563,6 +571,18 @@ impl Planner<'_> {
             .filter(|text| !text.is_empty())
             .collect::<Vec<_>>()
             .join(" ");
+            if matches!(
+                action,
+                UsbAction::Add | UsbAction::Update | UsbAction::Unchanged
+            ) {
+                self.copies.push(output_spec(
+                    track,
+                    planned,
+                    record.path.clone(),
+                    parent.clone(),
+                    source_hash.clone(),
+                ));
+            }
             self.view.entries.push(UsbEntry {
                 track_id: Some(id),
                 source: source.clone(),
@@ -670,6 +690,10 @@ impl Planner<'_> {
     }
 }
 
+fn is_device_library_path(path: &str) -> bool {
+    folded(path).starts_with("pioneer/")
+}
+
 pub(super) fn prepare(
     library: &Library,
     profile: &UsbProfile,
@@ -682,20 +706,48 @@ pub(super) fn prepare(
     let manifest = Manifest::read(root)?;
     let (tracks, mut folders, vibe) = select(library, profile, selection)?;
     let compatibility = players::plan_managed_export(library, &tracks, root, &profile.players)?;
+    let mut subfolders = planned_subfolders(&folders);
+    if profile.device_library {
+        subfolders
+            .entry(String::new())
+            .or_default()
+            .insert(folded("PIONEER"));
+    }
+    let mut notes = compatibility.notes;
+    let mut problems = compatibility.problems;
+    if profile.device_library {
+        notes.retain(|note| !note.starts_with("Files on the stick are browsed by folder."));
+        notes.push(
+            "Writes PIONEER/rekordbox/export.pdb and PIONEER/USBANLZ/ analysis files so CDJs and XDJs can browse playlists, waveforms, beatgrids, and cues."
+                .into(),
+        );
+        if compatibility
+            .volume
+            .as_ref()
+            .is_some_and(|volume| volume.external && volume.depth > 0)
+        {
+            problems.push(
+                "CDJ device library export writes PIONEER/ at the top of the drive. Choose the drive's top folder instead of a subfolder."
+                    .into(),
+            );
+        }
+    }
     let mut planner = Planner {
         library,
         root,
         manifest: &manifest,
         folders: BTreeMap::new(),
-        subfolders: planned_subfolders(&folders),
+        subfolders,
         selected: HashSet::new(),
         view: UsbPlan {
             folder: compatibility.folder,
             volume: compatibility.volume,
-            problems: compatibility.problems,
-            notes: compatibility.notes,
+            problems,
+            notes,
             entries: Vec::new(),
             playlist: None,
+            device_library: None,
+            anlz_count: 0,
             retained: 0,
             estimated_bytes: 0,
             estimated_seconds: 0,
@@ -703,6 +755,7 @@ pub(super) fn prepare(
         },
         staging_space: StagingSpace::default(),
         changes: Vec::new(),
+        copies: Vec::new(),
     };
     for (track, plan) in tracks.iter().zip(&compatibility.tracks) {
         let parents = folders
@@ -711,13 +764,92 @@ pub(super) fn prepare(
         planner.track(track, plan, parents)?;
     }
     let playlist = planner.playlist(profile, vibe.as_ref())?;
+    let device_library = if profile.device_library {
+        let dl_plan = plan_device_library(
+            library,
+            root,
+            &manifest,
+            profile,
+            selection,
+            &planner.copies,
+            &mut planner.selected,
+        )?;
+        for track in &dl_plan.tracks {
+            if track.dat.action.writes() {
+                planner
+                    .staging_space
+                    .account(track.dat.estimated_bytes, track.dat.previous_bytes);
+            }
+            if track.ext.action.writes() {
+                planner
+                    .staging_space
+                    .account(track.ext.estimated_bytes, track.ext.previous_bytes);
+            }
+        }
+        if dl_plan.estimated_anlz_bytes > 0 {
+            planner.view.estimated_seconds += dl_plan.estimated_anlz_bytes.div_ceil(10_000_000);
+        }
+        if dl_plan.entry.action.writes() {
+            if dl_plan.pdb_expected.is_some() {
+                // Replacement temporarily keeps the previous export.pdb, a
+                // sibling backup copy, and the newly staged temp file.
+                planner.staging_space.account(
+                    dl_plan
+                        .pdb_previous_bytes
+                        .saturating_add(dl_plan.estimated_pdb_bytes),
+                    dl_plan.pdb_previous_bytes.saturating_mul(2),
+                );
+            } else {
+                planner
+                    .staging_space
+                    .account(dl_plan.estimated_pdb_bytes, 0);
+            }
+        }
+        planner.view.anlz_count = dl_plan.anlz_writes;
+        planner.view.device_library = Some(dl_plan.entry.clone());
+        Some(dl_plan)
+    } else {
+        None
+    };
     planner.view.estimated_bytes = planner.staging_space.peak;
     planner.drive_limits();
     planner.view.retained = manifest
         .records
-        .keys()
-        .filter(|owner| !planner.selected.contains(*owner))
+        .iter()
+        .filter(|(owner, record)| {
+            !planner.selected.contains(*owner) && !is_device_library_path(&record.path)
+        })
         .count();
+    if profile.device_library && planner.view.retained > 0 {
+        planner.view.notes.push(
+            "PIONEER/rekordbox/export.pdb will only list tracks from this selection on CDJs. Export a parent vibe to keep multiple vibes browsable together."
+                .into(),
+        );
+        if let Some(entry) = planner.view.device_library.as_mut()
+            && entry.action != UsbAction::Conflict
+        {
+            if !entry.message.is_empty() {
+                entry.message.push(' ');
+            }
+            entry.message.push_str(
+                "Only this selection will appear in CDJ playlists; export a parent vibe to include multiple vibes together.",
+            );
+        }
+    } else if !profile.device_library
+        && manifest
+            .records
+            .values()
+            .any(|record| folded(&record.path) == "pioneer/rekordbox/export.pdb")
+        && observe(root, "PIONEER/rekordbox/export.pdb")
+            .ok()
+            .flatten()
+            .is_some()
+    {
+        planner.view.notes.push(
+            "An Overtone-managed PIONEER/rekordbox/export.pdb is still on this drive and will stay stale until you turn Write CDJ Device Library back on or remove PIONEER/."
+                .into(),
+        );
+    }
     let track_inputs: Vec<_> = planner
         .changes
         .iter()
@@ -726,6 +858,26 @@ pub(super) fn prepare(
     let playlist_input = playlist
         .as_ref()
         .map(|change| (&change.record, &change.expected));
+    let device_library_input = device_library.as_ref().map(|dl| {
+        let anlz_inputs: Vec<_> = dl
+            .tracks
+            .iter()
+            .map(|t| {
+                (
+                    &t.dat.record,
+                    &t.dat.expected,
+                    &t.ext.record,
+                    &t.ext.expected,
+                )
+            })
+            .collect();
+        (
+            &dl.pdb_record,
+            &dl.pdb_expected,
+            dl.anlz_writes,
+            anlz_inputs,
+        )
+    });
     planner.view.token = input_hash(&(
         &manifest.root_id,
         profile,
@@ -733,14 +885,17 @@ pub(super) fn prepare(
         &planner.view.folder,
         &planner.view.entries,
         &planner.view.playlist,
+        &planner.view.device_library,
         &planner.view.problems,
         track_inputs,
         playlist_input,
+        device_library_input,
     ))?;
     Ok(Prepared {
         view: planner.view,
         changes: planner.changes,
         playlist,
+        device_library,
         manifest,
     })
 }

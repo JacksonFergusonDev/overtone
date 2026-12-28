@@ -2,6 +2,7 @@
 //! every profile targeting that folder. Only verified, previously recorded
 //! files can be updated in place.
 
+mod device_library;
 mod manifest;
 mod plan;
 mod profiles;
@@ -39,6 +40,12 @@ pub struct UsbReport {
     pub unchanged: usize,
     pub playlist_written: bool,
     pub playlist_error: Option<String>,
+    #[serde(default)]
+    pub device_library_written: bool,
+    #[serde(default)]
+    pub anlz_written: usize,
+    #[serde(default)]
+    pub device_library_error: Option<String>,
 }
 
 /// Rechecks the drive, sources and export settings before writing. Pass a
@@ -57,6 +64,7 @@ pub fn export(
         view,
         changes,
         playlist,
+        device_library,
         mut manifest,
     } = prepare(library, profile, selection, &root)?;
     if manifest.root_id != root_id {
@@ -102,6 +110,12 @@ pub fn export(
         playlist_written: false,
         playlist_error: view
             .playlist
+            .filter(|entry| entry.action == UsbAction::Conflict)
+            .map(|entry| entry.message),
+        device_library_written: false,
+        anlz_written: 0,
+        device_library_error: view
+            .device_library
             .filter(|entry| entry.action == UsbAction::Conflict)
             .map(|entry| entry.message),
     };
@@ -159,6 +173,19 @@ pub fn export(
             Ok(()) => report.playlist_written = true,
             Err(err) => report.playlist_error = Some(err.to_string()),
         }
+    }
+    if !report.tracks.cancelled
+        && report.tracks.failures.is_empty()
+        && let Some(dl_plan) = device_library
+    {
+        let outcome =
+            device_library::write_device_library(library, &root, &mut manifest, &dl_plan, cancel);
+        report.anlz_written = outcome.anlz_written;
+        report.device_library_written = outcome.pdb_written;
+        if let Some(err) = outcome.error {
+            report.device_library_error = Some(err);
+        }
+        report.tracks.cancelled = cancel.load(Ordering::Relaxed);
     }
     Ok(report)
 }

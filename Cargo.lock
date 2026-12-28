@@ -5136,6 +5136,7 @@ dependencies = [
  "blake3",
  "overtone-fs",
  "overtone-model",
+ "proptest",
  "quick-xml 0.42.0",
  "rusqlite",
  "sysinfo",

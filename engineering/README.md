@@ -31,6 +31,7 @@
 - [Import check: what DJ app importers refuse](decisions/import-check.md)
 - [Lossless conversion to FLAC](decisions/lossless-conversion.md)
 - [Player compatibility for USB exports](decisions/player-compatibility.md)
+- [CDJ USB device library export (`export.pdb` and ANLZ)](decisions/usb-device-library.md)
 - [DJ software sync: Serato, Rekordbox, and Traktor Rust ecosystems](decisions/dj-software-sync.md)
 - [Interrupted writes to DJ software and restoring backups](decisions/interrupted-writes.md)
 - [QR codes for pairing a phone](decisions/pairing-qr-codes.md)
