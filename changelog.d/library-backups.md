@@ -1,0 +1,1 @@
+- Save and verify Overtone library snapshots in Settings or with `overtone-cli backup`. See changes to Vibes, memberships, quality reviews, and metadata overrides, recover selected edits, or export your library to use on another computer.

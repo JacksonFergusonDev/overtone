@@ -24,8 +24,8 @@ use commands::history;
 #[cfg(desktop)]
 use commands::mirror;
 use commands::{
-    apple, check, collection, companion, double, files, library, metadata, player, quality, sets,
-    stage as native, sync, tags, update, vibes,
+    apple, backups, check, collection, companion, double, files, library, metadata, player,
+    quality, sets, stage as native, sync, tags, update, vibes,
 };
 pub use error::CommandError;
 pub use state::AppState;
@@ -47,6 +47,15 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         library::list_tracks,
         library::get_track,
         library::library_health,
+        backups::library_backup_status,
+        backups::create_library_backup,
+        backups::set_library_backup_policy,
+        backups::verify_library_backup,
+        backups::preview_library_recovery,
+        backups::recover_library_organization,
+        backups::library_organization_history,
+        backups::export_library_archive,
+        backups::import_library_archive,
         library::review_library_health,
         library::find_duplicates,
         library::list_roots,
@@ -350,6 +359,8 @@ pub fn run() {
                     let _ = handle.run_on_main_thread(f);
                 }));
             }
+            #[cfg(desktop)]
+            backups::start_periodic_backups(state.library_path().to_path_buf());
             app.manage(state);
             #[cfg(desktop)]
             {
@@ -424,6 +435,9 @@ mod tests {
             ("app_status", serde_json::json!({})),
             ("list_tracks", serde_json::json!({})),
             ("library_health", serde_json::json!({ "refresh": false })),
+            ("library_backup_status", serde_json::json!({})),
+            ("create_library_backup", serde_json::json!({})),
+            ("library_organization_history", serde_json::json!({})),
             (
                 "review_library_health",
                 serde_json::json!({ "ids": [], "dismissed": true }),

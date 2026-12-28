@@ -1539,3 +1539,58 @@ fn an_edit_keeps_its_age_when_the_phones_clock_is_corrected() {
         .expect("set");
     assert!((now_millis() - set_at).abs() < 60_000, "{set_at}");
 }
+
+#[test]
+fn absent_companion_tracks_and_vibes_share_one_backup_and_keep_caches_if_it_fails() {
+    use overtone_library::BackupReason;
+
+    let mut pair = Pair::new();
+    let a = pair.add_file("a.flac", b"a", Some("a"));
+    let b = pair.add_file("b.flac", b"b", Some("b"));
+    let vibe = pair.desktop.create_vibe(&path("Warmup")).unwrap();
+    pair.desktop.assign_vibe(&[a, b], vibe.id).unwrap();
+    pair.sync();
+    let first = pair.download(pair.phone_id(a));
+    let second = pair.download(pair.phone_id(b));
+    let store = pair.phone.backup_directory().unwrap();
+    let parked_store = pair.dir.path().join("parked");
+    std::fs::rename(&store, &parked_store).unwrap();
+    std::fs::write(&store, "blocked").unwrap();
+    pair.desktop.delete_vibe(vibe.id).unwrap();
+    pair.desktop.forget_track(a).unwrap();
+    pair.desktop.forget_track(b).unwrap();
+
+    assert!(pair.try_sync().is_err());
+    assert!(first.is_file() && second.is_file());
+    assert_eq!(pair.phone.tracks().unwrap().len(), 2);
+    assert_eq!(names(&pair.phone), ["Warmup"]);
+
+    std::fs::remove_file(&store).unwrap();
+    std::fs::rename(&parked_store, &store).unwrap();
+    pair.sync();
+    assert!(!first.exists() && !second.exists());
+    assert!(pair.phone.tracks().unwrap().is_empty());
+    assert!(names(&pair.phone).is_empty());
+    let status = pair.phone.backup_status().unwrap();
+    assert_eq!(
+        status
+            .snapshots
+            .iter()
+            .filter(|copy| copy.reason == BackupReason::BeforeBulkEdit)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_fresh_library_can_import_after_its_host_id_was_provisioned() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Library::open(&dir.path().join("source.sqlite")).unwrap();
+    source.create_vibe(&path("Warmup")).unwrap();
+    let archive = dir.path().join("portable.overtone-backup");
+    source.export_archive(&archive).unwrap();
+    let target = Library::open(&dir.path().join("target.sqlite")).unwrap();
+    overtone_companion::ensure_host_id(&target).unwrap();
+    target.import_archive(&archive).unwrap();
+    assert_eq!(names(&target), ["Warmup"]);
+}

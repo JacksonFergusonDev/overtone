@@ -55,7 +55,7 @@ Copy files into the music folder over SMB, SFTP, or rsync. The server notices ne
 
 ## Upgrade and back up
 
-To upgrade, stop the service, install the new binary, and start it again. If the new version changes the library's format, the server first keeps a copy of the old library in `/var/lib/overtone-server/backups/`, because a binary cannot go back to an older format afterwards. If there is no room for the copy, the server does not start and leaves the library as it was. Start the new version once before you use `pair` or `devices`.
+To upgrade, stop the service, install the new binary, and start it again. If the new version changes the library's format, the server first keeps a copy of the old library in `/var/lib/overtone-server/library.sqlite.backups/`, because a binary cannot go back to an older format afterwards. If there is no room for the copy, the server does not start and leaves the library as it was. Start the new version once before you use `pair` or `devices`.
 
 Back up `/var/lib/overtone-server/library.sqlite` (your Vibes, reviews, and analysis; the server can rebuild the analysis but not your Vibes) with the service stopped, or with `sqlite3 library.sqlite ".backup copy.sqlite"`. If you restore an older copy over the current one, the server notices when it starts and tells phones to download the full catalog again once.
 

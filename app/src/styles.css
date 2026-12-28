@@ -1506,6 +1506,95 @@ div.empty p {
   outline: none;
 }
 
+.library-backups {
+  min-width: 0;
+}
+
+.backup-content:not([hidden]),
+.backup-preview {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.backup-content > .btn {
+  justify-self: start;
+}
+
+.backup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+
+.backup-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.backup-field input,
+.backup-field select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.backup-field input[type="number"] {
+  width: 13ch;
+}
+
+.backup-picker {
+  justify-self: start;
+}
+
+.backup-list {
+  display: grid;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.backup-list > li {
+  display: grid;
+  gap: 6px;
+  padding-block: 10px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.backup-choice {
+  display: flex;
+  gap: 8px;
+  align-items: start;
+  cursor: pointer;
+}
+
+.backup-choice input {
+  margin-top: 2px;
+}
+
+.backup-path {
+  font-size: 12px;
+}
+
+.backup-values {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.backup-values dt {
+  color: var(--muted);
+}
+
+.backup-values dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
 .home-grid {
   list-style: none;
   margin: 0;

@@ -17,6 +17,7 @@ use ts_rs::TS;
 
 pub mod apple;
 pub mod audit;
+pub mod backups;
 pub mod beat_cache;
 pub mod beat_fusion;
 pub mod check;
@@ -144,6 +145,7 @@ impl CoreError {
             Self::Library(LibraryError::FieldNotAllowed { .. }) => "field_not_allowed",
             Self::Library(LibraryError::WouldReplace { .. }) => "would_replace",
             Self::Library(LibraryError::SuggestionDecided { .. }) => "already_decided",
+            Self::Library(LibraryError::Backup(_)) => "library_backup",
             Self::Library(_) => "library",
             #[cfg(feature = "dj-sync")]
             Self::Serato(SeratoError::SeratoRunning)

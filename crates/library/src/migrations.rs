@@ -39,6 +39,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0029_play_history.sql"),
     include_str!("../migrations/0030_library_health.sql"),
     include_str!("../migrations/0031_play_history_decisions.sql"),
+    include_str!("../migrations/0032_organization_history.sql"),
 ];
 
 /// Schema version this build creates and understands.
@@ -53,7 +54,7 @@ pub(crate) fn apply(conn: &mut Connection) -> Result<(), LibraryError> {
     apply_up_to(conn, MIGRATIONS.len())
 }
 
-fn apply_up_to(conn: &mut Connection, count: usize) -> Result<(), LibraryError> {
+pub(crate) fn apply_up_to(conn: &mut Connection, count: usize) -> Result<(), LibraryError> {
     let found = current_version(conn)?;
     if found > SCHEMA_VERSION {
         return Err(LibraryError::SchemaTooNew {

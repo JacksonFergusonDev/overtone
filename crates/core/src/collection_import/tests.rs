@@ -185,7 +185,14 @@ fn repeated_tiers_are_reviewed_then_applied_in_place() {
 fn stale_and_failed_import_leave_no_catalog_changes() {
     let dir = TempDir::new().expect("tempdir");
     let root = source(&dir);
-    let library = Library::open_in_memory().expect("library");
+    let library = Library::open(&dir.path().join("test.sqlite")).expect("library");
+    library
+        .update_backup_policy(overtone_library::BackupPolicy {
+            max_snapshots: 1,
+            ..Default::default()
+        })
+        .expect("policy");
+    let original = library.create_backup().expect("manual snapshot");
     let plan = plan_folder(&library, &root, Some(rules())).expect("preview");
     std::fs::remove_file(root.join("Bass/My Favourite/Rollers/track-0.wav")).expect("change");
     assert!(matches!(
@@ -198,6 +205,10 @@ fn stale_and_failed_import_leave_no_catalog_changes() {
             "test rollback"
         )))
         .is_err()
+    );
+    assert_eq!(
+        library.backup_status().expect("snapshots").snapshots,
+        [original]
     );
     assert!(library.tracks().expect("tracks").is_empty());
     assert!(library.vibes().expect("vibes").is_empty());

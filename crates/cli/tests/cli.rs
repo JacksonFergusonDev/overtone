@@ -1032,3 +1032,40 @@ fn history_reconciles_and_saves_decisions_in_json_mode() {
         assert_eq!(result["rows"][0]["method"], method);
     }
 }
+
+#[test]
+fn library_backup_preview_recovery_and_portable_restore_are_json() {
+    let dir = TempDir::new().expect("tempdir");
+    assert!(run_json(&dir, &["vibe", "create", "Deep"]).0);
+    let (ok, saved) = run_json(&dir, &["backup", "create"]);
+    assert!(ok, "{saved}");
+    let id = saved["id"].as_str().expect("snapshot ID");
+    assert!(run_json(&dir, &["vibe", "rename", "Deep", "Late"]).0);
+    let (ok, preview) = run_json(&dir, &["backup", "preview", id]);
+    assert!(ok, "{preview}");
+    let change = &preview[0];
+    assert_eq!(change["snapshot"], "Deep");
+    assert_eq!(change["current"], "Late");
+    let selected = change["id"].as_str().expect("change ID");
+    let (ok, recovered) = run_json(&dir, &["backup", "recover", id, "--select", selected]);
+    assert!(ok, "{recovered}");
+    assert_eq!(recovered["applied"], 1);
+    let (ok, events) = run_json(
+        &dir,
+        &["backup", "history", "--kind", "vibe", "--limit", "1"],
+    );
+    assert!(ok, "{events}");
+    assert_eq!(events[0]["current"], "Deep");
+    let archive = dir.path().join("copy.overtone-backup");
+    let archive = archive.to_str().unwrap();
+    assert!(run_json(&dir, &["backup", "export", archive]).0);
+    assert!(run_json(&dir, &["backup", "verify-archive", archive]).0);
+    let target = dir.path().join("new.sqlite");
+    let target = target.to_str().unwrap();
+    let (ok, result) = run_json(&dir, &["--library", target, "backup", "restore", archive]);
+    assert!(ok, "{result}");
+    assert!(!run_json(&dir, &["--library", target, "backup", "restore", archive]).0);
+    let (ok, vibes) = run_json(&dir, &["--library", target, "vibe", "ls"]);
+    assert!(ok, "{vibes}");
+    assert_eq!(vibes[0]["path"], "Deep");
+}

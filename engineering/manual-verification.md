@@ -16,7 +16,7 @@ For a feature or fix, run the row that covers your change and the detailed cases
 
 | Setup | Start here |
 | --- | --- |
-| Desktop app on each platform you ship | Open the packaged app, scan a scratch folder, play and scrub a track, then open its inspector at the default and minimum window sizes. See [desktop interface](#desktop-app-interface), [library health](#library-health), [playback quality](#playback-quality-listen), and [Linux desktop](#linux-desktop-app). |
+| Desktop app on each platform you ship | Open the packaged app, scan a scratch folder, play and scrub a track, then open its inspector at the default and minimum window sizes. See [desktop interface](#desktop-app-interface), [library health](#library-health), [library backups](#library-backups-and-recovery), [playback quality](#playback-quality-listen), and [Linux desktop](#linux-desktop-app). |
 | Scratch audio files or a USB stick | Audit a known good and flagged file. If the change writes tags, converts audio, or exports to a player, run that operation on a copy and listen to or reopen the output. See [quality analysis](#quality-analysis-listen-and-look), [field writes](#field-writes-meta-apply), [conversion](#lossless-conversion), and [USB export](#usb-export-for-players). |
 | Real DJ app with a throwaway library | Export one test crate or playlist and open it in the target app. Play a track and check that its cue points and other existing DJ data survive. For database writes, verify the backup and the final result. See [Serato](#serato-crate-sync), [Rekordbox XML](#rekordbox-xml-export), [Rekordbox My Tags](#rekordbox-my-tags-masterdb), and [Traktor](#traktor-collection-sync). |
 | Android phone and scratch Mac | Play a local track, pair with the Mac, sync, and play a synced track. For an updater change, run the signed-to-signed test. See [Android APK](#android-apk), [companion sync](#desktop-to-mobile-companion-sync), and [Android updater](#android-in-app-apk-updater). |
@@ -676,7 +676,15 @@ Needs a Linux machine: a Raspberry Pi 5 (and a Pi 4, or a mini PC, if you have t
 - [ ] Put the music folder under `/home` and on a USB disk and an SMB mount: confirm the service can read it with `ProtectHome=read-only`, and that it cannot write to it (`sudo -u overtone touch` fails).
 - [ ] Run `gh workflow run release.yml --ref <branch>` (a dry run) after merging this stack: confirm both Linux archives and their `.sha256` files are built, `overtone-server --version` matches, the archives unpack flat with the four files, and they run on a Pi and on Ubuntu 24.04.
 - [ ] Check the oldest glibc the release archive needs (`objdump -T overtone-server | grep GLIBC_ | sort -uV | tail -1`) against Raspberry Pi OS (Debian 13).
-- [ ] Upgrade a server that has a library from the previous release: confirm a copy appears in `backups/` and the server starts on the migrated library.
+- [ ] Upgrade a server that has a library from the previous release: confirm a copy appears in `library.sqlite.backups/` and the server starts on the migrated library.
+
+## Library backups and recovery
+
+- [ ] With a scratch library in the packaged app, open **Settings > Library backups** at 1280 × 860 and 840 × 560. Reach the snapshot picker, compare controls, checkboxes, and confirmation by keyboard. Check that long paths and lists wrap without horizontal scrolling.
+- [ ] Create a snapshot, change a metadata override and quality review, then delete a nested Vibe containing a track. Find the edits in **Change history**. Compare with the saved snapshot and recover the selected Vibes and membership. Check that the metadata and review edits you left unselected are still in the inspector.
+- [ ] In the native save dialog, export a library archive. Verify a snapshot from Settings, then import the archive into an empty scratch Overtone profile with the audio available at the saved paths. Compare tracks, Vibes, and history and play one track. Try importing into a populated scratch profile and confirm its existing data remains.
+- [ ] Restore a scratch archive from a profile that had sharing enabled and a paired phone. Relaunch and confirm sharing is off and the phone has to pair again.
+- [ ] Reduce the backup count and storage limit from Settings. Check that the latest managed snapshot stays and that an exported archive and the backups from DJ sync stay available.
 
 ## Linux desktop app
 
