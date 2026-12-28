@@ -57,6 +57,7 @@ const EMPTY: UsbProfile = {
   recursive: true,
   layout: "vibe_folders",
   playlist: false,
+  device_library: false,
 };
 
 const STATUS: Record<UsbAction, string> = {
@@ -98,7 +99,11 @@ function Preview({ plan }: { plan: UsbPlan }) {
   const listed = plan.entries.filter(
     (entry) => entry.action !== "unchanged" || entry.message,
   );
-  const entries = plan.playlist ? [...listed, plan.playlist] : listed;
+  const entries = [
+    ...listed,
+    ...(plan.playlist ? [plan.playlist] : []),
+    ...(plan.device_library ? [plan.device_library] : []),
+  ];
   const skipped = count("skipped");
   return (
     <div className="plan">
@@ -179,6 +184,9 @@ function ExportResult({ report }: { report: UsbReport }) {
       {report.playlist_error && (
         <p className="banner banner-warn">{report.playlist_error}</p>
       )}
+      {report.device_library_error && (
+        <p className="banner banner-warn">{report.device_library_error}</p>
+      )}
     </div>
   );
 }
@@ -230,7 +238,8 @@ export function ManagedUsbExport({
   const exportable =
     !blockingProblem &&
     (plan.entries.some((entry) => writes(entry.action)) ||
-      writes(plan.playlist?.action));
+      writes(plan.playlist?.action) ||
+      writes(plan.device_library?.action));
 
   const chooseProfile = (name: string) => {
     setSelectedName(name);
@@ -306,10 +315,13 @@ export function ManagedUsbExport({
   const exportNow = async () => {
     if (!plan) return;
     const copies = plan.entries.filter((entry) => writes(entry.action)).length;
+    const title = copies
+      ? `Write ${plural(copies, "track copy", "track copies")}?`
+      : writes(plan.device_library?.action)
+        ? "Write CDJ Device Library?"
+        : "Write the playlist?";
     const ok = await confirmAction({
-      title: copies
-        ? `Write ${plural(copies, "track copy", "track copies")}?`
-        : "Write the playlist?",
+      title,
       body: `Overtone will apply the changes shown for\n${plan.folder}\n\nCopies you changed outside Overtone will stay on the drive.`,
       confirmLabel: "Export",
     });
@@ -409,6 +421,16 @@ export function ManagedUsbExport({
             }
           />
           Write M3U8 playlist
+        </label>
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={draft.device_library}
+            onChange={(event) =>
+              setDraft({ ...draft, device_library: event.target.checked })
+            }
+          />
+          Write CDJ Device Library
         </label>
       </div>
       <div className="details-actions">

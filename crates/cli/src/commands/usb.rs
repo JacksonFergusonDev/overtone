@@ -57,6 +57,9 @@ pub struct ProfileArgs {
     /// Write a UTF-8 M3U playlist containing relative paths.
     #[arg(long)]
     playlist: bool,
+    /// Write Pioneer/AlphaTheta CDJ Device Library (PIONEER/rekordbox/export.pdb and USBANLZ).
+    #[arg(long)]
+    device_library: bool,
 }
 
 #[derive(Debug, Args)]
@@ -138,6 +141,7 @@ fn print_plan(plan: &UsbPlan) {
         .entries
         .iter()
         .chain(plan.playlist.iter())
+        .chain(plan.device_library.iter())
         .filter(|entry| entry.action != UsbAction::Unchanged || !entry.message.is_empty())
     {
         let label = match entry.action {
@@ -191,6 +195,7 @@ pub fn run(library: &Library, command: &UsbCommand, out: &Output) -> Result<(), 
                         Layout::VibeFolders => UsbLayout::VibeFolders,
                     },
                     playlist: args.playlist,
+                    device_library: args.device_library,
                 },
             )?;
             out.emit(&profile, || {
@@ -232,17 +237,22 @@ pub fn run(library: &Library, command: &UsbCommand, out: &Output) -> Result<(), 
             )?;
             bar.finish_and_clear();
             out.emit(&report, || {
+                let mut extras = String::new();
+                if report.playlist_written {
+                    extras.push_str(", playlist written");
+                }
+                if report.device_library_written {
+                    extras.push_str(&format!(
+                        ", CDJ device library written ({} ANLZ files)",
+                        report.anlz_written
+                    ));
+                }
                 println!(
-                    "Exported {} track copies, {} unchanged, {} left out, {} failed{}",
+                    "Exported {} track copies, {} unchanged, {} left out, {} failed{extras}",
                     report.tracks.exported.len(),
                     report.unchanged,
                     report.tracks.skipped.len(),
                     report.tracks.failures.len(),
-                    if report.playlist_written {
-                        ", playlist written"
-                    } else {
-                        ""
-                    },
                 );
                 for item in report.tracks.skipped.iter().chain(&report.tracks.failures) {
                     println!("  Track {}: {}", item.track_id.0, item.message);
@@ -250,10 +260,17 @@ pub fn run(library: &Library, command: &UsbCommand, out: &Output) -> Result<(), 
                 if let Some(error) = &report.playlist_error {
                     println!("  Playlist: {error}");
                 }
+                if let Some(error) = &report.device_library_error {
+                    println!("  Device library: {error}");
+                }
             });
             out.finish_batch(
-                report.tracks.exported.len() + usize::from(report.playlist_written),
-                report.tracks.failures.len() + usize::from(report.playlist_error.is_some()),
+                report.tracks.exported.len()
+                    + usize::from(report.playlist_written)
+                    + usize::from(report.device_library_written),
+                report.tracks.failures.len()
+                    + usize::from(report.playlist_error.is_some())
+                    + usize::from(report.device_library_error.is_some()),
             );
         }
     }

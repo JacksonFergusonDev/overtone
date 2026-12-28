@@ -326,6 +326,26 @@ export function createMetadataMock(ctx: MockContext) {
           message: "",
         }
       : null;
+    const pdbKey = `${profile.folder}/PIONEER/rekordbox/export.pdb`;
+    const playableCount = entries.filter(
+      (entry) =>
+        entry.action === "add" ||
+        entry.action === "update" ||
+        entry.action === "unchanged",
+    ).length;
+    const device_library: UsbPlan["device_library"] = profile.device_library
+      ? {
+          track_id: null,
+          source: "Rekordbox Device Library",
+          path: "PIONEER/rekordbox/export.pdb",
+          action: usbCopies.has(pdbKey) ? "unchanged" : "add",
+          message: `Rekordbox Device Library for ${playableCount} tracks (${playableCount * 2} analysis files to write).`,
+        }
+      : null;
+    const anlz_count =
+      profile.device_library && device_library?.action !== "unchanged"
+        ? playableCount * 2
+        : 0;
     const writes = entries.filter(
       (entry) => entry.action === "add" || entry.action === "update",
     );
@@ -334,12 +354,22 @@ export function createMetadataMock(ctx: MockContext) {
       volume: compatibility.volume,
       entries,
       playlist,
+      device_library,
+      anlz_count,
       problems: compatibility.problems,
       notes: compatibility.notes,
       retained: 0,
-      estimated_bytes: writes.length * 8_000_000,
+      estimated_bytes:
+        writes.length * 8_000_000 +
+        (profile.device_library ? playableCount * 120_000 + 100_000 : 0),
       estimated_seconds: writes.length * 2,
-      token: JSON.stringify([profile, selection, entries, playlist]),
+      token: JSON.stringify([
+        profile,
+        selection,
+        entries,
+        playlist,
+        device_library,
+      ]),
     };
   };
   const overrides = new Map<number, Map<MetadataField, Override>>();
@@ -927,6 +957,13 @@ export function createMetadataMock(ctx: MockContext) {
           playlist.path !== null;
         if (playlistWritten)
           usbCopies.set(`${profile.folder}/${playlist.path}`, "");
+        const dl = plan.device_library;
+        const deviceLibraryWritten =
+          !tracks.cancelled &&
+          (dl?.action === "add" || dl?.action === "update") &&
+          dl.path !== null;
+        if (deviceLibraryWritten && dl?.path)
+          usbCopies.set(`${profile.folder}/${dl.path}`, "");
         return {
           tracks,
           unchanged: plan.entries.filter(
@@ -934,6 +971,9 @@ export function createMetadataMock(ctx: MockContext) {
           ).length,
           playlist_written: playlistWritten,
           playlist_error: null,
+          device_library_written: deviceLibraryWritten,
+          anlz_written: deviceLibraryWritten ? plan.anlz_count : 0,
+          device_library_error: null,
         };
       }),
     player_profiles: async () => PLAYER_PROFILES,

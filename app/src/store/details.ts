@@ -263,7 +263,7 @@ export const runUsbExport = (
     "export",
     (onProgress) => backend.runUsbExport(profile, selection, token, onProgress),
     (r) =>
-      `${r.tracks.cancelled ? "Export paused after writing" : "Exported"} ${plural(r.tracks.exported.length, "copy", "copies")}, ${r.unchanged} unchanged${r.playlist_written ? ", playlist written" : ""}${r.tracks.failures.length ? `, ${r.tracks.failures.length} failed` : ""}`,
+      `${r.tracks.cancelled ? "Export paused after writing" : "Exported"} ${plural(r.tracks.exported.length, "copy", "copies")}, ${r.unchanged} unchanged${r.playlist_written ? ", playlist written" : ""}${r.device_library_written ? ", CDJ Device Library written" : ""}${r.tracks.failures.length ? `, ${r.tracks.failures.length} failed` : ""}`,
   );
 
 export const runConvert = (trackIds: TrackId[] | null) =>

@@ -2,7 +2,11 @@
 import type { UsbEntry } from "./UsbEntry";
 import type { Volume } from "./Volume";
 
-export type UsbPlan = { folder: string, volume: Volume | null, entries: Array<UsbEntry>, playlist: UsbEntry | null, problems: Array<string>, notes: Array<string>, 
+export type UsbPlan = { folder: string, volume: Volume | null, entries: Array<UsbEntry>, playlist: UsbEntry | null, device_library: UsbEntry | null, 
+/**
+ * Number of ANLZ `.DAT`/`.EXT` files to write or update in this run.
+ */
+anlz_count: number, problems: Array<string>, notes: Array<string>, 
 /**
  * Copies from earlier exports that this selection leaves on the drive.
  */
