@@ -241,6 +241,10 @@ pub struct ForensicFrameGrid {
     pub hit_times_sec: Vec<f32>,
     pub zero_share: f32,
     pub control_share: f32,
+    /// Original sample rate the audio was resampled back to when the grid
+    /// only appeared after rate conversion (e.g. 44.1 kHz inside a 48 or 96 kHz file).
+    #[serde(default)]
+    pub resampled_to_hz: Option<u32>,
 }
 
 /// Trained model (lossprint) score for one 14.5-second window.
@@ -278,4 +282,7 @@ pub struct TrackForensics {
     pub padded_spans: Vec<TimeRange>,
     /// Per-window trained model scores across the track, when scored on Core ML.
     pub model_windows: Vec<ModelWindowScore>,
+    /// Lowpass filter frequency declared in the MP3 LAME header, in Hz, when present.
+    #[serde(default)]
+    pub lame_lowpass_hz: Option<u32>,
 }

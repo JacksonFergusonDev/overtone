@@ -19,7 +19,7 @@ mod flac;
 mod id3;
 mod iff;
 mod mp4;
-mod mpeg;
+pub(crate) mod mpeg;
 pub mod repair;
 mod serato;
 mod tail;

@@ -441,6 +441,7 @@ fn real_128k_upscaled_to_320k_is_suspect() {
     )
     .expect("mp3");
     assert!(analysis.features.bitrate_kbps.expect("bitrate") >= 300);
+    assert_eq!(analysis.features.lame_lowpass_hz, Some(20_500));
     assert_eq!(
         verdict(&analysis),
         QualityVerdict::Suspect,
@@ -859,4 +860,211 @@ fn the_model_leaves_high_bitrate_lossy_files_alone() {
     assert!(with_model.model.is_none(), "{with_model:?}");
     assert_eq!(with_model.verdict, without.verdict);
     assert_eq!(with_model.reason, without.reason);
+}
+
+#[test]
+fn cd_flac_upsampled_to_96_khz_is_suspect() {
+    let temp = TempLibrary::new();
+    let cd = temp.add_fixture("cd-src", &long_noise(22_050.0), Fixture::Flac { bits: 16 });
+    let Some(up96) = resampled(&temp, &cd, 96_000, "cd-up96") else {
+        eprintln!("skipping: needs ffmpeg");
+        return;
+    };
+    let analysis = analyze(&up96, &AnalysisOptions::default()).expect("analyze");
+    assert_eq!(
+        verdict(&analysis),
+        QualityVerdict::Suspect,
+        "{:?}",
+        analysis.report
+    );
+}
+
+#[test]
+fn mp3_upsampled_to_96_khz_recovers_downsampled_frame_grid() {
+    let temp = TempLibrary::new();
+    let Some(up96) = high_bitrate_transcode(&temp, "mp3-for-96", "libmp3lame", &["-b:a", "320k"])
+        .and_then(|path| resampled(&temp, &path, 96_000, "mp3-up96"))
+    else {
+        eprintln!("skipping: needs ffmpeg with libmp3lame");
+        return;
+    };
+    let analysis = analyze(&up96, &AnalysisOptions::default()).expect("analyze");
+    let grid = analysis.features.frame_grid.found().expect("frame grid");
+    assert_eq!(
+        (grid.codec, grid.resampled_to_hz),
+        (LossyCodec::Mp3, Some(44_100))
+    );
+    assert_eq!(
+        verdict(&analysis),
+        QualityVerdict::Suspect,
+        "{:?}",
+        analysis.report
+    );
+}
+
+#[test]
+fn cross_codec_fake_bitrate_detects_inner_frame_grid_while_honest_encodes_pass() {
+    let temp = TempLibrary::new();
+    let Ok(ffmpeg) = overtone_ffmpeg::Ffmpeg::locate() else {
+        eprintln!("skipping: needs ffmpeg");
+        return;
+    };
+    if !ffmpeg.has_encoder("libmp3lame").unwrap_or(false) {
+        eprintln!("skipping: needs libmp3lame");
+        return;
+    }
+    let wav = temp.add_fixture(
+        "cross-src",
+        &long_noise(22_050.0),
+        Fixture::Wav { bits: 16 },
+    );
+
+    // Honest 320 kbps MP3 and 256 kbps AAC must pass with clean cross-codec grids.
+    let honest_mp3 = temp.dir.path().join("honest-320.mp3");
+    let honest_aac = temp.dir.path().join("honest-256.m4a");
+    assert!(
+        ffmpeg
+            .command()
+            .arg("-i")
+            .arg(&wav)
+            .args(["-c:a", "libmp3lame", "-b:a", "320k"])
+            .arg(&honest_mp3)
+            .status()
+            .expect("ffmpeg")
+            .success()
+    );
+    assert!(
+        ffmpeg
+            .command()
+            .arg("-i")
+            .arg(&wav)
+            .args(["-c:a", "aac", "-b:a", "256k"])
+            .arg(&honest_aac)
+            .status()
+            .expect("ffmpeg")
+            .success()
+    );
+    let a_mp3 = analyze(&honest_mp3, &AnalysisOptions::default()).expect("analyze honest mp3");
+    assert_eq!(verdict(&a_mp3), QualityVerdict::Pass, "{:?}", a_mp3.report);
+    assert!(
+        a_mp3.features.frame_grid.clean(),
+        "{:?}",
+        a_mp3.features.frame_grid
+    );
+    let a_aac = analyze(&honest_aac, &AnalysisOptions::default()).expect("analyze honest aac");
+    assert_eq!(verdict(&a_aac), QualityVerdict::Pass, "{:?}", a_aac.report);
+    assert!(
+        a_aac.features.frame_grid.clean(),
+        "{:?}",
+        a_aac.features.frame_grid
+    );
+
+    // MP3 128k -> AAC 256k recovers the inner MP3 frame grid.
+    let mp3_128 = temp.dir.path().join("src-128.mp3");
+    let mp3_to_aac = temp.dir.path().join("mp3-128-to-aac-256.m4a");
+    assert!(
+        ffmpeg
+            .command()
+            .arg("-i")
+            .arg(&wav)
+            .args(["-c:a", "libmp3lame", "-b:a", "128k"])
+            .arg(&mp3_128)
+            .status()
+            .expect("ffmpeg")
+            .success()
+    );
+    assert!(
+        ffmpeg
+            .command()
+            .arg("-i")
+            .arg(&mp3_128)
+            .args(["-c:a", "aac", "-b:a", "256k"])
+            .arg(&mp3_to_aac)
+            .status()
+            .expect("ffmpeg")
+            .success()
+    );
+    let a_m2a = analyze(&mp3_to_aac, &AnalysisOptions::default()).expect("analyze mp3->aac");
+    assert_eq!(
+        verdict(&a_m2a),
+        QualityVerdict::Suspect,
+        "{:?}",
+        a_m2a.report
+    );
+    let grid = a_m2a.features.frame_grid.found().expect("inner MP3 grid");
+    assert_eq!(grid.codec, LossyCodec::Mp3);
+
+    // AAC 128k -> MP3 320k recovers the inner AAC frame grid.
+    let aac_128 = temp.dir.path().join("src-128.m4a");
+    let aac_to_mp3 = temp.dir.path().join("aac-128-to-mp3-320.mp3");
+    assert!(
+        ffmpeg
+            .command()
+            .arg("-i")
+            .arg(&wav)
+            .args(["-c:a", "aac", "-b:a", "128k"])
+            .arg(&aac_128)
+            .status()
+            .expect("ffmpeg")
+            .success()
+    );
+    assert!(
+        ffmpeg
+            .command()
+            .arg("-i")
+            .arg(&aac_128)
+            .args(["-c:a", "libmp3lame", "-b:a", "320k"])
+            .arg(&aac_to_mp3)
+            .status()
+            .expect("ffmpeg")
+            .success()
+    );
+    let a_a2m = analyze(&aac_to_mp3, &AnalysisOptions::default()).expect("analyze aac->mp3");
+    assert_eq!(
+        verdict(&a_a2m),
+        QualityVerdict::Suspect,
+        "{:?}",
+        a_a2m.report
+    );
+    let grid = a_a2m.features.frame_grid.found().expect("inner AAC grid");
+    assert_eq!(grid.codec, LossyCodec::Aac);
+}
+
+#[test]
+fn honest_12_khz_lowpassed_mp3_320_is_not_flagged() {
+    let temp = TempLibrary::new();
+    let Ok(ffmpeg) = overtone_ffmpeg::Ffmpeg::locate() else {
+        eprintln!("skipping: needs ffmpeg");
+        return;
+    };
+    if !ffmpeg.has_encoder("libmp3lame").unwrap_or(false) {
+        eprintln!("skipping: needs libmp3lame");
+        return;
+    }
+    let wav = temp.add_fixture("lp12-src", &long_noise(22_050.0), Fixture::Wav { bits: 16 });
+    let mp3 = temp.dir.path().join("lp12-320.mp3");
+    assert!(
+        ffmpeg
+            .command()
+            .arg("-i")
+            .arg(&wav)
+            .args([
+                "-af",
+                "lowpass=f=12000:poles=2,lowpass=f=12000:poles=2",
+                "-c:a",
+                "libmp3lame",
+                "-b:a",
+                "320k",
+            ])
+            .arg(&mp3)
+            .status()
+            .expect("ffmpeg")
+            .success()
+    );
+    let analysis = analyze(&mp3, &AnalysisOptions::default()).expect("analyze");
+    assert!(
+        !verdict(&analysis).needs_review(),
+        "low-passed honest 320 kbps MP3 should not be flagged: {:?}",
+        analysis.report
+    );
 }

@@ -90,8 +90,14 @@ use super::spectrum::{FLOOR_DB, Summary};
 // | PASS_MIN_HZ                 | 20.8 kHz   | Content or wall at or above this is a full-band CD master   |
 // | HIRES_MIN_RATE_HZ           | 88.2 kHz   | Sample rates judged as hi-res                               |
 // | HIRES_CONTENT_MIN_HZ        | 24.5 kHz   | Hi-res must carry content above this                        |
+// | HIRES_ULTRA_LO_HZ           | 25.5 kHz   | Start of ultrasonic floor check above 48 kHz Nyquist        |
+// | HIRES_UPSAMPLE_SUSPECT_DROP | 18 dB      | CD/48k Nyquist drop onto empty/flat floor: Suspect upsample |
+// | HIRES_UPSAMPLE_WARNING_DROP | 14 dB      | Smaller Nyquist drop onto empty/flat floor: Warning         |
 // | LOSSY_SUSPECT_MARGIN_HZ     | 1500 Hz    | Wall this far under the bitrate's expected cutoff: upscaled |
 // | LOSSY_WARNING_MARGIN_HZ     | 700 Hz     | Wall this far under it: Warning                             |
+// | LAME_EXPECTED_CAP_HZ        | 19.5 kHz   | Cap when raising expected cutoff from verified LAME lowpass |
+// | OPUS_LOSSY_MIN_STEP_DB      | 12 dB      | 20 kHz step onto flat floor in 48 kHz lossy (15.5+ Suspect) |
+// | ROLLOFF_REF_DROP_DB         | 28 dB      | Pre-wall rolloff protecting genuinely low-passed lossy      |
 
 /// Resolution of the smoothed spectrum the detector works on.
 pub const GRID_HZ: f32 = 50.0;
@@ -186,10 +192,55 @@ pub const PASS_MIN_HZ: f32 = 20_800.0;
 pub const HIRES_MIN_RATE_HZ: u32 = 88_200;
 /// A hi-res file must carry content above this to be more than CD audio.
 pub const HIRES_CONTENT_MIN_HZ: f32 = 24_500.0;
+/// Start of the ultrasonic band checked above 48 kHz Nyquist and its
+/// resampler transition band.
+pub const HIRES_ULTRA_LO_HZ: f32 = 25_500.0;
+const HIRES_ULTRA_MIN_SPAN_HZ: f32 = 4_000.0;
+const HIRES_EMPTY_MEAN_DB: f32 = -120.0;
+const HIRES_EMPTY_HOLD_P95_DB: f32 = -100.0;
+const HIRES_FLAT_MAX_SPREAD_DB: f32 = 3.0;
+const HIRES_FLAT_MAX_TILT_DB: f32 = 4.0;
+const HIRES_FLAT_MAX_PEAK_OVER_MEAN_DB: f32 = 20.0;
+pub const HIRES_UPSAMPLE_SUSPECT_DROP_DB: f32 = 18.0;
+pub const HIRES_UPSAMPLE_WARNING_DROP_DB: f32 = 14.0;
 /// A lossy file whose wall sits this far under its bitrate's expected
 /// cutoff is Suspect of being re-encoded from a lower bitrate.
 pub const LOSSY_SUSPECT_MARGIN_HZ: f32 = 1500.0;
 pub const LOSSY_WARNING_MARGIN_HZ: f32 = 700.0;
+/// Cap on the expected cutoff when raised from a verified LAME header
+/// lowpass (e.g. V0 declares 22.1 kHz, capped here so genuine 19.5 to 20 kHz
+/// masters still pass while 18.6 to 18.85 kHz 192 kbps walls are caught).
+pub const LAME_EXPECTED_CAP_HZ: f32 = 19_600.0;
+/// Two-step re-encode shelf inside a high-bitrate (>= 224 kbps) lossy file
+/// whose outer wall sits at 19 kHz or above (e.g. 192 -> 320 kbps MP3).
+const REENCODE_MIN_BITRATE_KBPS: u32 = 224;
+const REENCODE_OUTER_MIN_HZ: f32 = 19_000.0;
+const REENCODE_SHELF_MIN_HZ: f32 = 700.0;
+const REENCODE_SHELF_MAX_HZ: f32 = 3_000.0;
+const REENCODE_STEP_MAX_HZ: f32 = 19_200.0;
+const REENCODE_SHELF_BELOW_DB: f32 = 14.0;
+const REENCODE_SHELF_PEAK_BELOW_DB: f32 = 10.0;
+const REENCODE_SHELF_OVER_FLOOR_DB: f32 = 8.0;
+const REENCODE_SHELF_MAX_SPREAD_DB: f32 = 4.0;
+/// Opus 20 kHz step preserved inside a high-bitrate 48 kHz MP3 or AAC file.
+const OPUS_LOSSY_MIN_STEP_DB: f32 = 12.0;
+const OPUS_LOSSY_TOLERANCE_HZ: f32 = 200.0;
+const OPUS_LOSSY_SHARPNESS: f32 = 0.72;
+const OPUS_LOSSY_AAC_FLOOR_HI_HZ: f32 = 20_950.0;
+const OPUS_LOSSY_MP3_FLOOR_HI_HZ: f32 = 22_500.0;
+const OPUS_LOSSY_DEEP_STEP_DB: f32 = 25.0;
+const OPUS_LOSSY_DEEP_MAX_SPREAD_DB: f32 = 3.5;
+/// Pre-wall roll-off thresholds protecting genuinely low-passed / dark
+/// material encoded honestly at high bitrates (where the outer encoder drops
+/// an already-quiet tail near 16 to 19 kHz).
+const ROLLOFF_BELOW_MAX_DB: f32 = -76.0;
+const ROLLOFF_REF_DROP_DB: f32 = 28.0;
+const ROLLOFF_MID_DROP_DB: f32 = 20.0;
+const ROLLOFF_SLOPE_MIN_DB_PER_OCT: f32 = 38.0;
+const ROLLOFF_DEEP_BELOW_MAX_DB: f32 = -95.0;
+const ROLLOFF_DEEP_REF_DROP_DB: f32 = 22.0;
+const ROLLOFF_DEEP_MID_DROP_DB: f32 = 18.0;
+const ROLLOFF_DEEP_SLOPE_MIN_DB_PER_OCT: f32 = 28.0;
 
 /// Without a wall, a judgement from how far content reaches needs the
 /// program (1-8 kHz) at least this loud; near-silent interludes are
@@ -292,6 +343,8 @@ pub struct SpectralFeatures {
     pub frame_grid: FrameGridCheck,
     /// The step an Opus encoder leaves at 20 kHz, when the spectrum has it.
     pub opus_edge: Option<OpusEdge>,
+    /// Lowpass filter frequency declared in the MP3 LAME header, in Hz.
+    pub lame_lowpass_hz: Option<u32>,
 }
 
 /// The shape an Opus encoder leaves at the top of the band.
@@ -306,19 +359,47 @@ pub struct OpusEdge {
     pub floor_spread_db: f32,
 }
 
+/// Effective expected lossy cutoff, factoring in a verified MP3 LAME header
+/// lowpass when present. Never lowers the bitrate table's expectation: a
+/// 32 kHz 320 kbps MP3 made from a 96 kbps source writes a 16 kHz LAME
+/// lowpass at its Nyquist, which is itself evidence of the 96 kbps origin.
+pub(crate) fn effective_lossy_cutoff_hz(
+    format: AudioFormat,
+    bitrate_kbps: u32,
+    lame_lowpass_hz: Option<u32>,
+) -> Option<f32> {
+    let base = expected_lossy_cutoff_hz(format, bitrate_kbps)?;
+    if format == AudioFormat::Mp3
+        && let Some(lp) = lame_lowpass_hz
+    {
+        let lp_hz = lp as f32;
+        if lp_hz >= LAME_EXPECTED_CAP_HZ && base < LAME_EXPECTED_CAP_HZ {
+            return Some(LAME_EXPECTED_CAP_HZ);
+        }
+    }
+    Some(base)
+}
+
 /// Expected frequency ceiling for a container/bitrate, paired with a short
 /// human-readable label for spectrogram overlays.
 pub(crate) fn expected_ceiling(
     format: AudioFormat,
     sample_rate: u32,
     bitrate_kbps: Option<u32>,
+    lame_lowpass_hz: Option<u32>,
 ) -> Option<(f32, String)> {
     match format {
         AudioFormat::Mp3 | AudioFormat::Aac | AudioFormat::Opus | AudioFormat::Vorbis => {
             let kbps = bitrate_kbps?;
-            let hz = expected_lossy_cutoff_hz(format, kbps)?;
+            let hz = effective_lossy_cutoff_hz(format, kbps, lame_lowpass_hz)?;
             let codec = container_name(format);
-            Some((hz, format!("{kbps} kbps {codec}")))
+            let label = match (format, lame_lowpass_hz) {
+                (AudioFormat::Mp3, Some(lp)) => {
+                    format!("{kbps} kbps {codec} (LAME {:.1} kHz)", lp as f32 / 1000.0)
+                }
+                _ => format!("{kbps} kbps {codec}"),
+            };
+            Some((hz, label))
         }
         AudioFormat::Flac | AudioFormat::Wav | AudioFormat::Aiff | AudioFormat::Alac => {
             if sample_rate >= HIRES_MIN_RATE_HZ {
@@ -340,6 +421,7 @@ pub(crate) struct Context {
     pub sample_rate: u32,
     pub bitrate_kbps: Option<u32>,
     pub frame_grid: FrameGridCheck,
+    pub lame_lowpass_hz: Option<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -634,6 +716,226 @@ impl Grid {
         })
     }
 
+    /// Detects an Opus 20 kHz band-edge step preserved inside a high-bitrate
+    /// 48 kHz MP3 or AAC file. Uses a narrower floor window for AAC
+    /// (20.35 to 20.95 kHz, below FFmpeg AAC's 21 kHz cutoff) and a wider
+    /// window for MP3 (20.35 to 22.5 kHz, ruling out LAME 320's 20.5 kHz
+    /// lowpass).
+    fn opus_edge_lossy(&self, format: AudioFormat) -> Option<OpusEdge> {
+        let floor_lo = OPUS_EDGE_HZ + 350.0;
+        let floor_hi = match format {
+            AudioFormat::Aac => OPUS_LOSSY_AAC_FLOOR_HI_HZ,
+            AudioFormat::Mp3 => OPUS_LOSSY_MP3_FLOOR_HI_HZ,
+            _ => return None,
+        };
+        if self.top_hz < floor_hi {
+            return None;
+        }
+        let below = self.mean(OPUS_EDGE_HZ - 700.0, OPUS_EDGE_HZ - 150.0)?;
+        let floor = self.smooth.get(self.range(floor_lo, floor_hi))?;
+        if floor.len() < 6 {
+            return None;
+        }
+        let above = floor.iter().sum::<f32>() / floor.len() as f32;
+        let step_db = below - above;
+        if !(OPUS_LOSSY_MIN_STEP_DB..=OPUS_MAX_STEP_DB).contains(&step_db) {
+            return None;
+        }
+        // Reject tracks already rolling off steeply before 20 kHz.
+        if let Some(pre) = self.mean(18_500.0, 19_200.0)
+            && pre - below > 0.5 * step_db
+        {
+            return None;
+        }
+        let sharp = self.at(OPUS_EDGE_HZ - 200.0) - self.at(OPUS_EDGE_HZ + 350.0);
+        if sharp < OPUS_LOSSY_SHARPNESS * step_db {
+            return None;
+        }
+        let mid = f32::midpoint(below, above);
+        let mut edge_hz = OPUS_EDGE_HZ - 500.0;
+        while edge_hz < OPUS_EDGE_HZ + 500.0 && self.at(edge_hz) >= mid {
+            edge_hz += GRID_HZ;
+        }
+        if (edge_hz - OPUS_EDGE_HZ).abs() > OPUS_LOSSY_TOLERANCE_HZ {
+            return None;
+        }
+        let floor_spread_db = std_dev(floor);
+        if step_db < OPUS_LOSSY_DEEP_STEP_DB {
+            let half = floor.len() / 2;
+            let tilt_db = floor[..half].iter().sum::<f32>() / half as f32
+                - floor[half..].iter().sum::<f32>() / (floor.len() - half) as f32;
+            if floor_spread_db > OPUS_FLOOR_MAX_SPREAD_DB || tilt_db.abs() > OPUS_FLOOR_MAX_TILT_DB
+            {
+                return None;
+            }
+        } else {
+            let post = self
+                .smooth
+                .get(self.range(OPUS_EDGE_HZ + 500.0, floor_hi))?;
+            if post.len() < 4 || std_dev(post) > OPUS_LOSSY_DEEP_MAX_SPREAD_DB {
+                return None;
+            }
+        }
+        Some(OpusEdge {
+            edge_hz,
+            step_db,
+            floor_spread_db,
+        })
+    }
+
+    /// Scans below a high-bitrate lossy file's outer lowpass wall (`end >= 19 kHz`)
+    /// for an inner encoder's cliff onto a flat shelf (such as a 192 kbps MP3
+    /// at 18.6 kHz re-encoded to 320 kbps MP3 at 20.1 kHz).
+    fn reencode_step_above_shelf(&self, end: f32) -> Option<f32> {
+        let floor = self.mean(end + 250.0, (end + 1000.0).min(self.top_hz))?;
+        let lo = (end - REENCODE_SHELF_MAX_HZ).max(SCAN_MIN_HZ);
+        let hi = (end - REENCODE_SHELF_MIN_HZ).min(REENCODE_STEP_MAX_HZ);
+        if lo > hi {
+            return None;
+        }
+        let mut best: Option<(f32, f32, f32, f32)> = None;
+        let mut s = (lo / GRID_HZ).ceil() * GRID_HZ;
+        while s <= hi {
+            let hit = (|| {
+                let upper = self.mean(s - 350.0, s - 150.0)?;
+                let lower = self.mean(s + 150.0, (s + 350.0).min(end - 150.0))?;
+                let fall = self.at(s - 100.0) - self.at(s + 100.0);
+                if upper - lower < STEP_MIN_DB || fall < STEP_SHARPNESS * (upper - lower) {
+                    return None;
+                }
+                let music = self.mean(s - 900.0, s - 200.0)?;
+                let shelf = self.mean(s + 150.0, end - 150.0)?;
+                let shelf_max = Self::max(self.smooth.get(self.range(s + 200.0, end - 150.0)))?;
+                let shelf_vals = self.smooth.get(self.range(s + 250.0, end - 250.0))?;
+                (music - shelf >= REENCODE_SHELF_BELOW_DB
+                    && music - shelf_max >= REENCODE_SHELF_PEAK_BELOW_DB
+                    && shelf - floor >= REENCODE_SHELF_OVER_FLOOR_DB
+                    && std_dev(shelf_vals) <= REENCODE_SHELF_MAX_SPREAD_DB)
+                    .then_some((fall, upper, lower))
+            })();
+            match hit {
+                Some((fall, upper, lower)) => {
+                    if best.is_none_or(|(_, best_fall, _, _)| fall > best_fall) {
+                        best = Some((s, fall, upper, lower));
+                    }
+                }
+                None if best.is_some() => break,
+                None => {}
+            }
+            s += GRID_HZ;
+        }
+        let (peak, _, upper, lower) = best?;
+        let mid = f32::midpoint(upper, lower);
+        let mut cutoff = peak;
+        if self.at(cutoff) >= mid {
+            while cutoff + GRID_HZ <= (peak + 250.0).min(hi) && self.at(cutoff + GRID_HZ) >= mid {
+                cutoff += GRID_HZ;
+            }
+        } else {
+            while cutoff - GRID_HZ >= (peak - 250.0).max(lo) && self.at(cutoff) < mid {
+                cutoff -= GRID_HZ;
+            }
+        }
+        Some(cutoff)
+    }
+
+    /// True when the spectrum has already rolled off steeply before `cutoff_hz`,
+    /// leaving a very quiet tail that an honest high-bitrate encoder drops near
+    /// 16 to 19 kHz (such as a track low-passed at 12 kHz).
+    fn is_pre_rolled_off(&self, cutoff_hz: f32) -> bool {
+        let Some(reference) = self.mean(1000.0, 8000.0) else {
+            return false;
+        };
+        let Some(below) = self.mean(cutoff_hz - 1500.0, cutoff_hz - 400.0) else {
+            return false;
+        };
+        let Some(mid_high) = self.mean(8000.0, 11_000.0) else {
+            return false;
+        };
+        let dref = reference - below;
+        let d8 = mid_high - below;
+        let slope = if cutoff_hz >= 14_500.0
+            && let Some(m11_12) = self.mean(11_000.0, 12_500.0)
+        {
+            let octaves = ((cutoff_hz - 950.0) / 11_750.0).log2();
+            if octaves > 0.1 {
+                (m11_12 - below) / octaves
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        };
+        (below <= ROLLOFF_BELOW_MAX_DB
+            && dref >= ROLLOFF_REF_DROP_DB
+            && d8 >= ROLLOFF_MID_DROP_DB
+            && slope >= ROLLOFF_SLOPE_MIN_DB_PER_OCT)
+            || (below <= ROLLOFF_DEEP_BELOW_MAX_DB
+                && dref >= ROLLOFF_DEEP_REF_DROP_DB
+                && d8 >= ROLLOFF_DEEP_MID_DROP_DB
+                && slope >= ROLLOFF_DEEP_SLOPE_MIN_DB_PER_OCT)
+    }
+
+    /// Measures the ultrasonic band above 25.5 kHz in a hi-res container to
+    /// distinguish genuine ultrasonic content from an empty band or flat
+    /// white clipping splatter left by upsampling loud CD/48 kHz audio.
+    fn hires_ultrasonic(&self) -> Option<HiresUltrasonic> {
+        if self.top_hz < HIRES_ULTRA_LO_HZ + HIRES_ULTRA_MIN_SPAN_HZ {
+            return None;
+        }
+        let ultra_range = self.range(HIRES_ULTRA_LO_HZ, self.top_hz);
+        let ultra_smooth = self.smooth.get(ultra_range.clone())?;
+        let ultra_hold = self.hold.get(ultra_range)?;
+        if ultra_smooth.len() < 16 || ultra_hold.is_empty() {
+            return None;
+        }
+        let ultra_mean = ultra_smooth.iter().sum::<f32>() / ultra_smooth.len() as f32;
+        let ultra_sd = std_dev(ultra_smooth);
+        let mid_u = f32::midpoint(HIRES_ULTRA_LO_HZ, self.top_hz);
+        let ultra_tilt = self.mean(HIRES_ULTRA_LO_HZ, mid_u)? - self.mean(mid_u, self.top_hz)?;
+        let mut sorted_hold = ultra_hold.to_vec();
+        sorted_hold.sort_by(f32::total_cmp);
+        let p95_idx = ((sorted_hold.len() - 1) * 95) / 100;
+        let ultra_hold_p95 = sorted_hold[p95_idx];
+
+        let pass_44 = self.mean(19_000.0, 21_200.0)?;
+        let stop_44 = self.mean(25_000.0, 29_000.0)?;
+        let pass_48 = self.mean(20_500.0, 23_200.0)?;
+        let stop_48 = self.mean(25_500.0, 29_500.0)?;
+        let drop_44 = pass_44 - stop_44;
+        let drop_48 = pass_48 - stop_48;
+        // Also check a 20 kHz MP3/lossy cutoff upsampled to hi-res (where
+        // 19..21.2 kHz straddles the 20 kHz cliff). Requiring a localized
+        // drop across 20 kHz (17.5..19.6 -> 20.5..22.5) distinguishes a
+        // 20 kHz encoder wall from a smooth analog roll-off.
+        let drop_20 = (|| {
+            let pass_20 = self.mean(17_500.0, 19_600.0)?;
+            let post_20 = self.mean(20_500.0, 22_500.0)?;
+            let local_20 = pass_20 - post_20;
+            let ultra_20 = pass_20 - stop_44;
+            (local_20 >= HIRES_UPSAMPLE_WARNING_DROP_DB).then_some(local_20.min(ultra_20))
+        })()
+        .unwrap_or(0.0);
+        let (nyquist_drop_db, nyquist_edge_hz) = if drop_20 >= drop_44 && drop_20 >= drop_48 {
+            (drop_20, 20_000.0)
+        } else if drop_44 >= drop_48 {
+            (drop_44, 22_050.0)
+        } else {
+            (drop_48, 24_000.0)
+        };
+        let empty = ultra_mean < HIRES_EMPTY_MEAN_DB && ultra_hold_p95 < HIRES_EMPTY_HOLD_P95_DB;
+        let flat_splatter = ultra_sd <= HIRES_FLAT_MAX_SPREAD_DB
+            && ultra_tilt.abs() <= HIRES_FLAT_MAX_TILT_DB
+            && (ultra_hold_p95 - ultra_mean) <= HIRES_FLAT_MAX_PEAK_OVER_MEAN_DB;
+        Some(HiresUltrasonic {
+            empty,
+            flat_splatter,
+            ultra_hold_p95,
+            nyquist_drop_db,
+            nyquist_edge_hz,
+        })
+    }
+
     fn content_edge(&self) -> Option<f32> {
         let top = self.range(0.0, self.top_hz);
         let top_index = *top.end();
@@ -661,6 +963,16 @@ impl Grid {
     fn has_content_above(&self, hz: f32) -> bool {
         Self::max(self.hold.get(self.range(hz, self.top_hz))).is_some_and(|v| v >= CONTENT_MIN_DB)
     }
+}
+
+/// Summary of the ultrasonic band (> 25.5 kHz) in a hi-res file.
+#[derive(Debug, Clone, Copy)]
+struct HiresUltrasonic {
+    empty: bool,
+    flat_splatter: bool,
+    ultra_hold_p95: f32,
+    nyquist_drop_db: f32,
+    nyquist_edge_hz: f32,
 }
 
 fn median(values: &mut [f32]) -> f32 {
@@ -747,6 +1059,23 @@ fn describe_wall(wall: &Wall) -> String {
 
 pub(crate) fn judge(summary: &Summary, context: &Context) -> Judgement {
     let grid = Grid::new(summary);
+    let is_lossy = matches!(
+        context.format,
+        AudioFormat::Mp3 | AudioFormat::Aac | AudioFormat::Opus | AudioFormat::Vorbis
+    );
+    let opus_edge = if is_lossy {
+        if context.sample_rate >= 48_000
+            && context
+                .bitrate_kbps
+                .is_some_and(|kbps| kbps >= REENCODE_MIN_BITRATE_KBPS)
+        {
+            grid.opus_edge_lossy(context.format)
+        } else {
+            None
+        }
+    } else {
+        grid.opus_edge()
+    };
     let mut features = SpectralFeatures {
         reference_db: Grid::median_of(grid.smooth.get(grid.range(1000.0, 8000.0)))
             .unwrap_or(FLOOR_DB),
@@ -757,7 +1086,8 @@ pub(crate) fn judge(summary: &Summary, context: &Context) -> Judgement {
         active_seconds: summary.active_seconds,
         bitrate_kbps: context.bitrate_kbps,
         frame_grid: context.frame_grid.clone(),
-        opus_edge: grid.opus_edge(),
+        opus_edge,
+        lame_lowpass_hz: context.lame_lowpass_hz,
     };
     if let Some(wall) = features.wall.as_mut() {
         wall.sporadic_content_to_hz = grid
@@ -769,11 +1099,8 @@ pub(crate) fn judge(summary: &Summary, context: &Context) -> Judgement {
             "Only {:.1} s of audible audio, too little to judge",
             features.active_seconds
         ))
-    } else if matches!(
-        context.format,
-        AudioFormat::Mp3 | AudioFormat::Aac | AudioFormat::Opus | AudioFormat::Vorbis
-    ) {
-        judge_lossy(&features, context)
+    } else if is_lossy {
+        judge_lossy(&grid, &mut features, context)
     } else if context.sample_rate >= HIRES_MIN_RATE_HZ {
         judge_hires(&grid, &features, context)
     } else {
@@ -1028,13 +1355,23 @@ fn judge_hires(grid: &Grid, features: &SpectralFeatures, context: &Context) -> O
         context.sample_rate as f32 / 1000.0,
         container_name(context.format)
     );
+    if let Some(frame_grid) = features.frame_grid.found() {
+        return decoded_lossy(frame_grid, features, context.sample_rate, &container);
+    }
+    let ultra = grid.hires_ultrasonic();
+    let artificial_ultra = ultra.is_some_and(|u| u.empty || u.flat_splatter);
     if let Some(wall) = features.wall.filter(|w| {
         w.kind == WallKind::Hard
             && w.cutoff_hz <= HIRES_CONTENT_MIN_HZ
-            && w.sporadic_content_to_hz.is_none()
+            && (w.sporadic_content_to_hz.is_none() || artificial_ultra)
     }) {
+        let floor_note = if wall.sporadic_content_to_hz.is_some() {
+            "and only flat ultrasonic splatter above it"
+        } else {
+            "and nothing above it"
+        };
         let mut reason = format!(
-            "{} and nothing above it inside a {container}: upsampled from CD-rate audio",
+            "{} {floor_note} inside a {container}: upsampled from CD-rate audio",
             describe_wall(&wall)
         );
         if wall.cutoff_hz < PASS_MIN_HZ {
@@ -1049,7 +1386,52 @@ fn judge_hires(grid: &Grid, features: &SpectralFeatures, context: &Context) -> O
             reason,
         );
     }
-    if grid.has_content_above(HIRES_CONTENT_MIN_HZ) {
+    if let Some(u) = ultra {
+        if artificial_ultra && u.nyquist_drop_db >= HIRES_UPSAMPLE_SUSPECT_DROP_DB {
+            let floor_kind = if u.empty {
+                "an empty ultrasonic band"
+            } else {
+                "a flat ultrasonic noise floor (typical of clipping splatter from upsampling)"
+            };
+            let mut outcome = Outcome::new(
+                QualityVerdict::Suspect,
+                0.6 + 0.3 * clamp01((u.nyquist_drop_db - HIRES_UPSAMPLE_SUSPECT_DROP_DB) / 25.0),
+                format!(
+                    "Content drops {:.0} dB across {} onto {floor_kind} inside a {container}: \
+                     upsampled from CD-rate audio",
+                    u.nyquist_drop_db,
+                    khz(u.nyquist_edge_hz)
+                ),
+            );
+            outcome.cutoff_hz = Some(u.nyquist_edge_hz);
+            return outcome;
+        }
+        if artificial_ultra && u.nyquist_drop_db >= HIRES_UPSAMPLE_WARNING_DROP_DB {
+            let mut outcome = Outcome::new(
+                QualityVerdict::Warning,
+                0.45 + 0.2 * clamp01((u.nyquist_drop_db - HIRES_UPSAMPLE_WARNING_DROP_DB) / 10.0),
+                format!(
+                    "Content drops {:.0} dB across {} onto a flat ultrasonic floor inside a \
+                     {container}: possibly upsampled from CD-rate audio",
+                    u.nyquist_drop_db,
+                    khz(u.nyquist_edge_hz)
+                ),
+            );
+            outcome.cutoff_hz = Some(u.nyquist_edge_hz);
+            return outcome;
+        }
+        if !u.empty && u.ultra_hold_p95 >= CONTENT_MIN_DB {
+            let edge = features.content_edge_hz.unwrap_or(HIRES_CONTENT_MIN_HZ);
+            return Outcome::new(
+                QualityVerdict::Pass,
+                0.7 + 0.25 * clamp01((edge - HIRES_CONTENT_MIN_HZ) / 10_000.0),
+                format!(
+                    "Content reaches {} inside a {container}: genuine hi-res",
+                    khz(edge)
+                ),
+            );
+        }
+    } else if grid.has_content_above(HIRES_CONTENT_MIN_HZ) {
         let edge = features.content_edge_hz.unwrap_or(HIRES_CONTENT_MIN_HZ);
         return Outcome::new(
             QualityVerdict::Pass,
@@ -1072,7 +1454,7 @@ fn judge_hires(grid: &Grid, features: &SpectralFeatures, context: &Context) -> O
     )
 }
 
-fn judge_lossy(features: &SpectralFeatures, context: &Context) -> Outcome {
+fn judge_lossy(grid: &Grid, features: &mut SpectralFeatures, context: &Context) -> Outcome {
     let codec = container_name(context.format);
     let Some(kbps) = context.bitrate_kbps else {
         return Outcome::inconclusive(format!(
@@ -1080,7 +1462,67 @@ fn judge_lossy(features: &SpectralFeatures, context: &Context) -> Outcome {
         ));
     };
     let label = format!("{kbps} kbps {codec}");
-    let Some(expected) = expected_lossy_cutoff_hz(context.format, kbps) else {
+    if let Some(frame_grid) = features.frame_grid.found() {
+        let segments = match features.frame_grid {
+            FrameGridCheck::Searched { segments, .. } => segments,
+            FrameGridCheck::NotRun => frame_grid.hits,
+        };
+        let origin_desc = if context.format == AudioFormat::Aac
+            && frame_grid.codec == LossyCodec::Aac
+        {
+            format!(
+                "Both sine and KBD AAC frame grids confirmed in {} of {segments} sampled passages \
+                 inside a {label}: re-encoded from another AAC encoder",
+                frame_grid.hits
+            )
+        } else {
+            let inner = frame_grid.codec.name();
+            format!(
+                "{inner} frame grid in {} of {segments} sampled passages inside a {label}: \
+                 re-encoded from an {inner} file",
+                frame_grid.hits
+            )
+        };
+        let detail = match features.wall {
+            Some(wall)
+                if effective_lossy_cutoff_hz(context.format, kbps, context.lame_lowpass_hz)
+                    .is_some_and(|exp| wall.cutoff_hz < exp - LOSSY_WARNING_MARGIN_HZ) =>
+            {
+                format!(", with a cutoff at {}", khz(wall.cutoff_hz))
+            }
+            _ => String::new(),
+        };
+        return Outcome::new(
+            QualityVerdict::Suspect,
+            0.7 + 0.25 * clamp01(frame_grid.hits as f32 / segments.max(1) as f32),
+            format!("{origin_desc}{detail}"),
+        );
+    }
+    if let Some(edge) = features.opus_edge {
+        let verdict = if edge.step_db >= OPUS_MIN_STEP_DB {
+            QualityVerdict::Suspect
+        } else {
+            QualityVerdict::Warning
+        };
+        let mut outcome = Outcome::new(
+            verdict,
+            if verdict == QualityVerdict::Suspect {
+                0.55 + 0.3 * clamp01((edge.step_db - OPUS_MIN_STEP_DB) / 10.0)
+            } else {
+                0.45
+            },
+            format!(
+                "Content stops at {} and only a flat floor {:.0} dB lower reaches above it \
+                 inside a {label}, the shape an Opus file leaves: re-encoded from Opus",
+                khz(edge.edge_hz),
+                edge.step_db
+            ),
+        );
+        outcome.cutoff_hz = Some(edge.edge_hz);
+        return outcome;
+    }
+    let Some(expected) = effective_lossy_cutoff_hz(context.format, kbps, context.lame_lowpass_hz)
+    else {
         let cutoff = features
             .wall
             .map(|w| w.cutoff_hz)
@@ -1094,48 +1536,87 @@ fn judge_lossy(features: &SpectralFeatures, context: &Context) -> Outcome {
             },
         );
     };
+    // Look for an inner re-encode shelf (e.g. 192 -> 320 kbps MP3) sitting
+    // below the outer encoder's own >= 19 kHz lowpass wall.
+    let mut reencode_inner_step = false;
+    if kbps >= REENCODE_MIN_BITRATE_KBPS
+        && let Some(wall) = features.wall.as_mut()
+        && wall.cutoff_hz >= REENCODE_OUTER_MIN_HZ
+        && let Some(step) = grid.reencode_step_above_shelf(wall.shelf_end_hz)
+    {
+        wall.cutoff_hz = step;
+        reencode_inner_step = true;
+    }
     if let Some(wall) = features.wall {
         // A step at 16 kHz and a shelf up to the low-pass this bitrate uses
         // is an ordinary encode in one pass: only the low-pass counts then.
-        let c = if wall.shelf_end_hz >= expected {
+        // An inner re-encode shelf above 17 kHz is judged by the step itself.
+        let c = if !reencode_inner_step && wall.shelf_end_hz >= expected {
             wall.shelf_end_hz
         } else {
             wall.cutoff_hz
         };
         let strength = wall_strength(&wall);
         let described = describe_wall(&wall);
+        if c < expected - LOSSY_WARNING_MARGIN_HZ && grid.is_pre_rolled_off(c) {
+            return Outcome::inconclusive(format!(
+                "High frequencies roll off steeply before {} inside a {label}: consistent with a \
+                 low-passed or dark master rather than a lower-bitrate re-encode",
+                khz(c)
+            ));
+        }
         if let Some(reach) = wall.sporadic_content_to_hz {
-            if c < expected - LOSSY_SUSPECT_MARGIN_HZ {
+            // A dead-flat floor all the way to Nyquist (<= 1.2 dB spread) is
+            // clipping splatter from decoding a loud lower-bitrate file, not
+            // sporadic musical treble.
+            let flat_splatter_floor = wall.floor_spread_db <= 1.2
+                && grid
+                    .smooth
+                    .get(grid.range(wall.shelf_end_hz + 500.0, grid.top_hz))
+                    .is_some_and(|floor| {
+                        floor.len() as f32 * GRID_HZ >= FLAT_FLOOR_MIN_SPAN_HZ
+                            && std_dev(floor) <= 1.2
+                    });
+            if !flat_splatter_floor {
+                if c < expected - LOSSY_SUSPECT_MARGIN_HZ {
+                    return Outcome::new(
+                        QualityVerdict::Warning,
+                        0.3 + 0.2 * strength,
+                        format!(
+                            "{described} inside a {label}, though some passages reach {}: the \
+                             encoder may drop its top band in busy passages, or it was re-encoded \
+                             from a lower bitrate",
+                            khz(reach)
+                        ),
+                    );
+                }
                 return Outcome::new(
-                    QualityVerdict::Warning,
-                    0.3 + 0.2 * strength,
+                    QualityVerdict::Pass,
+                    0.6,
                     format!(
-                        "{described} inside a {label}, though some passages reach {}: the \
-                         encoder may drop its top band in busy passages, or it was re-encoded \
-                         from a lower bitrate",
-                        khz(reach)
+                        "Content reaches {} with a band edge at {}: consistent with a {label}",
+                        khz(reach),
+                        khz(wall.cutoff_hz)
                     ),
                 );
             }
-            return Outcome::new(
-                QualityVerdict::Pass,
-                0.6,
-                format!(
-                    "Content reaches {} with a band edge at {}: consistent with a {label}",
-                    khz(reach),
-                    khz(wall.cutoff_hz)
-                ),
-            );
         }
         if c < expected - LOSSY_SUSPECT_MARGIN_HZ {
+            let origin = if reencode_inner_step {
+                likely_origin(&Wall {
+                    shelf_end_hz: c,
+                    ..wall
+                })
+            } else {
+                likely_origin(&wall)
+            };
             return Outcome::new(
                 QualityVerdict::Suspect,
                 0.6 + 0.35 * strength,
                 format!(
-                    "{described} inside a {label}, which normally reaches {}: typical of {} \
+                    "{described} inside a {label}, which normally reaches {}: typical of {origin} \
                      re-encoded at a higher bitrate",
                     khz(expected),
-                    likely_origin(&wall)
                 ),
             );
         }
@@ -1175,6 +1656,13 @@ fn judge_lossy(features: &SpectralFeatures, context: &Context) -> Outcome {
                 && edge < expected - LOSSY_SUSPECT_MARGIN_HZ
                 && features.reference_db >= MIN_PROGRAM_DB =>
         {
+            if grid.is_pre_rolled_off(edge) {
+                return Outcome::inconclusive(format!(
+                    "High frequencies roll off steeply before {} inside a {label}: consistent \
+                     with a low-passed or dark master rather than a lower-bitrate re-encode",
+                    khz(edge)
+                ));
+            }
             Outcome::new(
                 QualityVerdict::Warning,
                 0.35,
@@ -1396,6 +1884,7 @@ mod tests {
                 sample_rate: 44_100,
                 bitrate_kbps,
                 frame_grid: FrameGridCheck::NotRun,
+                lame_lowpass_hz: None,
             },
         )
     }
@@ -1449,6 +1938,7 @@ mod tests {
                 sample_rate: 44_100,
                 bitrate_kbps: None,
                 frame_grid: FrameGridCheck::NotRun,
+                lame_lowpass_hz: None,
             },
         );
         assert_eq!(sloped.verdict, QualityVerdict::Warning, "{sloped:?}");
@@ -1464,6 +1954,7 @@ mod tests {
                     sample_rate: 44_100,
                     bitrate_kbps: Some(kbps),
                     frame_grid: FrameGridCheck::NotRun,
+                    lame_lowpass_hz: None,
                 },
             )
             .verdict
@@ -1481,5 +1972,434 @@ mod tests {
             judged(AudioFormat::Opus, 64, 16_000.0),
             QualityVerdict::Pass
         );
+    }
+
+    /// Builds a synthetic summary at an arbitrary sample rate with explicit
+    /// mean and peak-hold functions.
+    fn summary_at(
+        sample_rate: u32,
+        mean: impl Fn(f32) -> f32,
+        hold: impl Fn(f32) -> f32,
+    ) -> Summary {
+        let nyquist = sample_rate as f32 / 2.0;
+        let bins = if sample_rate > 48_000 { 2048 } else { 1024 };
+        let bin_hz = nyquist / bins as f32;
+        let band_hz = 250.0;
+        let mean_db = (0..=bins).map(|b| mean(b as f32 * bin_hz)).collect();
+        let hold_db = (0..(nyquist / band_hz) as usize)
+            .map(|b| hold((b as f32 + 0.5) * band_hz))
+            .collect();
+        Summary {
+            sample_rate,
+            bin_hz,
+            mean_db,
+            band_hz,
+            hold_db,
+            active_seconds: 60.0,
+        }
+    }
+
+    #[test]
+    fn hires_upsample_onto_empty_and_flat_splatter_floors_is_suspect() {
+        let ctx = Context {
+            format: AudioFormat::Flac,
+            sample_rate: 96_000,
+            bitrate_kbps: None,
+            frame_grid: FrameGridCheck::NotRun,
+            lame_lowpass_hz: None,
+        };
+        // CD audio upsampled to 96 kHz with an empty ultrasonic band.
+        let empty = summary_at(
+            96_000,
+            |f| if f < 21_500.0 { -55.0 } else { -122.0 },
+            |f| if f < 21_500.0 { -45.0 } else { -120.0 },
+        );
+        let res_empty = judge(&empty, &ctx);
+        assert_eq!(res_empty.verdict, QualityVerdict::Suspect, "{res_empty:?}");
+        assert!(res_empty.reason.contains("upsampled"), "{res_empty:?}");
+
+        // Loud/clipped CD audio upsampled to 96 kHz leaving dead-flat white
+        // clipping splatter (-88 dB mean, -78 dB peak-hold) across 22-48 kHz.
+        let splatter = summary_at(
+            96_000,
+            |f| if f < 21_800.0 { -55.0 } else { -88.0 },
+            |f| if f < 21_800.0 { -45.0 } else { -78.0 },
+        );
+        let res_splatter = judge(&splatter, &ctx);
+        assert_eq!(
+            res_splatter.verdict,
+            QualityVerdict::Suspect,
+            "{res_splatter:?}"
+        );
+        assert!(
+            res_splatter.reason.contains("upsampled"),
+            "{res_splatter:?}"
+        );
+
+        // 20 kHz MP3 upsampled to 96 kHz onto flat splatter with sporadic peaks.
+        let mp3_up96 = summary_at(
+            96_000,
+            |f| if f < 19_900.0 { -55.0 } else { -90.0 },
+            |f| if f < 19_900.0 { -45.0 } else { -76.0 },
+        );
+        let res_mp3 = judge(&mp3_up96, &ctx);
+        assert_eq!(res_mp3.verdict, QualityVerdict::Suspect, "{res_mp3:?}");
+    }
+
+    #[test]
+    fn hires_downsampled_frame_grid_is_suspect() {
+        let s = summary_at(
+            96_000,
+            |f| if f < 21_500.0 { -55.0 } else { -88.0 },
+            |f| if f < 21_500.0 { -45.0 } else { -78.0 },
+        );
+        let res = judge(
+            &s,
+            &Context {
+                format: AudioFormat::Flac,
+                sample_rate: 96_000,
+                bitrate_kbps: None,
+                frame_grid: FrameGridCheck::Searched {
+                    segments: 12,
+                    strongest: Some(FrameGrid {
+                        codec: LossyCodec::Mp3,
+                        phase: 120,
+                        hits: 9,
+                        hit_times_sec: vec![5.0, 10.0, 15.0],
+                        zero_share: 0.45,
+                        control_share: 0.12,
+                        resampled_to_hz: Some(44_100),
+                    }),
+                },
+                lame_lowpass_hz: None,
+            },
+        );
+        assert_eq!(res.verdict, QualityVerdict::Suspect, "{res:?}");
+        assert!(
+            res.reason.contains("44.1 kHz") && res.reason.contains("resampled to 96 kHz"),
+            "{res:?}"
+        );
+    }
+
+    #[test]
+    fn genuine_hires_masters_pass() {
+        type Curve = fn(f32) -> f32;
+        let ctx = Context {
+            format: AudioFormat::Flac,
+            sample_rate: 96_000,
+            bitrate_kbps: None,
+            frame_grid: FrameGridCheck::NotRun,
+            lame_lowpass_hz: None,
+        };
+        let cases: [(&str, Curve); 6] = [
+            ("wideband pink", |f| {
+                -45.0 - 3.0 * (f.max(1000.0) / 1000.0).log2()
+            }),
+            ("warm -12 dB/oct above 12 kHz", |f| {
+                if f <= 12_000.0 {
+                    -50.0
+                } else {
+                    -50.0 - 12.0 * (f / 12_000.0).log2()
+                }
+            }),
+            ("steep -24 dB/oct analog above 15 kHz", |f| {
+                if f <= 15_000.0 {
+                    -50.0
+                } else {
+                    (-50.0 - 24.0 * (f / 15_000.0).log2()).max(-105.0)
+                }
+            }),
+            ("vinyl rip with -90 dB hiss and 30 kHz resonance", |f| {
+                let base = if f <= 10_000.0 {
+                    -50.0
+                } else {
+                    (-50.0 - 18.0 * (f / 10_000.0).log2()).max(-90.0)
+                };
+                let bump = 10.0 * (-((f - 30_000.0) / 3500.0).powi(2)).exp();
+                base + bump
+            }),
+            ("soft 24 kHz mastering filter", |f| {
+                if f <= 24_000.0 {
+                    -55.0
+                } else {
+                    -55.0 - 18.0 * (f / 24_000.0).log2()
+                }
+            }),
+            ("30 kHz band-limited hi-res master", |f| {
+                if f <= 30_000.0 {
+                    -55.0 - 4.0 * (f.max(1000.0) / 1000.0).log2()
+                } else {
+                    -108.0
+                }
+            }),
+        ];
+        for (name, mean) in cases {
+            let s = summary_at(96_000, mean, |f| mean(f) + 12.0);
+            let res = judge(&s, &ctx);
+            assert_eq!(res.verdict, QualityVerdict::Pass, "{name}: {res:?}");
+        }
+    }
+
+    #[test]
+    fn lossy_cross_codec_and_dual_window_frame_grids_are_suspect() {
+        let full = summary(|f| -50.0 - f / 4000.0);
+        let grid = |codec| FrameGridCheck::Searched {
+            segments: 12,
+            strongest: Some(FrameGrid {
+                codec,
+                phase: 64,
+                hits: 10,
+                hit_times_sec: vec![5.0, 10.0, 15.0],
+                zero_share: 0.42,
+                control_share: 0.14,
+                resampled_to_hz: None,
+            }),
+        };
+        let aac_in_mp3 = judge(
+            &full,
+            &Context {
+                format: AudioFormat::Mp3,
+                sample_rate: 44_100,
+                bitrate_kbps: Some(320),
+                frame_grid: grid(LossyCodec::Aac),
+                lame_lowpass_hz: Some(20_500),
+            },
+        );
+        assert_eq!(aac_in_mp3.verdict, QualityVerdict::Suspect);
+        assert!(
+            aac_in_mp3.reason.contains("AAC frame grid")
+                && aac_in_mp3.reason.contains("re-encoded from an AAC"),
+            "{aac_in_mp3:?}"
+        );
+
+        let mp3_in_aac = judge(
+            &full,
+            &Context {
+                format: AudioFormat::Aac,
+                sample_rate: 44_100,
+                bitrate_kbps: Some(256),
+                frame_grid: grid(LossyCodec::Mp3),
+                lame_lowpass_hz: None,
+            },
+        );
+        assert_eq!(mp3_in_aac.verdict, QualityVerdict::Suspect);
+        assert!(mp3_in_aac.reason.contains("MP3 frame grid"));
+
+        let dual_aac = judge(
+            &full,
+            &Context {
+                format: AudioFormat::Aac,
+                sample_rate: 44_100,
+                bitrate_kbps: Some(256),
+                frame_grid: grid(LossyCodec::Aac),
+                lame_lowpass_hz: None,
+            },
+        );
+        assert_eq!(dual_aac.verdict, QualityVerdict::Suspect);
+        assert!(dual_aac.reason.contains("Both sine and KBD AAC"));
+    }
+
+    #[test]
+    fn lossy_opus_edge_in_48khz_aac_and_mp3_is_flagged() {
+        let opus_18db = summary_at(
+            48_000,
+            |f| if f < 20_000.0 { -50.0 } else { -68.0 },
+            |f| if f < 20_000.0 { -40.0 } else { -62.0 },
+        );
+        for (format, kbps) in [(AudioFormat::Aac, 256), (AudioFormat::Mp3, 256)] {
+            let res = judge(
+                &opus_18db,
+                &Context {
+                    format,
+                    sample_rate: 48_000,
+                    bitrate_kbps: Some(kbps),
+                    frame_grid: FrameGridCheck::NotRun,
+                    lame_lowpass_hz: None,
+                },
+            );
+            assert_eq!(res.verdict, QualityVerdict::Suspect, "{format:?}: {res:?}");
+            assert!(res.reason.contains("re-encoded from Opus"), "{res:?}");
+        }
+        // Moderate step (13.5 dB) stays Warning.
+        let opus_13db = summary_at(
+            48_000,
+            |f| if f < 20_000.0 { -50.0 } else { -63.5 },
+            |f| if f < 20_000.0 { -40.0 } else { -58.0 },
+        );
+        let warn = judge(
+            &opus_13db,
+            &Context {
+                format: AudioFormat::Aac,
+                sample_rate: 48_000,
+                bitrate_kbps: Some(256),
+                frame_grid: FrameGridCheck::NotRun,
+                lame_lowpass_hz: None,
+            },
+        );
+        assert_eq!(warn.verdict, QualityVerdict::Warning, "{warn:?}");
+
+        // Honest 48 kHz 320 kbps MP3 drops > 40 dB at 20.5 kHz, so not Opus.
+        let honest_320 = summary_at(
+            48_000,
+            |f| if f < 20_500.0 { -50.0 } else { -115.0 },
+            |f| if f < 20_500.0 { -40.0 } else { -110.0 },
+        );
+        let pass = judge(
+            &honest_320,
+            &Context {
+                format: AudioFormat::Mp3,
+                sample_rate: 48_000,
+                bitrate_kbps: Some(320),
+                frame_grid: FrameGridCheck::NotRun,
+                lame_lowpass_hz: Some(20_500),
+            },
+        );
+        assert_eq!(pass.verdict, QualityVerdict::Pass, "{pass:?}");
+    }
+
+    #[test]
+    fn lossy_reencode_two_step_shelf_above_17khz_is_flagged() {
+        // 192 kbps MP3 re-encoded at 320 kbps: 16 dB inner step at 18.4 kHz
+        // onto a flat shelf (-68 dB) up to the 320 kbps outer wall at 20.4 kHz
+        // (-115 dB). `find_wall` lands on 20.4 kHz and
+        // `reencode_step_above_shelf` pulls the cutoff back to 18.4 kHz.
+        let s = summary(|f| match f {
+            f if f < 18_400.0 => -52.0,
+            f if f < 20_400.0 => -68.0,
+            _ => -115.0,
+        });
+        let res = judge(
+            &s,
+            &Context {
+                format: AudioFormat::Mp3,
+                sample_rate: 44_100,
+                bitrate_kbps: Some(320),
+                frame_grid: FrameGridCheck::NotRun,
+                lame_lowpass_hz: Some(20_500),
+            },
+        );
+        assert!(
+            matches!(
+                res.verdict,
+                QualityVerdict::Warning | QualityVerdict::Suspect
+            ),
+            "{res:?}"
+        );
+        let cutoff = res.cutoff_hz.expect("cutoff");
+        assert!((cutoff - 18_400.0).abs() <= 150.0, "{res:?}");
+    }
+
+    #[test]
+    fn lame_lowpass_raises_expected_cutoff_for_v0_and_never_lowers_it() {
+        // 18.6 kHz wall inside a 256 kbps MP3: without a LAME header, expected
+        // is 18.8 kHz (within warning margin -> Pass). With a V0 LAME header
+        // declaring 22.1 kHz, expected rises to 19.6 kHz -> Warning.
+        let s = summary(|f| if f < 18_600.0 { -50.0 } else { -115.0 });
+        let without = judge(
+            &s,
+            &Context {
+                format: AudioFormat::Mp3,
+                sample_rate: 44_100,
+                bitrate_kbps: Some(256),
+                frame_grid: FrameGridCheck::NotRun,
+                lame_lowpass_hz: None,
+            },
+        );
+        assert_eq!(without.verdict, QualityVerdict::Pass, "{without:?}");
+        let with_v0 = judge(
+            &s,
+            &Context {
+                format: AudioFormat::Mp3,
+                sample_rate: 44_100,
+                bitrate_kbps: Some(256),
+                frame_grid: FrameGridCheck::NotRun,
+                lame_lowpass_hz: Some(22_100),
+            },
+        );
+        assert_eq!(with_v0.verdict, QualityVerdict::Warning, "{with_v0:?}");
+
+        // A 320 kbps MP3 declaring a 15.6 kHz LAME lowpass (such as a 32 kHz
+        // re-encode of a 96 kbps MP3) must NOT lower expected below 19.5 kHz.
+        let s_low = summary(|f| if f < 15_000.0 { -50.0 } else { -115.0 });
+        let still_suspect = judge(
+            &s_low,
+            &Context {
+                format: AudioFormat::Mp3,
+                sample_rate: 44_100,
+                bitrate_kbps: Some(320),
+                frame_grid: FrameGridCheck::NotRun,
+                lame_lowpass_hz: Some(15_600),
+            },
+        );
+        assert_eq!(
+            still_suspect.verdict,
+            QualityVerdict::Suspect,
+            "{still_suspect:?}"
+        );
+    }
+
+    #[test]
+    fn lossy_flat_splatter_floor_does_not_suppress_wall() {
+        // 17.8 kHz hard wall inside a V0 MP3 (expected 19.6 kHz) onto a
+        // dead-flat -92 dB clipping-splatter floor whose peak-hold sits 16 dB
+        // above it (-76 dB). The flat splatter must not downgrade Suspect.
+        let s = summary_at(
+            44_100,
+            |f| if f < 17_800.0 { -50.0 } else { -92.0 },
+            |f| if f < 17_800.0 { -40.0 } else { -76.0 },
+        );
+        let res = judge(
+            &s,
+            &Context {
+                format: AudioFormat::Mp3,
+                sample_rate: 44_100,
+                bitrate_kbps: Some(256),
+                frame_grid: FrameGridCheck::NotRun,
+                lame_lowpass_hz: Some(22_100),
+            },
+        );
+        assert_eq!(res.verdict, QualityVerdict::Suspect, "{res:?}");
+    }
+
+    #[test]
+    fn pre_rolled_off_dark_mp3_is_inconclusive_while_real_128k_upscale_stays_suspect() {
+        // Honest 320 kbps MP3 of material low-passed at 12 kHz (rolls off at
+        // ~60 dB/oct to -85 dB at 16 kHz before LAME's ATH cuts the tail).
+        let dark = summary(|f| {
+            if f <= 12_000.0 {
+                -45.0
+            } else if f < 16_500.0 {
+                -45.0 - 85.0 * (f / 12_000.0).log2()
+            } else {
+                -120.0
+            }
+        });
+        for kbps in [256, 320] {
+            let res = judge(
+                &dark,
+                &Context {
+                    format: AudioFormat::Mp3,
+                    sample_rate: 44_100,
+                    bitrate_kbps: Some(kbps),
+                    frame_grid: FrameGridCheck::NotRun,
+                    lame_lowpass_hz: Some(20_500),
+                },
+            );
+            assert_eq!(res.verdict, QualityVerdict::Inconclusive, "{kbps}: {res:?}");
+        }
+
+        // Real 128 -> 320 kbps MP3 stays bright up to 15.8 kHz and then drops.
+        let fake = summary(|f| if f < 15_800.0 { -50.0 } else { -120.0 });
+        let res = judge(
+            &fake,
+            &Context {
+                format: AudioFormat::Mp3,
+                sample_rate: 44_100,
+                bitrate_kbps: Some(320),
+                frame_grid: FrameGridCheck::NotRun,
+                lame_lowpass_hz: Some(20_500),
+            },
+        );
+        assert_eq!(res.verdict, QualityVerdict::Suspect, "{res:?}");
     }
 }

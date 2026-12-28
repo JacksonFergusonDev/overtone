@@ -917,3 +917,12 @@ Use a spare FAT32 USB stick (or a fresh staging folder copied to the top of a FA
 - [ ] Point a profile with **Write CDJ Device Library** at a subfolder on a removable stick (for example `/Volumes/<USB>/Set`) and confirm Overtone refuses with a problem telling you to choose the drive's top folder.
 - [ ] Point a profile with **Write CDJ Device Library** at a stick that already has a Rekordbox-created `PIONEER/rekordbox/export.pdb`, run **Check changes**, and confirm Overtone flags `PIONEER/rekordbox/export.pdb` as **Changed on drive** (conflict) and leaves the existing file byte-identical.
 - [ ] In **Sync → USB stick → Use profile** at 1280×860 and 840×560, confirm the **Write CDJ Device Library** checkbox, preview row for `PIONEER/rekordbox/export.pdb`, and export confirmation dialog fit cleanly without horizontal clipping.
+
+## Analyzer v9 forensics
+
+Run `ot audit --all` on a scratch library of `local/music` (1,151 tracks) and inspect the tracks whose verdicts changed between analyzer versions 8 and 9.
+
+- [ ] Spot-check the 320 kbps MP3s newly flagged **Suspect** because an AAC frame grid was found inside the decoded MP3 (13 tracks previously Pass and 2 previously Warning on `local/music`, including Culture Shock & Sarah De Warren "All The Things She Said", Deep Notion & T-Lex "On Top", Chris Lorenzo "Pump (1991 Remix)", deadmau5 "Strobe (Layton Giordani Extended Remix)", Odd Mob "Lithium", and MPH "Doubt"). Check where each came from and listen for double-compression artifacts in hats and reverb tails; mark **Verified OK** only if you know the file came straight from a lossless master.
+- [ ] Spot-check the 2 320 kbps MP3s newly flagged **Warning** for an inner 18.5 to 18.6 kHz cutoff shelf ("You Don't Know The Reason [LeeDM101]" and "14. Angie (Interlude)") by spectrogram and ear.
+- [ ] Confirm that the 4 dark or low-passed 320 kbps MP3s cleared from Warning or Suspect to **Inconclusive** ("07. Adam (Interlude)", "01. April 14th 2020", "05. Berwyn (all that i got is you)", and Fugees "Ready Or Not (Dj Hype Mix)") are genuinely dark masters or vinyl mixes rather than low-bitrate transcodes.
+- [ ] Audit a genuine native 96 kHz track (from your own hi-res collection, as `local/music` has no 96 kHz files) alongside a 44.1-to-96 kHz upsampled copy and an MP3-to-96 kHz upsampled copy. Confirm the genuine 96 kHz file passes, both upsampled copies are **Suspect**, and the track inspector's spectrogram header shows the recovered rate (`at 44.1 kHz`) for the upsampled MP3.

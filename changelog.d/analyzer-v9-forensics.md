@@ -1,0 +1,3 @@
+- **Audio quality analysis** (analyzer version 9) now catches far more upscaled lossy files (including cross-codec MP3/AAC re-encodes, Opus re-encoded as AAC or MP3 V0, and 192 kbps MP3s saved at 320 kbps or V0) by checking cross-codec frame grids, Opus band edges, LAME header low-pass tags, and inner re-encode shelves.
+- **Audio quality analysis** now flags CD-rate audio and lossy transcodes upsampled into 88.2 or 96 kHz containers, even when upsampling clips and leaves flat ultrasonic splatter, while continuing to pass genuine hi-res masters.
+- **Audio quality analysis** stops flagging honest 256 and 320 kbps MP3s of genuinely dark or low-passed masters (such as tracks rolled off at 12 kHz) as upscaled transcodes.

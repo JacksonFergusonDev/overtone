@@ -11,4 +11,9 @@ codec: string, hits: number, segments: number,
 /**
  * Center timestamps of confirming 0.19 s segments, in seconds.
  */
-hit_times_sec: Array<number>, zero_share: number, control_share: number, };
+hit_times_sec: Array<number>, zero_share: number, control_share: number, 
+/**
+ * Original sample rate the audio was resampled back to when the grid
+ * only appeared after rate conversion (e.g. 44.1 kHz inside a 48 or 96 kHz file).
+ */
+resampled_to_hz: number | null, };

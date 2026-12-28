@@ -1,10 +1,11 @@
-//! Converts captured segments between 44.1 and 48 kHz, so that the grid of a
-//! decode that was resampled afterwards can be searched at its own rate.
+//! Converts captured segments between sample rates so that the grid of a
+//! decode that was resampled or upsampled afterwards can be searched at its
+//! own rate.
 //!
 //! The segments start at instants both rates sample (every 147 samples at
-//! 44.1 kHz is every 160 at 48 kHz), so a converted segment lines up with
-//! the samples the decoder put out. A frame grid needs that: half a sample off
-//! fills its zeros.
+//! 44.1 kHz is every 160 at 48 kHz; every 320 samples at 96 kHz is every 147
+//! at 44.1 kHz), so a converted segment lines up with the samples the decoder
+//! put out. A frame grid needs that: half a sample off fills its zeros.
 
 use std::f64::consts::PI;
 
@@ -18,13 +19,14 @@ const CUTOFF: f64 = 0.97;
 /// Kaiser window shape, about 100 dB of stop-band attenuation.
 const BETA: f64 = 10.0;
 
-/// The rate a file at `rate` may have been converted from, among the two that
-/// lossy encodes use.
-pub(super) fn other_rate(rate: u32) -> Option<u32> {
+/// Sample rates a file at `rate` may have been converted from, among the two
+/// standard rates that MP3 and AAC encodes use (44.1 and 48 kHz).
+pub(super) fn resample_targets(rate: u32) -> &'static [u32] {
     match rate {
-        48_000 => Some(44_100),
-        44_100 => Some(48_000),
-        _ => None,
+        48_000 => &[44_100],
+        44_100 => &[48_000],
+        88_200 | 96_000 => &[44_100, 48_000],
+        _ => &[],
     }
 }
 
@@ -117,17 +119,23 @@ mod tests {
 
     #[test]
     fn a_converted_segment_lines_up_with_the_other_rates_samples() {
-        for (from, to) in [(48_000, 44_100), (44_100, 48_000)] {
+        for (from, to, len) in [
+            (48_000, 44_100, 9_600),
+            (44_100, 48_000, 9_600),
+            (96_000, 44_100, 20_000),
+            (96_000, 48_000, 20_000),
+            (88_200, 44_100, 20_000),
+        ] {
             let start = 65_536_u64 + 7;
             let segment = Segment {
                 start,
-                samples: (0..9_600)
+                samples: (0..len)
                     .map(|n| tones((start + n) as f64 / f64::from(from)) as f32)
                     .collect(),
             };
             let converted = convert(&[segment], from, to);
             let [out] = converted.as_slice() else {
-                panic!("one segment from {from}");
+                panic!("one segment from {from} to {to}");
             };
             assert_eq!(out.samples.len(), SEGMENT_LEN);
             for (n, &value) in out.samples.iter().enumerate() {
@@ -148,9 +156,11 @@ mod tests {
     }
 
     #[test]
-    fn only_the_two_common_rates_are_converted() {
-        assert_eq!(other_rate(44_100), Some(48_000));
-        assert_eq!(other_rate(48_000), Some(44_100));
-        assert_eq!(other_rate(32_000), None);
+    fn supported_rates_map_to_their_conversion_targets() {
+        assert_eq!(resample_targets(44_100), &[48_000]);
+        assert_eq!(resample_targets(48_000), &[44_100]);
+        assert_eq!(resample_targets(88_200), &[44_100, 48_000]);
+        assert_eq!(resample_targets(96_000), &[44_100, 48_000]);
+        assert_eq!(resample_targets(32_000), &[] as &[u32]);
     }
 }

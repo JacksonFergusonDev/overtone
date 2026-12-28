@@ -715,8 +715,12 @@ export function InteractiveSpectrogram({
               );
             })}
             <span className="forensic-grid-badge">
-              {frameGrid.codec} frame grid · {frameGrid.hits}/
-              {frameGrid.segments} segments (inverse MDCT, not visible in STFT)
+              {frameGrid.codec} frame grid
+              {frameGrid.resampled_to_hz
+                ? ` at ${formatHz(frameGrid.resampled_to_hz)}`
+                : ""}{" "}
+              · {frameGrid.hits}/{frameGrid.segments} segments (inverse MDCT,
+              not visible in STFT)
             </span>
           </div>
         )}

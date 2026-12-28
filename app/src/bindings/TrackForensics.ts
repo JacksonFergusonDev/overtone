@@ -37,4 +37,8 @@ padded_spans: Array<TimeRange>,
 /**
  * Per-window trained model scores across the track, when scored on Core ML.
  */
-model_windows: Array<ModelWindowScore>, };
+model_windows: Array<ModelWindowScore>, 
+/**
+ * Lowpass filter frequency declared in the MP3 LAME header, in Hz, when present.
+ */
+lame_lowpass_hz: number | null, };
