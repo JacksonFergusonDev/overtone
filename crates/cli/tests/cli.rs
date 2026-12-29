@@ -1088,7 +1088,7 @@ fn cli_edits_on_a_mirrored_library_enqueue_companion_outbox_ops() {
     std::fs::create_dir(&mirror_root).expect("mkdir mirror");
 
     let (mirrored_id, local_id, suggestion_id) = {
-        let mut library = Library::open(&library_path).expect("open");
+        let library = Library::open(&library_path).expect("open");
         library
             .upsert_companion_host("home", "Home Server", "http://home:4242", "tok-home")
             .expect("mirror host");

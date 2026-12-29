@@ -21,6 +21,7 @@ pub(super) fn refusal(message: impl Into<String>) -> CoreError {
 pub(super) fn destination_root(
     library: &Library,
     profile: &UsbProfile,
+    roots: &ProtectedRoots,
 ) -> Result<PathBuf, CoreError> {
     let input = Path::new(&profile.folder);
     let root = input
@@ -36,7 +37,7 @@ pub(super) fn destination_root(
             "Connect the destination drive and choose its mounted folder.",
         ));
     }
-    ProtectedRoots::global().check(&root)?;
+    roots.check(&root)?;
     for indexed in library.roots()? {
         let indexed = Path::new(&indexed.path);
         let canonical = indexed
@@ -51,11 +52,11 @@ pub(super) fn destination_root(
     Ok(root)
 }
 
-pub(super) fn lock(root: &Path) -> Result<(File, RootId), CoreError> {
+pub(super) fn lock(root: &Path, roots: &ProtectedRoots) -> Result<(File, RootId), CoreError> {
     let root_id = RootId::read(root)?;
     let path = root.join(LOCK);
     let _ = regular_file(&path)?;
-    ProtectedRoots::global().check(&path)?;
+    roots.check(&path)?;
     let file = File::options()
         .create(true)
         .truncate(false)
@@ -103,7 +104,11 @@ fn regular_file(path: &Path) -> Result<bool, CoreError> {
     }
 }
 
-pub(super) fn ensure_directory(root: &Path, dir: &Path, create: bool) -> Result<bool, CoreError> {
+pub(super) fn ensure_directory(
+    root: &Path,
+    dir: &Path,
+    create: Option<&ProtectedRoots>,
+) -> Result<bool, CoreError> {
     let relative = dir
         .strip_prefix(root)
         .map_err(|_| refusal("The export path left the destination."))?;
@@ -121,11 +126,13 @@ pub(super) fn ensure_directory(root: &Path, dir: &Path, create: bool) -> Result<
                     current.display()
                 )));
             }
-            None if !create => return Ok(false),
-            None => {
-                ProtectedRoots::global().check(&current)?;
-                fs::create_dir(&current).map_err(|err| FsError::io(&current, err))?;
-            }
+            None => match create {
+                None => return Ok(false),
+                Some(roots) => {
+                    roots.check(&current)?;
+                    fs::create_dir(&current).map_err(|err| FsError::io(&current, err))?;
+                }
+            },
         }
     }
     Ok(true)
@@ -148,7 +155,7 @@ pub(super) fn observe(root: &Path, relative: &str) -> Result<Option<String>, Cor
         ));
     }
     let path = root.join(relative);
-    if !ensure_directory(root, path.parent().expect("file has a parent"), false)?
+    if !ensure_directory(root, path.parent().expect("file has a parent"), None)?
         || !regular_file(&path)?
     {
         return Ok(None);
@@ -280,18 +287,18 @@ impl Manifest {
         self.pending.is_some()
     }
 
-    fn save(&self, root: &Path) -> Result<(), CoreError> {
+    fn save(&self, root: &Path, roots: &ProtectedRoots) -> Result<(), CoreError> {
         self.check_root(root)?;
         let path = root.join(MANIFEST);
         let _ = regular_file(&path)?;
         let mut data = serde_json::to_vec(self).map_err(|err| refusal(err.to_string()))?;
         data.push(b'\n');
-        Ok(overtone_fs::write_atomic(&path, &data)?)
+        Ok(overtone_fs::write_atomic_guarded(roots, &path, &data)?)
     }
 
-    pub fn reconcile(&mut self, root: &Path) -> Result<(), CoreError> {
+    pub fn reconcile(&mut self, root: &Path, roots: &ProtectedRoots) -> Result<(), CoreError> {
         if self.recovered {
-            self.save(root)?;
+            self.save(root, roots)?;
             self.recovered = false;
         }
         Ok(())
@@ -300,6 +307,7 @@ impl Manifest {
     pub fn begin(
         &mut self,
         root: &Path,
+        roots: &ProtectedRoots,
         record: Record,
         previous: Option<&str>,
     ) -> Result<(), CoreError> {
@@ -308,22 +316,22 @@ impl Manifest {
             record,
             previous: previous.map(str::to_string),
         });
-        self.save(root)
+        self.save(root, roots)
     }
 
-    pub fn finish(&mut self, root: &Path) -> Result<(), CoreError> {
+    pub fn finish(&mut self, root: &Path, roots: &ProtectedRoots) -> Result<(), CoreError> {
         let pending = self
             .pending
             .as_ref()
             .expect("install begins with a journal entry");
         self.records
             .insert(pending.record.owner.clone(), pending.record.clone());
-        self.finish_save(root)
+        self.finish_save(root, roots)
     }
 
-    fn finish_save(&mut self, root: &Path) -> Result<(), CoreError> {
+    fn finish_save(&mut self, root: &Path, roots: &ProtectedRoots) -> Result<(), CoreError> {
         let pending = self.pending.take();
-        if let Err(err) = self.save(root) {
+        if let Err(err) = self.save(root, roots) {
             self.pending = pending;
             return Err(err);
         }
@@ -348,10 +356,11 @@ mod tests {
     fn recovers_a_write_interrupted_on_either_side_of_publication() {
         let drive = tempfile::tempdir().unwrap();
         let root = drive.path();
+        let roots = ProtectedRoots::none();
         let finished = record(b"new copy");
         Manifest::read(root)
             .unwrap()
-            .begin(root, finished.clone(), None)
+            .begin(root, &roots, finished.clone(), None)
             .unwrap();
 
         let manifest = Manifest::read(root).unwrap();
@@ -361,7 +370,7 @@ mod tests {
         fs::write(root.join(&finished.path), b"new copy").unwrap();
         let mut manifest = Manifest::read(root).unwrap();
         assert_eq!(manifest.records["track"].content, finished.content);
-        manifest.reconcile(root).unwrap();
+        manifest.reconcile(root, &roots).unwrap();
         assert!(!Manifest::read(root).unwrap().recovered);
     }
 
@@ -369,16 +378,17 @@ mod tests {
     fn interrupted_write_keeps_unrecognized_bytes_as_a_conflict() {
         let drive = tempfile::tempdir().unwrap();
         let root = drive.path();
+        let roots = ProtectedRoots::none();
         let finished = record(b"new copy");
         Manifest::read(root)
             .unwrap()
-            .begin(root, finished.clone(), None)
+            .begin(root, &roots, finished.clone(), None)
             .unwrap();
         fs::write(root.join(&finished.path), b"bytes changed elsewhere").unwrap();
 
         let mut manifest = Manifest::read(root).unwrap();
         assert_eq!(manifest.records["track"].content, finished.content);
-        manifest.reconcile(root).unwrap();
+        manifest.reconcile(root, &roots).unwrap();
         assert_eq!(
             fs::read(root.join(&finished.path)).unwrap(),
             b"bytes changed elsewhere"
@@ -389,10 +399,11 @@ mod tests {
     fn refuses_manifest_paths_outside_the_drive_and_concurrent_writers() {
         let drive = tempfile::tempdir().unwrap();
         let root = drive.path();
-        let first = lock(root).unwrap();
-        assert!(lock(root).is_err());
+        let roots = ProtectedRoots::none();
+        let first = lock(root, &roots).unwrap();
+        assert!(lock(root, &roots).is_err());
         drop(first);
-        assert!(lock(root).is_ok());
+        assert!(lock(root, &roots).is_ok());
 
         let mut manifest = Manifest::read(root).unwrap();
         let invalid = Record {
@@ -400,7 +411,7 @@ mod tests {
             ..record(b"audio")
         };
         manifest.records.insert(invalid.owner.clone(), invalid);
-        manifest.save(root).unwrap();
+        manifest.save(root, &roots).unwrap();
         assert!(Manifest::read(root).is_err());
     }
 }

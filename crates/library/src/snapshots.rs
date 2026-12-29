@@ -82,7 +82,7 @@ impl Library {
         raw: &str,
     ) -> Result<bool, LibraryError> {
         let captured_at = now_millis();
-        let transaction = self.conn.unchecked_transaction()?;
+        let transaction = self.write_tx()?;
         let added = self.insert_snapshot(track, field, original, captured_at)?;
         if added {
             self.conn.execute(
@@ -183,7 +183,7 @@ mod tests {
 
     #[test]
     fn keeps_only_the_first_original() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (track, _) = lib.upsert_scanned(&scanned("/m/a.flac")).expect("track");
         assert!(
             lib.record_tag_snapshot(track, COMMENT_FIELD, Some("8A - Energy 6"))
@@ -212,7 +212,7 @@ mod tests {
 
     #[test]
     fn keeps_the_stored_form_only_with_the_first_original() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (track, _) = lib.upsert_scanned(&scanned("/m/a.flac")).expect("track");
         assert!(
             lib.record_tag_original(track, "artist", Some("A; B"), "first")
@@ -246,7 +246,7 @@ mod tests {
 
     #[test]
     fn records_empty_originals_and_rejects_unknown_tracks() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (track, _) = lib.upsert_scanned(&scanned("/m/a.flac")).expect("track");
         lib.record_tag_snapshot(track, COMMENT_FIELD, None)
             .expect("record");
@@ -263,7 +263,7 @@ mod tests {
 
     #[test]
     fn snapshots_cascade_when_a_track_is_forgotten() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (track, _) = lib.upsert_scanned(&scanned("/m/a.flac")).expect("track");
         lib.record_tag_snapshot(track, COMMENT_FIELD, Some("x"))
             .expect("record");
@@ -277,7 +277,7 @@ mod tests {
 
     #[test]
     fn a_leftover_stored_form_is_not_used() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (track, _) = lib.upsert_scanned(&scanned("/m/a.flac")).expect("track");
         lib.record_tag_original(track, "artist", Some("A"), "first")
             .expect("record");
@@ -321,7 +321,7 @@ mod tests {
 
     #[test]
     fn the_stored_form_is_replaced_and_cleared_with_its_snapshot() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (track, _) = lib.upsert_scanned(&scanned("/m/a.flac")).expect("track");
         lib.record_tag_original(track, "artist", Some("A"), "first")
             .expect("record");

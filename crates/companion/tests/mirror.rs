@@ -18,6 +18,7 @@ use overtone_companion::{
     export_catalog,
 };
 use overtone_core::scan::import_paths;
+use overtone_fs::ProtectedRoots;
 use overtone_library::{Library, MirrorConfig, MirrorState};
 use overtone_model::TrackId;
 use overtone_testkit::{Fixture, Signal, write_fixture};
@@ -172,6 +173,7 @@ impl World {
             catalog,
             config,
             &self.plan_for(config, catalog),
+            &ProtectedRoots::none(),
             free,
             ingest,
             on_progress,

@@ -63,25 +63,7 @@ impl<'a> Discogs<'a> {
             encode(&matching::clean_artist_searching(&query.artist)),
         );
         let headers = [("Authorization", format!("Discogs token={}", self.token))];
-        let response = self
-            .http
-            .get(&url, &headers)
-            .map_err(|message| LookupError::Network {
-                provider: PROVIDER,
-                message,
-            })?;
-        if response.status != 200 {
-            return Err(LookupError::Status {
-                provider: PROVIDER,
-                status: response.status,
-                message: response.body.chars().take(200).collect(),
-            });
-        }
-        let parsed: SearchResponse =
-            serde_json::from_str(&response.body).map_err(|err| LookupError::BadResponse {
-                provider: PROVIDER,
-                message: err.to_string(),
-            })?;
+        let parsed: SearchResponse = crate::http::get_json(self.http, PROVIDER, &url, &headers)?;
         Ok(parsed
             .results
             .into_iter()

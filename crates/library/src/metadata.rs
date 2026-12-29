@@ -228,7 +228,7 @@ impl Library {
     /// skipped. Returns how many were added. Refuses fields lookups may not
     /// touch (Comment, Grouping, Genre).
     pub fn add_suggestions(
-        &mut self,
+        &self,
         track: TrackId,
         suggestions: &[NewSuggestion],
     ) -> Result<usize, LibraryError> {
@@ -244,7 +244,7 @@ impl Library {
         }
         let tags = self.track_tags(track)?;
         let now = now_millis();
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let mut added = 0;
         for suggestion in suggestions {
             let value = suggestion.value.trim();
@@ -534,7 +534,7 @@ mod tests {
     use overtone_model::{AudioProperties, TrackTags};
 
     fn library_with_track(tags: TrackTags) -> (Library, TrackId) {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let scanned = ScannedTrack {
             path: "/music/a.flac".into(),
             file_size: 1,
@@ -600,7 +600,7 @@ mod tests {
 
     #[test]
     fn lookups_cannot_touch_personal_fields_or_genre() {
-        let (mut lib, id) = library_with_track(TrackTags::default());
+        let (lib, id) = library_with_track(TrackTags::default());
         for field in [
             MetadataField::Comment,
             MetadataField::Grouping,
@@ -620,7 +620,7 @@ mod tests {
 
     #[test]
     fn suggestions_are_pending_until_accepted() {
-        let (mut lib, id) = library_with_track(TrackTags::default());
+        let (lib, id) = library_with_track(TrackTags::default());
         lib.add_suggestions(id, &[suggestion(MetadataField::Label, "Hospital")])
             .expect("add");
         let value = lib.field_value(id, MetadataField::Label).expect("value");
@@ -652,7 +652,7 @@ mod tests {
 
     #[test]
     fn replacing_a_value_needs_an_explicit_choice() {
-        let (mut lib, id) = library_with_track(TrackTags {
+        let (lib, id) = library_with_track(TrackTags {
             album: Some("From the file".into()),
             ..TrackTags::default()
         });
@@ -690,7 +690,7 @@ mod tests {
 
     #[test]
     fn accepting_one_rejects_the_rest_and_rejections_stick() {
-        let (mut lib, id) = library_with_track(TrackTags::default());
+        let (lib, id) = library_with_track(TrackTags::default());
         lib.add_suggestions(
             id,
             &[
@@ -741,7 +741,7 @@ mod tests {
 
     #[test]
     fn rescans_keep_overrides() {
-        let (mut lib, id) = library_with_track(TrackTags {
+        let (lib, id) = library_with_track(TrackTags {
             title: Some("Old".into()),
             ..TrackTags::default()
         });
@@ -769,7 +769,7 @@ mod tests {
     fn accepting_waits_for_an_edit_in_progress_and_then_asks() {
         let dir = tempfile::TempDir::new().expect("tempdir");
         let db = dir.path().join("library.sqlite");
-        let mut lib = Library::open(&db).expect("open");
+        let lib = Library::open(&db).expect("open");
         let (id, _) = lib
             .upsert_scanned(&ScannedTrack {
                 path: "/music/a.flac".into(),
@@ -809,7 +809,7 @@ mod tests {
 
     #[test]
     fn listed_suggestions_show_each_fields_current_value() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let mut ids = Vec::new();
         for name in ["a", "b"] {
             let (id, _) = lib

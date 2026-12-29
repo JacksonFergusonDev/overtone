@@ -818,7 +818,7 @@ mod integration_tests {
 
         // 1. Seed desktop library with one track + one vibe.
         let desktop_track_id = {
-            let mut desktop_lib = Library::open(&desktop_db_path).expect("open desktop");
+            let desktop_lib = Library::open(&desktop_db_path).expect("open desktop");
             let (tid, _) = desktop_lib
                 .upsert_scanned(&ScannedTrack {
                     path: audio_file.to_string_lossy().into_owned(),

@@ -237,7 +237,7 @@ fn failed_recovery_rolls_back_earlier_changes_and_their_events() {
 
 #[test]
 fn cascade_history_keeps_the_original_vibe_and_track_labels() {
-    let (_dir, mut library) = fixture();
+    let (_dir, library) = fixture();
     let vibe = library.create_vibe(&"Warmup".parse().unwrap()).unwrap();
     library.assign_vibe(&[TrackId(1)], vibe.id).unwrap();
     library.delete_vibe(vibe.id).unwrap();

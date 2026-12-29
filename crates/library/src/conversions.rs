@@ -150,7 +150,7 @@ mod tests {
 
     #[test]
     fn records_pending_conversions_once_per_track() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (id, _) = lib.upsert_scanned(&scanned("/m/a.wav")).expect("track");
         let c = lib
             .record_conversion(

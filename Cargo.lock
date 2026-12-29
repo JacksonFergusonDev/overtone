@@ -5068,6 +5068,7 @@ dependencies = [
  "reflink-copy",
  "serde",
  "serde_json",
+ "sysinfo",
  "tempfile",
  "thiserror 2.0.21",
 ]
@@ -5144,7 +5145,6 @@ dependencies = [
  "proptest",
  "quick-xml 0.43.0",
  "rusqlite",
- "sysinfo",
  "tempfile",
  "thiserror 2.0.21",
  "unicode-normalization",
@@ -5163,7 +5163,6 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "sysinfo",
  "tempfile",
  "thiserror 2.0.21",
  "ts-rs",
@@ -5175,9 +5174,9 @@ name = "overtone-sync-traktor"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "overtone-fs",
  "proptest",
  "quick-xml 0.43.0",
- "sysinfo",
  "tempfile",
  "thiserror 2.0.21",
  "unicode-normalization",

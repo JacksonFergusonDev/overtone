@@ -471,6 +471,7 @@ pub(super) fn write_device_library(
     root: &Path,
     manifest: &mut Manifest,
     plan: &DeviceLibraryPlan,
+    roots: &ProtectedRoots,
     cancel: &AtomicBool,
 ) -> DeviceLibraryOutcome {
     let mut outcome = DeviceLibraryOutcome::default();
@@ -541,6 +542,7 @@ pub(super) fn write_device_library(
                 if let Err(err) = install(
                     root,
                     manifest,
+                    roots,
                     item.dat.record.clone(),
                     item.dat.expected.as_deref(),
                     |path| fs::write(path, &files.dat).map_err(|e| FsError::io(path, e).into()),
@@ -554,6 +556,7 @@ pub(super) fn write_device_library(
                 if let Err(err) = install(
                     root,
                     manifest,
+                    roots,
                     item.ext.record.clone(),
                     item.ext.expected.as_deref(),
                     |path| fs::write(path, &files.ext).map_err(|e| FsError::io(path, e).into()),
@@ -656,6 +659,7 @@ pub(super) fn write_device_library(
     if let Err(err) = install_pdb_with_backup(
         root,
         manifest,
+        roots,
         &plan.pdb_record,
         plan.pdb_expected.as_deref(),
         &pdb_bytes,
@@ -674,6 +678,7 @@ pub(super) fn write_device_library(
     _root: &Path,
     _manifest: &mut Manifest,
     _plan: &DeviceLibraryPlan,
+    _roots: &ProtectedRoots,
     _cancel: &AtomicBool,
 ) -> DeviceLibraryOutcome {
     DeviceLibraryOutcome {
@@ -691,6 +696,7 @@ pub(super) fn write_device_library(
 pub(super) fn install_pdb_with_backup(
     root: &Path,
     manifest: &mut Manifest,
+    roots: &ProtectedRoots,
     record: &Record,
     expected: Option<&str>,
     bytes: &[u8],
@@ -700,8 +706,8 @@ pub(super) fn install_pdb_with_backup(
     manifest.check_root(root)?;
     let dest = root.join(&record.path);
     let parent = dest.parent().expect("export.pdb has parent");
-    ensure_directory(root, parent, true)?;
-    ProtectedRoots::global().check(&dest)?;
+    ensure_directory(root, parent, Some(roots))?;
+    roots.check(&dest)?;
 
     // Verify expected digest (and regular-file status, rejecting symlinks)
     // BEFORE reading or staging any backup.
@@ -725,7 +731,7 @@ pub(super) fn install_pdb_with_backup(
     };
 
     let new_digest = blake3::hash(bytes).to_hex().to_string();
-    let result = install(root, manifest, record.clone(), expected, |temp| {
+    let result = install(root, manifest, roots, record.clone(), expected, |temp| {
         fs::write(temp, bytes).map_err(|err| FsError::io(temp, err).into())
     });
 

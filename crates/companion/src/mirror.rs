@@ -689,6 +689,7 @@ pub fn run_mirror(
     catalog: &CatalogResponse,
     config: &MirrorConfig,
     plan: &MirrorPlan,
+    roots: &ProtectedRoots,
     free_space: FreeSpace<'_>,
     ingest: &mut dyn FnMut(&Path) -> Result<TrackId, CompanionError>,
     on_progress: &dyn Fn(&MirrorProgress),
@@ -700,7 +701,7 @@ pub fn run_mirror(
     };
     // The library stores the paths the system reports, and those differ from
     // what was typed if the folder is reached through a link.
-    let root = check_mirror_folder(ProtectedRoots::global(), Path::new(&config.root))?;
+    let root = check_mirror_folder(roots, Path::new(&config.root))?;
     let root = root.as_path();
     let server_vibes: HashMap<&str, &str> = catalog
         .vibes
@@ -756,7 +757,7 @@ pub fn run_mirror(
         lib.set_mirror_state(*track, MirrorState::Linked)?;
     }
 
-    let check_folder = || check_mirror_folder(ProtectedRoots::global(), Path::new(&config.root));
+    let check_folder = || check_mirror_folder(roots, Path::new(&config.root));
     let jobs: Vec<(Option<TrackId>, &PlannedDownload)> = plan
         .superseded
         .iter()
@@ -791,6 +792,7 @@ pub fn run_mirror(
             client,
             config,
             root,
+            roots,
             &part_of(root, job),
             old,
             job,
@@ -880,6 +882,7 @@ fn mirror_one(
     client: &CompanionClient,
     config: &MirrorConfig,
     root: &Path,
+    roots: &ProtectedRoots,
     part: &Path,
     old: Option<TrackId>,
     job: &PlannedDownload,
@@ -898,7 +901,7 @@ fn mirror_one(
     let downloaded = placed.is_none();
     let path = match placed {
         Some(path) => path,
-        None => download_one(client, root, part, job)?,
+        None => download_one(client, root, roots, part, job)?,
     };
     let track = ingest(&path)?;
     match old {
@@ -926,6 +929,7 @@ fn mirror_one(
 fn download_one(
     client: &CompanionClient,
     root: &Path,
+    roots: &ProtectedRoots,
     part: &Path,
     job: &PlannedDownload,
 ) -> Result<PathBuf, CompanionError> {
@@ -955,7 +959,7 @@ fn download_one(
             std::io::Error::other(format!("too many files are named {}", job.file_name)),
         )
     })?;
-    overtone_fs::create_new_via_temp(ProtectedRoots::global(), &dest, |temp| {
+    overtone_fs::create_new_via_temp(roots, &dest, |temp| {
         std::fs::rename(part, temp).map_err(|source| overtone_fs::FsError::io(part, source))
     })
     .map_err(|err| CompanionError::Mirror(err.to_string()))?;

@@ -59,10 +59,10 @@ const TRACK_COLUMNS: &str = "id, path, file_size, modified_at, audio_hash, forma
 impl Library {
     /// Inserts or refreshes the record for a scanned file, matched by exact path.
     pub fn upsert_scanned(
-        &mut self,
+        &self,
         scanned: &ScannedTrack,
     ) -> Result<(TrackId, UpsertOutcome), LibraryError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let result = upsert_in(&tx, scanned, now_millis(), false)?;
         tx.commit()?;
         Ok(result)
@@ -70,7 +70,7 @@ impl Library {
 
     /// Applies many scan results in one transaction.
     pub fn upsert_scanned_batch(
-        &mut self,
+        &self,
         scanned: &[ScannedTrack],
     ) -> Result<Vec<(TrackId, UpsertOutcome)>, LibraryError> {
         self.upsert_scanned_batch_with(scanned, false)
@@ -80,12 +80,12 @@ impl Library {
     /// record is rewritten even when size and modification time match, for
     /// rescans after the metadata reader improves.
     pub fn upsert_scanned_batch_with(
-        &mut self,
+        &self,
         scanned: &[ScannedTrack],
         refresh: bool,
     ) -> Result<Vec<(TrackId, UpsertOutcome)>, LibraryError> {
         let now = now_millis();
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let results = scanned
             .iter()
             .map(|track| upsert_in(&tx, track, now, refresh))
@@ -283,7 +283,7 @@ impl Library {
     }
 
     /// Removes a track's record (never its file). Vibes and reports cascade.
-    pub fn forget_track(&mut self, id: TrackId) -> Result<(), LibraryError> {
+    pub fn forget_track(&self, id: TrackId) -> Result<(), LibraryError> {
         let tx = self.write_tx()?;
         let exists: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM tracks WHERE id = ?1)",
@@ -536,13 +536,13 @@ pub(crate) mod tests {
     fn a_transaction_holds_the_write_lock_from_its_start() {
         let dir = tempfile::TempDir::new().expect("tempdir");
         let path = dir.path().join("library.sqlite");
-        let mut scan = Library::open(&path).expect("open");
+        let scan = Library::open(&path).expect("open");
         let api = Library::open(&path).expect("open");
         api.conn
             .busy_timeout(std::time::Duration::ZERO)
             .expect("timeout");
 
-        let tx = scan.conn.transaction().expect("begin");
+        let tx = scan.write_tx().expect("begin");
         tx.query_row("SELECT COUNT(*) FROM tracks", [], |row| {
             row.get::<_, i64>(0)
         })
@@ -555,7 +555,7 @@ pub(crate) mod tests {
 
     #[test]
     fn inserts_then_skips_unchanged_then_updates() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let first = scanned("/music/a.flac");
         let (id, outcome) = lib.upsert_scanned(&first).expect("insert");
         assert_eq!(outcome, UpsertOutcome::Inserted);
@@ -577,7 +577,7 @@ pub(crate) mod tests {
 
     #[test]
     fn refresh_rewrites_unchanged_files() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let mut file = scanned("/music/a.flac");
         lib.upsert_scanned(&file).expect("insert");
         file.tags.title = Some("Better Title".into());
@@ -591,7 +591,7 @@ pub(crate) mod tests {
 
     #[test]
     fn paths_with_sql_wildcards_are_compared_literally() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         lib.upsert_scanned(&scanned("/music/a_b/one.flac"))
             .expect("a");
         lib.upsert_scanned(&scanned("/music/aXb/two.flac"))
@@ -610,7 +610,7 @@ pub(crate) mod tests {
 
     #[test]
     fn file_states_under_a_root_include_missing_flags() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (a, _) = lib.upsert_scanned(&scanned("/music/x/a.flac")).expect("a");
         lib.upsert_scanned(&scanned("/music/xy/b.flac")).expect("b");
         lib.set_missing(&[a], Some(9)).expect("missing");
@@ -630,7 +630,7 @@ pub(crate) mod tests {
 
     #[test]
     fn missing_tracks_keep_their_record_and_clear_on_rescan() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let file = scanned("/music/a.flac");
         let (id, _) = lib.upsert_scanned(&file).expect("insert");
         lib.set_missing(&[id], Some(5)).expect("mark missing");
@@ -643,7 +643,7 @@ pub(crate) mod tests {
 
     #[test]
     fn finds_duplicates_by_audio_hash() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let mut a = scanned("/music/a.flac");
         let mut b = scanned("/music/b.flac");
         a.audio_hash = Some("same".into());
@@ -660,7 +660,7 @@ pub(crate) mod tests {
 
     #[test]
     fn forgetting_a_track_cascades() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (id, _) = lib
             .upsert_scanned(&scanned("/music/a.flac"))
             .expect("insert");
@@ -679,7 +679,7 @@ pub(crate) mod tests {
 
     #[test]
     fn stores_release_details() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let mut track = scanned("/m/a.flac");
         track.tags.catalog_number = Some("HOSP123".into());
         track.tags.isrc = Some("GBCFB2100001".into());

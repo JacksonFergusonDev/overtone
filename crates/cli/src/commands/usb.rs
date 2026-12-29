@@ -210,7 +210,12 @@ pub fn run(library: &Library, command: &UsbCommand, out: &Output) -> Result<(), 
         }
         UsbCommand::Preview(args) => {
             let (profile, selection) = selection(library, args)?;
-            let plan = usb::preview(library, &profile, &selection)?;
+            let plan = usb::preview(
+                library,
+                &profile,
+                &selection,
+                overtone_core::fs::ProtectedRoots::global(),
+            )?;
             out.emit(&plan, || print_plan(&plan));
         }
         UsbCommand::Export(args) => {
@@ -229,6 +234,7 @@ pub fn run(library: &Library, command: &UsbCommand, out: &Output) -> Result<(), 
                 &profile,
                 &selection,
                 None,
+                overtone_core::fs::ProtectedRoots::global(),
                 &AtomicBool::new(false),
                 &|progress| {
                     bar.set_length(u64::from(progress.total));

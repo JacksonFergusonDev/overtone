@@ -83,7 +83,11 @@ pub fn run(library: &Library, args: &ConvertArgs, out: &Output) -> Result<(), Co
     if args.discard {
         let mut removed = Vec::new();
         for id in &ids {
-            if convert::discard_conversion(library, *id)? {
+            if convert::discard_conversion(
+                library,
+                *id,
+                overtone_core::fs::ProtectedRoots::global(),
+            )? {
                 removed.push(*id);
             }
         }
@@ -113,6 +117,7 @@ pub fn run(library: &Library, args: &ConvertArgs, out: &Output) -> Result<(), Co
             threads: args.threads.max(1),
             cancel: None,
         },
+        overtone_core::fs::ProtectedRoots::global(),
         &|p| bar.set_position(u64::from(p.done)),
     )?;
     bar.finish_and_clear();

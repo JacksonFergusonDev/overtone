@@ -14,7 +14,7 @@
 
 use std::path::Path;
 
-use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+use overtone_fs::process::{any_process_matches, is_app_bundle_executable};
 
 const IGNORED: [&str; 3] = ["crash", "agent", "helper"];
 
@@ -30,32 +30,13 @@ pub fn is_traktor_executable(exe: &Path) -> bool {
     if file.starts_with("traktor") {
         return true;
     }
-    exe.components().any(|component| {
-        component.as_os_str().to_str().is_some_and(|part| {
-            part.to_lowercase().starts_with("traktor")
-                && Path::new(part)
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
-        })
-    })
+    is_app_bundle_executable(exe, "traktor")
 }
 
-/// Whether Traktor is running now. Reports "not running" only when the
-/// process list can't be read at all.
+/// Whether Traktor is running now. Fails closed: reports running when the
+/// process list can't be read at all, so writers refuse rather than guess.
 pub fn traktor_running() -> bool {
-    let Ok(mut system) = System::new() else {
-        return false;
-    };
-    system.refresh_processes_specifics(
-        ProcessesToUpdate::All,
-        true,
-        ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
-    );
-    system
-        .processes()
-        .values()
-        .filter_map(sysinfo::Process::exe)
-        .any(is_traktor_executable)
+    any_process_matches(is_traktor_executable)
 }
 
 #[cfg(test)]

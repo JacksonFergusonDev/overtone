@@ -60,7 +60,7 @@ impl Library {
     /// replacing each track's previous analyzed key. Unknown tracks are
     /// skipped. Returns how many were stored.
     pub fn save_analyzed_keys(
-        &mut self,
+        &self,
         analyzer: Analyzer<'_>,
         rows: &[Analyzed<String>],
     ) -> Result<usize, LibraryError> {
@@ -69,7 +69,7 @@ impl Library {
 
     /// Stores analyzed BPMs, replacing each track's previous analyzed BPM.
     pub fn save_analyzed_bpms(
-        &mut self,
+        &self,
         analyzer: Analyzer<'_>,
         rows: &[Analyzed<f64>],
     ) -> Result<usize, LibraryError> {
@@ -85,14 +85,14 @@ impl Library {
     }
 
     fn save_analyzed<T: rusqlite::ToSql>(
-        &mut self,
+        &self,
         value_column: &str,
         prefix: &str,
         analyzer: Analyzer<'_>,
         rows: &[Analyzed<T>],
     ) -> Result<usize, LibraryError> {
         let now = now_millis();
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let mut stored = 0;
         {
             let mut upsert = tx.prepare(&format!(
@@ -145,7 +145,7 @@ impl Library {
     /// Records whether `track`'s beat grids need a person's check, for the
     /// audio it has now. `None` clears the flag.
     pub fn save_grid_review(
-        &mut self,
+        &self,
         track: TrackId,
         review: Option<GridReview>,
     ) -> Result<(), LibraryError> {
@@ -161,11 +161,7 @@ impl Library {
 
     /// Records that `track`'s grids were compared under `rules_version`, for
     /// the audio it has now.
-    pub fn save_grid_check(
-        &mut self,
-        track: TrackId,
-        rules_version: u32,
-    ) -> Result<(), LibraryError> {
+    pub fn save_grid_check(&self, track: TrackId, rules_version: u32) -> Result<(), LibraryError> {
         self.conn.execute(
             "INSERT INTO analyzed_key_bpm (track_id, grid_checked_version, \
              grid_checked_audio_hash) SELECT id, ?2, audio_hash FROM tracks WHERE id = ?1 \
@@ -274,7 +270,7 @@ impl Library {
     /// Replaces everything stored from `source` with `rows`. Rows without
     /// a BPM or key are skipped. Returns how many rows were stored.
     pub fn replace_dj_key_bpm(
-        &mut self,
+        &self,
         source: KeyBpmSource,
         rows: &[DjKeyBpm],
     ) -> Result<usize, LibraryError> {
@@ -285,13 +281,13 @@ impl Library {
     /// is stored for them unless `rows` has something newer. For an import
     /// that couldn't read everything `source` covers.
     pub fn replace_dj_key_bpm_except(
-        &mut self,
+        &self,
         source: KeyBpmSource,
         rows: &[DjKeyBpm],
         keep: &HashSet<TrackId>,
     ) -> Result<usize, LibraryError> {
         let now = now_millis();
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         {
             let stored = tx
                 .prepare("SELECT track_id FROM dj_key_bpm WHERE source = ?1")?
@@ -332,7 +328,7 @@ impl Library {
         readings: &[KeyBpmReading],
     ) -> Result<(), LibraryError> {
         let now = now_millis();
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         tx.execute("DELETE FROM dj_key_bpm WHERE track_id = ?1", [track.0])?;
         for reading in readings {
             tx.execute(
@@ -402,7 +398,7 @@ mod tests {
 
     #[test]
     fn imports_replace_one_source_and_resolve_with_the_tags() {
-        let mut library = Library::open_in_memory().expect("open");
+        let library = Library::open_in_memory().expect("open");
         let mut a = scanned("/m/a.flac");
         a.tags = TrackTags {
             bpm: None,
@@ -469,7 +465,7 @@ mod tests {
 
     #[test]
     fn grid_review_flags_follow_the_audio_and_can_be_cleared() {
-        let mut library = Library::open_in_memory().expect("open");
+        let library = Library::open_in_memory().expect("open");
         let mut a = scanned("/m/a.flac");
         a.audio_hash = Some("hash-1".into());
         let (a, _) = library.upsert_scanned(&a).expect("upsert");
@@ -517,7 +513,7 @@ mod tests {
 
     #[test]
     fn analyzed_values_fill_in_last_and_never_override() {
-        let mut library = Library::open_in_memory().expect("open");
+        let library = Library::open_in_memory().expect("open");
         // a has tags (174 BPM, 8A); b has none.
         let (a, _) = library
             .upsert_scanned(&scanned("/m/a.flac"))
@@ -624,7 +620,7 @@ mod tests {
 
     #[test]
     fn key_analysis_reruns_for_new_versions_and_changed_audio() {
-        let mut library = Library::open_in_memory().expect("open");
+        let library = Library::open_in_memory().expect("open");
         let (a, _) = library
             .upsert_scanned(&scanned("/m/a.flac"))
             .expect("upsert a");
@@ -669,7 +665,7 @@ mod tests {
 
     #[test]
     fn a_key_analyzed_before_the_file_was_replaced_is_stale() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let analyzer = Analyzer {
             algorithm: "test",
             version: 1,

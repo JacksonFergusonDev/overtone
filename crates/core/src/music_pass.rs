@@ -634,7 +634,7 @@ mod tests {
     }
 
     fn library(names: &[&str]) -> (Library, Vec<TrackId>) {
-        let mut library = Library::open_in_memory().expect("open");
+        let library = Library::open_in_memory().expect("open");
         let ids = names
             .iter()
             .map(|name| {
@@ -772,7 +772,7 @@ mod tests {
         let mut library = Library::open(&db).expect("open");
         let id = add_file(&mut library, dir.path(), "a");
         let replace = |_: &Path, _: Option<&str>| {
-            let mut other = Library::open(&db).expect("open again");
+            let other = Library::open(&db).expect("open again");
             other
                 .upsert_scanned(&ScannedTrack {
                     path: dir.path().join("a.flac").display().to_string(),

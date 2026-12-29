@@ -93,21 +93,7 @@ pub struct MusicBrainz<'a> {
 }
 
 fn get<T: for<'de> Deserialize<'de>>(http: &dyn Http, url: &str) -> Result<T, LookupError> {
-    let response = http.get(url, &[]).map_err(|message| LookupError::Network {
-        provider: PROVIDER,
-        message,
-    })?;
-    if response.status != 200 {
-        return Err(LookupError::Status {
-            provider: PROVIDER,
-            status: response.status,
-            message: response.body.chars().take(200).collect(),
-        });
-    }
-    serde_json::from_str(&response.body).map_err(|err| LookupError::BadResponse {
-        provider: PROVIDER,
-        message: err.to_string(),
-    })
+    crate::http::get_json(http, PROVIDER, url, &[])
 }
 
 /// Escapes Lucene query syntax inside a quoted phrase.

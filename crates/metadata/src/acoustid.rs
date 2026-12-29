@@ -75,22 +75,11 @@ impl<'a> AcoustId<'a> {
             fingerprint.duration_secs,
             encode(&fingerprint.encoded)
         );
-        let response = self
-            .http
-            .get(&url, &[])
-            .map_err(|message| LookupError::Network {
-                provider: PROVIDER,
-                message,
-            })?;
-        let parsed: LookupResponse =
-            serde_json::from_str(&response.body).map_err(|err| LookupError::BadResponse {
-                provider: PROVIDER,
-                message: err.to_string(),
-            })?;
+        let parsed: LookupResponse = crate::http::get_json(self.http, PROVIDER, &url, &[])?;
         if parsed.status != "ok" {
             return Err(LookupError::Status {
                 provider: PROVIDER,
-                status: response.status,
+                status: 200,
                 message: parsed.error.map_or(parsed.status, |e| e.message),
             });
         }
@@ -193,5 +182,32 @@ mod tests {
             })
             .expect_err("error");
         assert!(err.to_string().contains("invalid API key"));
+    }
+
+    #[test]
+    fn reports_non_200_html_responses_as_status_errors() {
+        let http = FakeHttp::new(vec![(
+            "acoustid.org",
+            502,
+            "<html><body>502 Bad Gateway</body></html>".into(),
+        )]);
+        let err = AcoustId::new(&http, "key")
+            .expect("key")
+            .lookup(&Fingerprint {
+                encoded: "x".into(),
+                duration_secs: 1,
+            })
+            .expect_err("502");
+        assert!(
+            matches!(
+                err,
+                LookupError::Status {
+                    provider: "acoustid",
+                    status: 502,
+                    ..
+                }
+            ),
+            "expected Status 502, got: {err:?}"
+        );
     }
 }

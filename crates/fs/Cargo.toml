@@ -9,6 +9,8 @@ license.workspace = true
 [features]
 # Stops journaled writes partway, for other crates' crash tests.
 fault-injection = []
+# Process-list inspection for detecting running DJ applications.
+process = ["dep:sysinfo"]
 
 [dependencies]
 blake3.workspace = true
@@ -16,6 +18,7 @@ dirs.workspace = true
 reflink-copy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sysinfo = { workspace = true, optional = true }
 tempfile.workspace = true
 thiserror.workspace = true
 

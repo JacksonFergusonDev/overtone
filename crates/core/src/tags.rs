@@ -291,7 +291,7 @@ mod tests {
     use overtone_testkit::{Fixture, Signal, TempLibrary};
 
     fn setup() -> (TempLibrary, TrackId, std::path::PathBuf) {
-        let mut temp = TempLibrary::new();
+        let temp = TempLibrary::new();
         let signal = Signal {
             seconds: 0.2,
             ..Signal::cd(16_000.0)

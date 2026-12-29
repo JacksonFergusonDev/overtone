@@ -39,8 +39,8 @@ fn severity_name(severity: ImportSeverity) -> &'static str {
 
 impl Library {
     /// Saves checks, replacing earlier ones for the same tracks.
-    pub fn save_import_checks(&mut self, checks: &[ImportCheck]) -> Result<(), LibraryError> {
-        let tx = self.conn.transaction()?;
+    pub fn save_import_checks(&self, checks: &[ImportCheck]) -> Result<(), LibraryError> {
+        let tx = self.write_tx()?;
         for check in checks {
             tx.execute(
                 &format!(
@@ -133,7 +133,7 @@ mod tests {
 
     #[test]
     fn saves_checks_and_finds_tracks_to_recheck() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (a, _) = lib.upsert_scanned(&scanned("/m/a.mp3")).expect("a");
         let (b, _) = lib.upsert_scanned(&scanned("/m/b.mp3")).expect("b");
         let (c, _) = lib.upsert_scanned(&scanned("/m/c.mp3")).expect("c");

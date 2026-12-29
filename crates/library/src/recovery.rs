@@ -4,7 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use overtone_model::{MetadataField, ReviewStatus, TrackId, VibePath};
-use rusqlite::{Connection, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, params};
+
+use crate::transaction::ReadTx;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -441,10 +443,10 @@ impl Library {
 
     pub fn preview_recovery(&self, id: &str) -> Result<Vec<RecoveryChange>, LibraryError> {
         let (identity, past) = self.read_organization_snapshot(id)?;
-        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Deferred)?;
-        require_lineage(&tx, &identity)?;
-        let live = OrganizationState::read(&tx)?;
-        tx.commit()?;
+        let live = self.read_snapshot(|lib| {
+            require_lineage(&lib.conn, &identity)?;
+            OrganizationState::read(&lib.conn)
+        })?;
         Ok(differences(&past, &live)?
             .into_iter()
             .map(|(_, change)| change)
@@ -497,7 +499,7 @@ impl Library {
     ) -> Result<(String, OrganizationState), LibraryError> {
         let store = self.backup_store()?;
         let snapshot = backups::read_only(&store.snapshot_path(id)?)?;
-        let tx = Transaction::new_unchecked(&snapshot, TransactionBehavior::Deferred)?;
+        let tx = ReadTx::begin(&snapshot)?;
         Ok((snapshot_lineage(&tx)?, OrganizationState::read(&tx)?))
     }
 
