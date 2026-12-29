@@ -1,13 +1,12 @@
 //! Syncing vibes into Traktor's `collection.nml` as playlists under a
 //! top-level `Overtone` folder.
 //!
-//! The vibe tree is the same one the Rekordbox export uses (see
-//! [`crate::sync::rekordbox_document`]): a vibe with child vibes becomes a
-//! folder that starts with a same-named playlist of its own tracks (left out
-//! when it has none), followed by its children. Tracks are referred to by
-//! the key of their entry in Traktor's collection; tracks Traktor doesn't
-//! know are skipped and reported, never added. With no vibes at all, an
-//! existing Overtone folder is removed.
+//! The vibe tree comes from [`crate::vibe_tree::VibeTree`]: a vibe with child
+//! vibes becomes a folder that starts with a same-named playlist of its own
+//! tracks (left out when it has none), followed by its children. Tracks are
+//! referred to by the key of their entry in Traktor's collection; tracks
+//! Traktor doesn't know are skipped and reported, never added. With no vibes
+//! at all, an existing Overtone folder is removed.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -15,7 +14,6 @@ use std::path::{Path, PathBuf};
 use overtone_fs::{FsError, ProtectedRoots};
 use overtone_library::Library;
 use overtone_model::{DjApp, TrackId};
-use overtone_sync_rekordbox::PlaylistNode as VibeTreeNode;
 use overtone_sync_traktor::{self as traktor, CollectionScan, PlaylistNode, TraktorError};
 use serde::Serialize;
 use ts_rs::TS;
@@ -23,6 +21,7 @@ use ts_rs::TS;
 use crate::CoreError;
 use crate::dj_write::{ClosedCheck, SyncFolders, WriteKind, Writer, Written, ensure_app_closed};
 use crate::sync::{backed_up_file, single_file};
+use crate::vibe_tree::{VibeTree, VibeTreeNode};
 
 /// One playlist Overtone keeps in Traktor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -106,8 +105,8 @@ struct Prepared {
 }
 
 fn convert(
-    nodes: Vec<VibeTreeNode>,
-    keys: &BTreeMap<u32, String>,
+    nodes: Vec<VibeTreeNode<TrackId>>,
+    keys: &BTreeMap<TrackId, String>,
     prefix: &mut Vec<String>,
     summaries: &mut Vec<TraktorPlaylistSummary>,
 ) -> Vec<PlaylistNode> {
@@ -120,9 +119,9 @@ fn convert(
                 prefix.pop();
                 PlaylistNode::Folder { name, children }
             }
-            VibeTreeNode::Playlist { name, track_ids } => {
+            VibeTreeNode::Playlist { name, tracks } => {
                 let mut seen = HashSet::new();
-                let keys: Vec<String> = track_ids
+                let keys: Vec<String> = tracks
                     .iter()
                     .filter_map(|id| keys.get(id))
                     .filter(|key| seen.insert(key.as_str()))
@@ -153,29 +152,26 @@ fn prepare(library: &Library, collection: Option<&Path>) -> Result<Prepared, Cor
     let bytes = std::fs::read(&path).map_err(|err| FsError::io(&path, err))?;
     let scan = traktor::scan(&bytes)?;
 
-    let doc = crate::sync::rekordbox_document(library)?;
+    let vibe_tree = VibeTree::from_library(library)?;
     let mut keys = BTreeMap::new();
     let mut skipped_tracks = Vec::new();
-    for track in &doc.tracks {
-        let found = traktor::location_for(&track.location, &scan.startup_volume)
+    for track in vibe_tree.tracks_in_vibes() {
+        let found = traktor::location_for(Path::new(&track.path), &scan.startup_volume)
             .and_then(|location| scan.lookup(&location.key()).map(str::to_string));
         match found {
             Some(key) => {
-                keys.insert(track.track_id, key);
+                keys.insert(track.id, key);
             }
             None => skipped_tracks.push(TraktorSkippedTrack {
-                track_id: TrackId(i64::from(track.track_id)),
-                path: track.location.display().to_string(),
+                track_id: track.id,
+                path: track.path.clone(),
                 reason: "not in Traktor's collection".to_string(),
             }),
         }
     }
     let track_count = keys.values().collect::<HashSet<_>>().len();
 
-    let tree = match doc.playlists.into_iter().next() {
-        Some(VibeTreeNode::Folder { children, .. }) => children,
-        _ => Vec::new(),
-    };
+    let tree = vibe_tree.playlists();
     let has_vibes = !tree.is_empty();
     let mut playlists = Vec::new();
     let nodes = convert(tree, &keys, &mut Vec::new(), &mut playlists);

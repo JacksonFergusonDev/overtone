@@ -23,7 +23,6 @@ overtone-core = { workspace = true, default-features = false }
 overtone-fs.workspace = true
 overtone-library.workspace = true
 qrcode.workspace = true
-sysinfo.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["signal", "time", "macros"] }
 

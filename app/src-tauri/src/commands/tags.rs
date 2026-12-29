@@ -1,41 +1,17 @@
 //! Mirroring vibes into file Comment tags, and restoring original Comments.
 
-use overtone_core::CoreError;
 use overtone_core::fs::ProtectedRoots;
-use overtone_core::library::{COMMENT_FIELD, Library, LibraryError};
-use overtone_core::model::TrackId;
+use overtone_core::library::COMMENT_FIELD;
 use overtone_core::tags::{self, CommentChange, MirrorReport};
 use tauri::{AppHandle, Manager, Runtime, State};
 
-use super::{join_error, parse_vibe_core};
+use super::join_error;
 use crate::error::CommandError;
 use crate::state::AppState;
 
-/// Present tracks, optionally only those in `vibe`.
-fn mirror_selection(library: &Library, vibe: Option<&str>) -> Result<Vec<TrackId>, CoreError> {
-    let mut ids: Vec<TrackId> = library
-        .tracks()?
-        .into_iter()
-        .filter(|track| track.missing_since.is_none())
-        .map(|track| track.id)
-        .collect();
-    if let Some(name) = vibe {
-        let path = parse_vibe_core(name)?;
-        let found = library.vibe_by_path(&path)?.ok_or_else(|| {
-            CoreError::Library(LibraryError::NotFoundByName {
-                kind: "vibe",
-                name: path.to_string(),
-            })
-        })?;
-        let members = library.tracks_in_vibe(found.id)?;
-        ids.retain(|id| members.contains(id));
-    }
-    Ok(ids)
-}
-
 pub fn plan(state: &AppState, vibe: Option<&str>) -> Result<Vec<CommentChange>, CommandError> {
     state.with_own_library(|library| {
-        let ids = mirror_selection(library, vibe)?;
+        let ids = tags::tracks_for_vibe(library, vibe)?;
         tags::plan_vibe_mirroring(library, &ids)
     })
 }
@@ -50,7 +26,7 @@ pub fn apply(
 ) -> Result<MirrorReport, CommandError> {
     let _slot = state.start_job("a comment mirror")?;
     state.with_own_library(|library| {
-        let ids = mirror_selection(library, vibe)?;
+        let ids = tags::tracks_for_vibe(library, vibe)?;
         let changes = tags::plan_vibe_mirroring(library, &ids)?;
         Ok(tags::apply_vibe_mirroring(library, &changes, roots))
     })
@@ -100,6 +76,7 @@ pub async fn restore_comments<R: Runtime>(app: AppHandle<R>) -> Result<MirrorRep
 
 #[cfg(test)]
 mod tests {
+    use overtone_core::model::TrackId;
     use tempfile::TempDir;
 
     use super::*;

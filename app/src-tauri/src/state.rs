@@ -1,10 +1,11 @@
 //! Shared application state: the main library connection plus the flags and
 //! paths that long-running jobs need.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use overtone_audio::PlaybackEngine;
 use overtone_core::apple::{AppleFeatures, MusicAnalyzer};
@@ -33,7 +34,7 @@ pub struct AppState {
     now_playing_dir: PathBuf,
     updates_dir: PathBuf,
     companion_cache_dir: PathBuf,
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(desktop)]
     companion_transcode_dir: PathBuf,
     apple_cache_file: PathBuf,
     /// The Apple feature probe's answer, once it has run this session.
@@ -52,6 +53,9 @@ pub struct AppState {
     /// Tracks whose stored map a paired desktop's map replaced since the
     /// frontend last asked, so it reloads maps it already showed.
     changed_music_maps: Mutex<BTreeSet<TrackId>>,
+    /// When each companion desktop last couldn't be reached for a track map,
+    /// so opening tracks away from home doesn't wait on it each time.
+    unreachable_companion_hosts: Mutex<BTreeMap<String, Instant>>,
     player: Arc<PlaybackEngine>,
     media: MediaSession,
     stage: Stage,
@@ -59,7 +63,7 @@ pub struct AppState {
     check_session: Mutex<CheckSession>,
     check_job: JobSlot,
     mirror_job: JobSlot,
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(desktop)]
     companion_server: Mutex<Option<overtone_companion::CompanionServerHandle>>,
 }
 
@@ -196,7 +200,7 @@ impl AppState {
             now_playing_dir: cache_root.join("now-playing"),
             updates_dir: cache_root.join("updates"),
             companion_cache_dir,
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(desktop)]
             companion_transcode_dir: cache_root.join("companion-transcode"),
             apple_cache_file: cache_root.join("apple-capabilities.json"),
             apple_features: Mutex::default(),
@@ -205,6 +209,7 @@ impl AppState {
             double_prepare_gen: AtomicU64::new(0),
             local_music_analyzer: Mutex::default(),
             changed_music_maps: Mutex::default(),
+            unreachable_companion_hosts: Mutex::default(),
             player: Arc::new(PlaybackEngine::new()),
             media: MediaSession::default(),
             stage: Stage::default(),
@@ -212,7 +217,7 @@ impl AppState {
             check_session: Mutex::default(),
             check_job: JobSlot::default(),
             mirror_job: JobSlot::default(),
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(desktop)]
             companion_server: Mutex::default(),
         }
     }
@@ -244,14 +249,38 @@ impl AppState {
         &self.companion_cache_dir
     }
 
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(desktop)]
     pub fn companion_transcode_dir(&self) -> &Path {
         &self.companion_transcode_dir
     }
 
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(desktop)]
     pub fn companion_server(&self) -> &Mutex<Option<overtone_companion::CompanionServerHandle>> {
         &self.companion_server
+    }
+
+    /// Whether `host_id` was marked unreachable within `pause` ago.
+    pub fn is_companion_host_paused(&self, host_id: &str, pause: Duration) -> bool {
+        self.unreachable_companion_hosts
+            .lock()
+            .ok()
+            .and_then(|hosts| hosts.get(host_id).copied())
+            .is_some_and(|since| since.elapsed() < pause)
+    }
+
+    /// Records that `host_id` couldn't be reached just now.
+    pub fn mark_companion_host_unreachable(&self, host_id: String) {
+        if let Ok(mut hosts) = self.unreachable_companion_hosts.lock() {
+            hosts.insert(host_id, Instant::now());
+        }
+    }
+
+    /// Clears any unreachable pause for `host_id` (for example after updating
+    /// its address or unpairing).
+    pub fn clear_companion_host_unreachable(&self, host_id: &str) {
+        if let Ok(mut hosts) = self.unreachable_companion_hosts.lock() {
+            hosts.remove(host_id);
+        }
     }
 
     /// Where Android keeps picked copies and extracted archives for **Check**.
@@ -489,6 +518,23 @@ pub mod tests {
         assert!(
             !again.cancel_flag().load(Ordering::Acquire),
             "a new job clears the old cancel request"
+        );
+    }
+
+    #[test]
+    fn unreachable_companion_hosts_are_isolated_per_app_state() {
+        let dir_a = TempDir::new().expect("tempdir a");
+        let dir_b = TempDir::new().expect("tempdir b");
+        let state_a = state_in(&dir_a);
+        let state_b = state_in(&dir_b);
+        let pause = Duration::from_secs(60);
+
+        assert!(!state_a.is_companion_host_paused("host-1", pause));
+        state_a.mark_companion_host_unreachable("host-1".to_owned());
+        assert!(state_a.is_companion_host_paused("host-1", pause));
+        assert!(
+            !state_b.is_companion_host_paused("host-1", pause),
+            "separate AppState instances must not share unreachable host state"
         );
     }
 }

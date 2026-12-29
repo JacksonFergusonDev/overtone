@@ -7,7 +7,7 @@ use overtone_core::model::{
     AudioFormat, ImportCheck, ImportIssue, KeyBpmSource, QualityVerdict, ReviewStatus, Track, Vibe,
     VibeId,
 };
-use overtone_sync_serato::SeratoTags;
+use overtone_core::sync::{self, SeratoTags};
 use serde::Serialize;
 
 use super::{find_vibe, parse_vibe, resolve_track};
@@ -175,7 +175,7 @@ fn serato_tags(track: &Track) -> Option<SeratoTags> {
     if track.missing_since.is_some() {
         return None;
     }
-    overtone_sync_serato::read_serato_tags(std::path::Path::new(&track.path))
+    sync::read_serato_tags(std::path::Path::new(&track.path))
         .ok()
         .filter(SeratoTags::has_serato_data)
 }

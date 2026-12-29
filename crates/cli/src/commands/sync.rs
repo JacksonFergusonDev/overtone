@@ -8,8 +8,8 @@ use overtone_core::library::{Library, SyncRun, SyncStatus};
 use overtone_core::model::DjApp;
 use overtone_core::rekordbox_db::{self, RekordboxTagAction};
 use overtone_core::restore::{self, BackupRef, RestoreAction, RestorePlan, SyncBackup};
-use overtone_core::{sync, traktor};
-use overtone_sync_serato::{FileAction, SeratoSyncPlan, SmartCrateSummary};
+use overtone_core::sync::{self, FileAction, SeratoSyncPlan, SmartCrateSummary};
+use overtone_core::traktor;
 use serde::Serialize;
 
 use crate::output::{Output, or_blank, table};
@@ -506,14 +506,7 @@ fn serato(library: &Library, args: &SeratoArgs, out: &Output) -> Result<(), Core
 }
 
 fn serato_smart_crates(args: &SeratoSmartArgs, out: &Output) -> Result<(), CoreError> {
-    let dir = match &args.serato_dir {
-        Some(dir) => dir.clone(),
-        None => overtone_core::fs::paths::home_dir()
-            .ok_or(CoreError::NoDataDir)?
-            .join("Music")
-            .join(overtone_sync_serato::SERATO_DIR_NAME),
-    };
-    let smart_crates = overtone_sync_serato::read_smart_crates(&dir)?;
+    let (dir, smart_crates) = sync::read_serato_smart_crates(args.serato_dir.as_deref())?;
     out.emit(&smart_crates, || {
         println!("{}", dir.display());
         if smart_crates.is_empty() {

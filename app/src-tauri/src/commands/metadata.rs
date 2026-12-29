@@ -8,8 +8,7 @@ use overtone_core::CoreError;
 use overtone_core::fs::ProtectedRoots;
 use overtone_core::library::{Library, LibraryError};
 use overtone_core::lookup::{
-    self, LookupConfig, LookupOptions, LookupProgress, LookupReport, SETTING_ACOUSTID_KEY,
-    SETTING_CONTACT, SETTING_DISCOGS_TOKEN,
+    self, LookupConfig, LookupOptions, LookupProgress, LookupReport, SETTING_CONTACT,
 };
 use overtone_core::model::{
     FieldValue, MetadataField, MetadataSuggestion, SuggestionId, SuggestionStatus, TrackId,
@@ -144,15 +143,12 @@ pub fn save_settings(
     discogs_token: Option<String>,
     contact: Option<String>,
 ) -> Result<LookupSettings, CoreError> {
-    for (key, value) in [
-        (SETTING_ACOUSTID_KEY, acoustid_key),
-        (SETTING_DISCOGS_TOKEN, discogs_token),
-        (SETTING_CONTACT, contact),
-    ] {
-        if let Some(value) = value {
-            library.set_setting(key, &value.trim().to_string())?;
-        }
-    }
+    lookup::save_settings(
+        library,
+        acoustid_key.as_deref(),
+        discogs_token.as_deref(),
+        contact.as_deref(),
+    )?;
     settings(library)
 }
 

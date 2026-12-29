@@ -4,12 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use overtone_audio::analysis::{ANALYZER_VERSION, SpectrogramOptions, Waveform};
-use overtone_core::audit::{self, AuditOptions, AuditProgress, AuditReport};
+use overtone_audio::analysis::{SpectrogramOptions, Waveform};
+use overtone_core::audit::{self, ANALYZER_VERSION, AuditOptions, AuditProgress, AuditReport};
 use overtone_core::library::Library;
-use overtone_core::model::{
-    QualityReport, QualityVerdict, ReviewStatus, Track, TrackForensics, TrackId,
-};
+use overtone_core::model::{QualityReport, ReviewStatus, Track, TrackForensics, TrackId};
 use overtone_core::{CoreError, tags};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime, State};
@@ -186,9 +184,7 @@ pub fn spectrogram(
         options.log_frequency = log;
         let report = match track.quality {
             Some(report)
-                if from_desktop.is_some()
-                    || (report.verdict != QualityVerdict::Unchecked
-                        && report.analyzer_version == ANALYZER_VERSION) =>
+                if from_desktop.is_some() || audit::report_is_current_verdict(Some(&report)) =>
             {
                 // Track already has a current verdict: render the spectrogram
                 // directly in parallel without re-running forensics, loudness, or ML.
@@ -313,6 +309,7 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::Ordering;
 
+    use overtone_core::model::QualityVerdict;
     use tempfile::TempDir;
 
     use super::*;

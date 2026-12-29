@@ -108,9 +108,7 @@ fn select_files(
             .collect::<Result<Vec<_>, _>>()?
     };
     if let Some(name) = &selection.vibe {
-        let vibe = super::find_vibe(library, &super::parse_vibe(name)?)?;
-        let members = library.tracks_in_vibe(vibe.id)?;
-        ids.retain(|id| members.contains(id));
+        overtone_core::tags::filter_by_vibe(library, &mut ids, name)?;
     }
     Ok(ids)
 }
@@ -327,19 +325,12 @@ pub fn run(library: &mut Library, command: &MetaCommand, out: &Output) -> Result
             discogs_token,
             contact,
         } => {
-            use overtone_core::lookup::{
-                LookupConfig, SETTING_ACOUSTID_KEY, SETTING_CONTACT, SETTING_DISCOGS_TOKEN,
-            };
-            for (key, value) in [
-                (SETTING_ACOUSTID_KEY, acoustid_key),
-                (SETTING_DISCOGS_TOKEN, discogs_token),
-                (SETTING_CONTACT, contact),
-            ] {
-                if let Some(value) = value {
-                    library.set_setting(key, &value.trim().to_string())?;
-                }
-            }
-            let config = LookupConfig::load(library)?;
+            let config = overtone_core::lookup::save_settings(
+                library,
+                acoustid_key.as_deref(),
+                discogs_token.as_deref(),
+                contact.as_deref(),
+            )?;
             let available: Vec<&str> = config.available().iter().map(|p| p.as_str()).collect();
             out.emit(&available, || {
                 println!("Lookups will use: {}", available.join(", "));

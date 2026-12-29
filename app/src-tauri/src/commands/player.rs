@@ -4,12 +4,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use overtone_audio::analysis::beats::is_model_result;
 use overtone_audio::playback::output_devices;
 use overtone_audio::tags::read_cover_art;
 use overtone_core::apple::AppleFeatureState;
 use overtone_core::model::{BeatStructure, OutputDevice, OutputDevices, PlaybackState, TrackId};
-use overtone_core::{beat_cache, beat_fusion, music_map};
+use overtone_core::{beat_fusion, music_map};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime, State};
 
@@ -200,19 +199,6 @@ pub async fn analyze_track_beats<R: Runtime>(
     let library_path = state.library_path().to_path_buf();
     let companion_cache_dir = state.companion_cache_dir().to_path_buf();
 
-    let beat_hash = audio_hash.clone();
-    let beats = tauri::async_runtime::spawn_blocking(move || {
-        let path = super::companion::resolve_playable_path(
-            &library_path,
-            &companion_cache_dir,
-            track_id,
-            path,
-        )?;
-        beat_cache::beats(&dirs, &path, beat_hash.as_deref()).map_err(CommandError::internal)
-    })
-    .await
-    .map_err(|err| join_error(&err))??;
-
     let apple_ready = super::apple::features(&state, false)
         .music_understanding
         .state
@@ -221,7 +207,20 @@ pub async fn analyze_track_beats<R: Runtime>(
         // Don't block beat-grid loading on cross-platform stem analysis or
         // fuse Beat This! with its own grid; just apply labeled sections if
         // a map is already stored.
-        let mut beats = beats;
+        let beat_hash = audio_hash.clone();
+        let mut beats = tauri::async_runtime::spawn_blocking(move || {
+            let path = super::companion::resolve_playable_path(
+                &library_path,
+                &companion_cache_dir,
+                track_id,
+                path,
+            )?;
+            beat_fusion::load_or_analyze_beats(&dirs, &path, beat_hash.as_deref(), None)
+                .map(|resolved| resolved.fusion.structure)
+                .map_err(CommandError::internal)
+        })
+        .await
+        .map_err(|err| join_error(&err))??;
         let stored = state.with_library(|library| {
             music_map::load_any(library, track_id, audio_hash.as_deref())
         })?;
@@ -231,15 +230,24 @@ pub async fn analyze_track_beats<R: Runtime>(
         return Ok(beats);
     }
 
-    let is_model_result_flag = is_model_result(&beats);
-    let map = tauri::async_runtime::spawn_blocking(move || {
-        super::apple::music_map_for(&app.state::<AppState>(), track_id, &|_| {})
+    let beat_hash = audio_hash.clone();
+    let fusion = tauri::async_runtime::spawn_blocking(move || {
+        let path = super::companion::resolve_playable_path(
+            &library_path,
+            &companion_cache_dir,
+            track_id,
+            path,
+        )?;
+        let map = super::apple::music_map_for(&app.state::<AppState>(), track_id, &|_| {})?;
+        // The cache holds Beat This! alone, so the fused grid is rebuilt from the
+        // two each time and a cached grid never mixes the sources.
+        let resolved =
+            beat_fusion::load_or_analyze_beats(&dirs, &path, beat_hash.as_deref(), map.as_ref())
+                .map_err(CommandError::internal)?;
+        Ok::<_, CommandError>(resolved.fusion)
     })
     .await
     .map_err(|err| join_error(&err))??;
-    // The cache holds Beat This! alone, so the fused grid is rebuilt from the
-    // two each time and a cached grid never mixes the sources.
-    let fusion = beat_fusion::combine(beats, is_model_result_flag, map.as_ref());
     if fusion.compared() {
         log::info!("beat grid for track {}: {}", track_id.0, fusion.reason());
         // The flag and fused BPM are conveniences for the library; failing

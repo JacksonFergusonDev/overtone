@@ -54,6 +54,7 @@ mod tag_restore;
 pub mod tags;
 #[cfg(feature = "dj-sync")]
 pub mod traktor;
+pub mod vibe_tree;
 pub mod writeback;
 
 pub use overtone_ffmpeg as ffmpeg;

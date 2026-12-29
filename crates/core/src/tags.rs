@@ -16,7 +16,7 @@ use overtone_audio::tags::{
     WriteOutcome, apply_vibes_to_comment, read_metadata, shown_value, write_comment,
 };
 use overtone_fs::ProtectedRoots;
-use overtone_library::{COMMENT_FIELD, Library, ScannedTrack};
+use overtone_library::{COMMENT_FIELD, Library, LibraryError, ScannedTrack};
 use overtone_model::{MetadataField, Track, TrackId, UnixMillis, VibeId, VibePath};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -55,6 +55,39 @@ pub struct MirrorReport {
     /// Already had the requested Comment; not rewritten.
     pub unchanged: Vec<TrackId>,
     pub failed: Vec<MirrorFailure>,
+}
+
+/// Resolves a vibe path string and keeps only tracks that belong to it.
+pub fn filter_by_vibe(
+    library: &Library,
+    ids: &mut Vec<TrackId>,
+    vibe: &str,
+) -> Result<(), CoreError> {
+    let path =
+        VibePath::parse(vibe).map_err(|err| CoreError::Library(LibraryError::InvalidVibe(err)))?;
+    let found = library.vibe_by_path(&path)?.ok_or_else(|| {
+        CoreError::Library(LibraryError::NotFoundByName {
+            kind: "vibe",
+            name: path.to_string(),
+        })
+    })?;
+    let members: HashSet<TrackId> = library.tracks_in_vibe(found.id)?.into_iter().collect();
+    ids.retain(|id| members.contains(id));
+    Ok(())
+}
+
+/// Present tracks in `library`, optionally narrowed to those directly in `vibe`.
+pub fn tracks_for_vibe(library: &Library, vibe: Option<&str>) -> Result<Vec<TrackId>, CoreError> {
+    let mut ids: Vec<TrackId> = library
+        .tracks()?
+        .into_iter()
+        .filter(|track| track.missing_since.is_none())
+        .map(|track| track.id)
+        .collect();
+    if let Some(name) = vibe {
+        filter_by_vibe(library, &mut ids, name)?;
+    }
+    Ok(ids)
 }
 
 /// Previews the Comment each track would get: its current Comment with
@@ -451,5 +484,43 @@ mod tests {
         let report = apply_vibe_mirroring(lib, &plan, &ProtectedRoots::none());
         assert_eq!(report.written, vec![id], "{:?}", report.failed);
         assert_eq!(lib.track(id).expect("track").audio_hash, Some(hash));
+    }
+
+    #[test]
+    fn tracks_for_vibe_scopes_present_tracks_and_reports_errors() {
+        let library = Library::open_in_memory().expect("open");
+        let add = |path: &str| {
+            library
+                .upsert_scanned(&ScannedTrack {
+                    path: path.to_owned(),
+                    ..ScannedTrack::default()
+                })
+                .expect("insert")
+                .0
+        };
+        let a = add("/m/a.flac");
+        let b = add("/m/b.flac");
+        let missing = add("/m/c.flac");
+        let deep = vibe(&library, "Dubs/Deep");
+        library.assign_vibe(&[a, missing], deep).expect("assign");
+        library.set_missing(&[missing], Some(1)).expect("missing");
+
+        assert_eq!(tracks_for_vibe(&library, None).expect("all"), vec![a, b]);
+        assert_eq!(
+            tracks_for_vibe(&library, Some("Dubs/Deep")).expect("scoped"),
+            vec![a]
+        );
+        assert_eq!(
+            tracks_for_vibe(&library, Some("Nope"))
+                .expect_err("missing vibe")
+                .code(),
+            "not_found"
+        );
+        assert_eq!(
+            tracks_for_vibe(&library, Some("a%%b"))
+                .expect_err("invalid vibe")
+                .code(),
+            "invalid_vibe"
+        );
     }
 }

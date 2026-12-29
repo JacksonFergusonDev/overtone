@@ -141,10 +141,7 @@ struct PairArgs {
 }
 
 fn host_name() -> String {
-    sysinfo::System::host_name()
-        .ok()
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| "Overtone Server".to_owned())
+    overtone_companion::default_host_name("Overtone Server")
 }
 
 fn config(state: &StateArgs, music: &MusicArgs, run: Option<&RunArgs>) -> ServerConfig {
