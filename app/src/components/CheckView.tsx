@@ -59,6 +59,7 @@ import {
   type CheckFilter,
 } from "../store/check";
 import {
+  activeCheckId,
   playCheckedItem,
   playCheckedItemAt,
   togglePlay,
@@ -189,7 +190,7 @@ function CheckInspectBody({
   const hasPrev = index > 0;
   const hasNext = index >= 0 && index < visible.length - 1;
 
-  const currentCheckId = usePlayer((s) => s.currentCheckId);
+  const currentCheckId = usePlayer(activeCheckId);
   const playing = usePlayer((s) => s.playing);
   const isPlayingThis = currentCheckId === item.id && playing;
 
@@ -602,7 +603,7 @@ export function CheckView() {
   const filter = useCheck((s) => s.filter);
   const inspectedId = useCheck((s) => s.inspectedId);
 
-  const currentCheckId = usePlayer((s) => s.currentCheckId);
+  const currentCheckId = usePlayer(activeCheckId);
   const playing = usePlayer((s) => s.playing);
 
   const inspectedItem = useMemo(

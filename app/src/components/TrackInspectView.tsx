@@ -58,7 +58,12 @@ import {
   useMusicMapsReady,
   useTrackMapProgress,
 } from "../store/musicMaps";
-import { playTrack, togglePlay, usePlayer } from "../store/player";
+import {
+  playingTrackId,
+  playTrack,
+  togglePlay,
+  usePlayer,
+} from "../store/player";
 import { useVisibleIds } from "../store/selectors";
 import { closeTrackInspect, useUi, type View } from "../store/ui";
 import { VerdictBadge } from "./Badges";
@@ -131,7 +136,7 @@ function TrackInspectBody({
   const hasNext = sourceIndex >= 0 && sourceIndex < sourceIds.length - 1;
   const nextSourceId = hasNext ? sourceIds[sourceIndex + 1] : null;
 
-  const currentId = usePlayer((s) => s.currentId);
+  const currentId = usePlayer(playingTrackId);
   const playing = usePlayer((s) => s.playing);
   const isPlayingThis = currentId === track.id && playing;
 

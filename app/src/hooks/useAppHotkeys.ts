@@ -1,8 +1,7 @@
 import { useEffect } from "react";
 import { useHotkeys, useHotkeysContext } from "react-hotkeys-hook";
 import { digitFraction } from "../lib/waveform";
-import { isTauri } from "@tauri-apps/api/core";
-import { isMac } from "../lib/platform";
+import { isMac, isTauri } from "../lib/platform";
 import { hasMenuBar } from "../menu/bridge";
 import { canRun, runCommand } from "../menu/commands";
 import { hotkeyOf, MENU_COMMANDS } from "../menu/spec";

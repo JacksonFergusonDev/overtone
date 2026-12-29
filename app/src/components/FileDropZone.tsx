@@ -1,9 +1,9 @@
 import { plural } from "../lib/format";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Upload } from "lucide-react";
 import { useEffect, useState } from "react";
 import { backend, errorMessage } from "../lib/backend";
 import { droppedTrackId } from "../lib/drop";
+import { subscribeDragDrop } from "../lib/platform";
 import { goTo } from "../store/actions";
 import { isCheckDropPath, runCheck } from "../store/check";
 import { reloadTracks, useLibrary } from "../store/library";
@@ -21,10 +21,6 @@ export function FileDropZone() {
   const [hoverMode, setHoverMode] = useState<"import" | "check" | null>(null);
 
   useEffect(() => {
-    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
-      return;
-    }
-
     let unlisten: (() => void) | undefined;
     let active = true;
     // Whether the drag in progress carries files from outside the app. A
@@ -34,50 +30,48 @@ export function FileDropZone() {
     // AppKit points from the webview's top left, which are CSS pixels.
     const css = (p: { x: number; y: number }) => ({ x: p.x, y: p.y });
 
-    void getCurrentWebview()
-      .onDragDropEvent((event) => {
-        if (!active) return;
-        const payload = event.payload;
-        if (payload.type === "enter") {
-          files = payload.paths.length > 0;
-          if (files) {
-            const shouldCheck =
-              useUi.getState().view === "check" ||
-              payload.paths.some(isCheckDropPath);
-            setHoverMode(shouldCheck ? "check" : "import");
-          } else {
-            setHoverMode(null);
-            const { x, y } = css(payload.position);
-            trackDragOver(x, y);
-          }
-        } else if (payload.type === "over") {
-          if (!files) {
-            const { x, y } = css(payload.position);
-            trackDragOver(x, y);
-          }
-        } else if (payload.type === "leave") {
-          setHoverMode(null);
-          useTrackDrag.setState({ overVibe: null });
-        } else if (payload.type === "drop") {
-          setHoverMode(null);
-          if (!files) {
-            const { x, y } = css(payload.position);
-            dropTrackDrag(x, y);
-            return;
-          }
-          const paths = payload.paths;
-          if (!paths || paths.length === 0) return;
-          if (
+    const subscription = subscribeDragDrop((payload) => {
+      if (!active) return;
+      if (payload.type === "enter") {
+        files = payload.paths.length > 0;
+        if (files) {
+          const shouldCheck =
             useUi.getState().view === "check" ||
-            paths.some(isCheckDropPath)
-          ) {
-            goTo("check");
-            void runCheck(paths);
-            return;
-          }
-          void handleDroppedPaths(paths);
+            payload.paths.some(isCheckDropPath);
+          setHoverMode(shouldCheck ? "check" : "import");
+        } else {
+          setHoverMode(null);
+          const { x, y } = css(payload.position);
+          trackDragOver(x, y);
         }
-      })
+      } else if (payload.type === "over") {
+        if (!files) {
+          const { x, y } = css(payload.position);
+          trackDragOver(x, y);
+        }
+      } else if (payload.type === "leave") {
+        setHoverMode(null);
+        useTrackDrag.setState({ overVibe: null });
+      } else if (payload.type === "drop") {
+        setHoverMode(null);
+        if (!files) {
+          const { x, y } = css(payload.position);
+          dropTrackDrag(x, y);
+          return;
+        }
+        const paths = payload.paths;
+        if (!paths || paths.length === 0) return;
+        if (useUi.getState().view === "check" || paths.some(isCheckDropPath)) {
+          goTo("check");
+          void runCheck(paths);
+          return;
+        }
+        void handleDroppedPaths(paths);
+      }
+    });
+    if (!subscription) return;
+
+    void subscription
       .then((fn) => {
         if (active) {
           unlisten = fn;

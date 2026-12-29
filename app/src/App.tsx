@@ -183,8 +183,9 @@ export default function App() {
     void loadLibrary();
     void loadAppleFeatures();
     if (!isAndroid()) void recoverSyncsAtStart();
-    subscribeMediaCommands();
+    const unsubscribeMedia = subscribeMediaCommands();
     restoreVolume();
+    return unsubscribeMedia;
   }, []);
 
   if (load === "error") {

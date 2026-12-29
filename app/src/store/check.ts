@@ -1,8 +1,7 @@
-import type { OpenDialogOptions } from "@tauri-apps/plugin-dialog";
 import { plural } from "../lib/format";
 import { create } from "zustand";
 import { backend, errorMessage } from "../lib/backend";
-import { open } from "../lib/fileDialog";
+import { open, type OpenDialogOptions } from "../lib/fileDialog";
 import type {
   CheckFailure,
   CheckPhase,

@@ -111,7 +111,7 @@
   color: var(--bg);
 }
 
-:root[data-theme="sleeve"] .nav-item[aria-current="page"] .icon-node {
+:where(:root[data-theme="sleeve"]) .nav-item[aria-current="page"] .icon-node {
   fill: var(--bg);
 }
 

@@ -95,7 +95,7 @@ pub async fn check_integrity(
     track_ids: Option<Vec<TrackId>>,
     on_progress: Channel<IntegrityProgress>,
 ) -> Result<IntegrityRunReport, CommandError> {
-    let slot = state.start_audit()?;
+    let slot = state.start_job("an integrity check")?;
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let cancel = slot.cancel_flag();
@@ -115,7 +115,7 @@ pub async fn export_tracks(
     settings: ExportSettings,
     on_progress: Channel<ExportProgress>,
 ) -> Result<ExportReport, CommandError> {
-    let slot = state.start_audit()?;
+    let slot = state.start_job("a track export")?;
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let library = Library::open(&library_path).map_err(CoreError::from)?;
@@ -168,7 +168,7 @@ pub async fn export_for_players(
     players: Vec<Player>,
     on_progress: Channel<ExportProgress>,
 ) -> Result<ExportReport, CommandError> {
-    let slot = state.start_audit()?;
+    let slot = state.start_job("a player export")?;
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let library = Library::open(&library_path).map_err(CoreError::from)?;
@@ -238,7 +238,7 @@ pub async fn run_usb_export(
     token: String,
     on_progress: Channel<ExportProgress>,
 ) -> Result<UsbReport, CommandError> {
-    let slot = state.start_audit()?;
+    let slot = state.start_job("a USB export")?;
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let library = Library::open(&library_path).map_err(CoreError::from)?;
@@ -288,7 +288,7 @@ pub async fn convert_tracks(
     track_ids: Option<Vec<TrackId>>,
     on_progress: Channel<ConvertProgress>,
 ) -> Result<ConvertReport, CommandError> {
-    let slot = state.start_audit()?;
+    let slot = state.start_job("a FLAC conversion")?;
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let cancel = slot.cancel_flag();
@@ -371,7 +371,7 @@ pub async fn repair_tracks(
     state: State<'_, AppState>,
     track_ids: Option<Vec<TrackId>>,
 ) -> Result<RepairReport, CommandError> {
-    let _slot = state.start_audit()?;
+    let _slot = state.start_job("a file repair")?;
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let mut library = Library::open(&library_path).map_err(CoreError::from)?;

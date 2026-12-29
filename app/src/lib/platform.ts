@@ -1,3 +1,9 @@
+import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
+import { backend } from "./backend";
+
+export { isTauri, type DragDropEvent };
+
 interface OvertoneAndroidBridge {
   deviceName?: () => string | null;
   pickFolder?: () => void;
@@ -249,4 +255,29 @@ export function installAndroidApk(path: string): AndroidInstallResult {
     return { status: "error", message: raw.slice("error:".length) };
   }
   return { status: "error", message: raw || "unknown installer error" };
+}
+
+/**
+ * Listens for native window drag-and-drop events when running inside Tauri.
+ * Returns `null` in plain browser contexts without Tauri internals.
+ */
+export function subscribeDragDrop(
+  handler: (payload: DragDropEvent) => void,
+): Promise<() => void> | null {
+  if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+    return null;
+  }
+  return getCurrentWebview().onDragDropEvent((event) => handler(event.payload));
+}
+
+/** Whether a call to keep the display awake is in effect. */
+let displayAwake = false;
+
+/** Keeps the display awake while `awake`; repeated calls are free. */
+export function keepDisplayAwake(awake: boolean): void {
+  if (awake === displayAwake) return;
+  displayAwake = awake;
+  void backend.setKeepDisplayAwake(awake).catch(() => {
+    displayAwake = false;
+  });
 }

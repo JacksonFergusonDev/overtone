@@ -126,7 +126,7 @@ pub async fn find_duplicates(
     exact_only: bool,
     on_progress: Channel<DuplicateProgress>,
 ) -> Result<DuplicateReport, CommandError> {
-    let slot = state.start_audit()?;
+    let slot = state.start_job("a duplicate scan")?;
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let tracks = Library::open(&library_path)

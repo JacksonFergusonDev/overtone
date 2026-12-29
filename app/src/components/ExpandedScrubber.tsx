@@ -22,7 +22,13 @@ import { curveLevel } from "../lib/visualizer/musicMap";
 import { canvasSize, clamp, resamplePeaks, timeToX } from "../lib/waveform";
 import { useLibrary } from "../store/library";
 import { useMusicMap } from "../store/musicMaps";
-import { playbackClock, playTrackAt, seek, usePlayer } from "../store/player";
+import {
+  playbackClock,
+  playingTrackId,
+  playTrackAt,
+  seek,
+  usePlayer,
+} from "../store/player";
 import { LANE_COLORS } from "./Waveform";
 import { cssVar } from "../lib/cssVar";
 import { useTheme } from "../store/theme";
@@ -357,7 +363,7 @@ export function ExpandedScrubber({
 }) {
   const peaks = useLibrary((s) => s.waveforms.get(track.id));
   const map = useMusicMap(track.id);
-  const currentId = usePlayer((s) => s.currentId);
+  const currentId = usePlayer(playingTrackId);
   const playing = usePlayer((s) => s.playing);
   const playerPos = usePlayer((s) => s.position);
   const playerDur = usePlayer((s) => s.duration);
@@ -937,7 +943,7 @@ export function ExpandedScrubber({
             const { sec } = timeFromClientX(event.clientX, event.currentTarget);
             onHoverSec(sec);
             if (scrubbing.current) {
-              if (usePlayer.getState().currentId === track.id) seek(sec);
+              if (playingTrackId(usePlayer.getState()) === track.id) seek(sec);
             }
           }}
           onPointerUp={(event) => {

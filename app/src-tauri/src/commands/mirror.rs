@@ -361,7 +361,7 @@ pub async fn mirror_run(
             &|progress| {
                 let _ = on_progress.send(progress.clone());
             },
-            guard.cancel_flag(),
+            &guard.cancel_flag(),
         )
         .map_err(|err| server_error(&err))?;
         Ok(ServerMirrorReport {

@@ -277,7 +277,7 @@ pub async fn map_music<R: Runtime>(
 ) -> Result<MusicPassReport, CommandError> {
     let state = app.state::<AppState>();
     let apple_ready = features(&state, false).music_understanding.state == AppleFeatureState::Ready;
-    let slot = state.start_audit()?;
+    let slot = state.start_job("a music analysis")?;
     let library_path = state.library_path().to_path_buf();
     let beats = state.beat_dirs();
     tauri::async_runtime::spawn_blocking(move || {

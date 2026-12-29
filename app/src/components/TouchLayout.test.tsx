@@ -2,7 +2,7 @@ import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PHONE_LAYOUT, TOUCH_ROWS } from "../hooks/useMediaQuery";
 import { handleAndroidBack } from "../lib/androidBack";
-import { usePlayer } from "../store/player";
+import { playingTrackId, usePlayer } from "../store/player";
 import { loadDoublePair } from "../store/quickDouble";
 import { setView, useUi } from "../store/ui";
 import { backend, resetBackend } from "../test/backendMock";
@@ -51,7 +51,7 @@ describe("Touch layout", () => {
     const backdrop = document.querySelector<HTMLElement>(".sheet-backdrop");
     await user.click(backdrop!);
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
-    expect(usePlayer.getState().currentId).toBeNull();
+    expect(playingTrackId(usePlayer.getState())).toBeNull();
   });
 
   it("spaces rows as far apart as they are tall", async () => {
@@ -67,7 +67,7 @@ describe("Touch layout", () => {
     const [first] = rows();
     const id = Number(first.dataset.id);
     await user.dblClick(first);
-    expect(usePlayer.getState().currentId).toBe(id);
+    expect(playingTrackId(usePlayer.getState())).toBe(id);
     expect(backend.playerLoad).toHaveBeenCalledOnce();
   });
 
@@ -110,11 +110,15 @@ describe("Touch layout", () => {
       fireEvent.click(pill, { detail: 1 });
     };
     swipe(-90, 2);
-    expect(usePlayer.getState().currentId).toBe(Number(second.dataset.id));
+    expect(playingTrackId(usePlayer.getState())).toBe(
+      Number(second.dataset.id),
+    );
     swipe(65, 95);
-    expect(usePlayer.getState().currentId).toBe(Number(second.dataset.id));
+    expect(playingTrackId(usePlayer.getState())).toBe(
+      Number(second.dataset.id),
+    );
     swipe(80, 5);
-    expect(usePlayer.getState().currentId).toBe(Number(first.dataset.id));
+    expect(playingTrackId(usePlayer.getState())).toBe(Number(first.dataset.id));
     expect(useUi.getState().playerExpanded).toBe(false);
   });
 
@@ -125,7 +129,7 @@ describe("Touch layout", () => {
     await user.click(screen.getByRole("menuitem", { name: "Select Several…" }));
     await user.click(second);
     expect(useUi.getState().tables.library.selection.selected.size).toBe(2);
-    expect(usePlayer.getState().currentId).toBeNull();
+    expect(playingTrackId(usePlayer.getState())).toBeNull();
     await user.click(screen.getByRole("button", { name: "Done" }));
     expect(useUi.getState().selecting).toBeNull();
   });

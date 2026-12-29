@@ -48,7 +48,7 @@ pub fn apply(
     vibe: Option<&str>,
     roots: &ProtectedRoots,
 ) -> Result<MirrorReport, CommandError> {
-    let _slot = state.start_audit()?;
+    let _slot = state.start_job("a comment mirror")?;
     state.with_own_library(|library| {
         let ids = mirror_selection(library, vibe)?;
         let changes = tags::plan_vibe_mirroring(library, &ids)?;
@@ -58,7 +58,7 @@ pub fn apply(
 
 /// Puts the original Comments back, in the background job slot like [`apply`].
 pub fn restore(state: &AppState, roots: &ProtectedRoots) -> Result<MirrorReport, CommandError> {
-    let _slot = state.start_audit()?;
+    let _slot = state.start_job("a comment restore")?;
     state.with_own_library(|library| {
         let ids = library.tracks_with_tag_snapshot(COMMENT_FIELD)?;
         Ok(tags::restore_original_comments(library, &ids, roots))
@@ -142,7 +142,7 @@ mod tests {
         // Another job may be rewriting the same files.
         let file = tracks(&state).expect("tracks")[0].path.clone();
         let before = std::fs::read(&file).expect("read");
-        let job = state.start_audit().expect("slot");
+        let job = state.start_job("an audit").expect("slot");
         assert_eq!(apply(&state, None, &none).expect_err("busy").code, "busy");
         assert_eq!(restore(&state, &none).expect_err("busy").code, "busy");
         assert_eq!(std::fs::read(&file).expect("read"), before);

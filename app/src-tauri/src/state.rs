@@ -55,33 +55,93 @@ pub struct AppState {
     player: Arc<PlaybackEngine>,
     media: MediaSession,
     stage: Stage,
-    audit_busy: Arc<AtomicBool>,
-    audit_cancel: Arc<AtomicBool>,
+    library_job: JobSlot,
     check_session: Mutex<CheckSession>,
-    check_busy: Arc<AtomicBool>,
-    check_cancel: Arc<AtomicBool>,
-    mirror_busy: Arc<AtomicBool>,
-    mirror_cancel: Arc<AtomicBool>,
+    check_job: JobSlot,
+    mirror_job: JobSlot,
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     companion_server: Mutex<Option<overtone_companion::CompanionServerHandle>>,
 }
 
-/// Held while a server mirror pass runs.
-pub struct MirrorGuard {
-    busy: Arc<AtomicBool>,
+struct ActiveJob {
+    label: &'static str,
     cancel: Arc<AtomicBool>,
 }
 
-impl MirrorGuard {
-    /// Whether the user asked to stop.
-    pub fn cancel_flag(&self) -> &AtomicBool {
-        &self.cancel
+/// Single-concurrency slot for a long-running background job, tracking the
+/// human-readable name of the active job and carrying a per-run cooperative
+/// cancel flag.
+#[derive(Default)]
+pub struct JobSlot {
+    active: Arc<Mutex<Option<ActiveJob>>>,
+}
+
+impl JobSlot {
+    /// Claims this slot for `label` with a fresh cancel flag.
+    /// Returns a `busy` error naming the job that already holds the slot.
+    pub fn try_acquire(&self, label: &'static str) -> Result<JobGuard, CommandError> {
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(running) = active.as_ref() {
+            return Err(CommandError::busy(format!(
+                "{} is already running",
+                running.label
+            )));
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        *active = Some(ActiveJob {
+            label,
+            cancel: Arc::clone(&cancel),
+        });
+        Ok(JobGuard {
+            active: Arc::clone(&self.active),
+            cancel,
+        })
+    }
+
+    /// Asks the running job (if any) to stop cooperatively.
+    pub fn cancel(&self) {
+        let active = self
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(running) = active.as_ref() {
+            running.cancel.store(true, Ordering::Release);
+        }
+    }
+
+    /// Whether a job currently holds this slot.
+    #[cfg(test)]
+    pub fn is_busy(&self) -> bool {
+        self.active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
     }
 }
 
-impl Drop for MirrorGuard {
+/// Held while a background job runs; releases its [`JobSlot`] when dropped.
+pub struct JobGuard {
+    active: Arc<Mutex<Option<ActiveJob>>>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl JobGuard {
+    /// Cooperative cancel flag shared with the job's [`JobSlot`].
+    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancel)
+    }
+}
+
+impl Drop for JobGuard {
     fn drop(&mut self) {
-        self.busy.store(false, Ordering::Release);
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *active = None;
     }
 }
 
@@ -148,13 +208,10 @@ impl AppState {
             player: Arc::new(PlaybackEngine::new()),
             media: MediaSession::default(),
             stage: Stage::default(),
-            audit_busy: Arc::default(),
-            audit_cancel: Arc::default(),
+            library_job: JobSlot::default(),
             check_session: Mutex::default(),
-            check_busy: Arc::default(),
-            check_cancel: Arc::default(),
-            mirror_busy: Arc::default(),
-            mirror_cancel: Arc::default(),
+            check_job: JobSlot::default(),
+            mirror_job: JobSlot::default(),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             companion_server: Mutex::default(),
         }
@@ -162,20 +219,13 @@ impl AppState {
 
     /// Claims the right to run a server mirror pass. `None` if one is running.
     /// The pass ends, and another may start, when the guard is dropped.
-    pub fn begin_mirror(&self) -> Option<MirrorGuard> {
-        self.mirror_busy
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .ok()?;
-        self.mirror_cancel.store(false, Ordering::Release);
-        Some(MirrorGuard {
-            busy: Arc::clone(&self.mirror_busy),
-            cancel: Arc::clone(&self.mirror_cancel),
-        })
+    pub fn begin_mirror(&self) -> Option<JobGuard> {
+        self.mirror_job.try_acquire("a mirror pass").ok()
     }
 
     /// Asks the running mirror pass to stop after the file it is on.
     pub fn cancel_mirror(&self) {
-        self.mirror_cancel.store(true, Ordering::Release);
+        self.mirror_job.cancel();
     }
 
     pub fn library_path(&self) -> &Path {
@@ -330,26 +380,15 @@ impl AppState {
         self.with_library(|library| overtone_core::status(library, &self.library_path))
     }
 
-    /// Claims the single audit slot, clearing any earlier cancel request.
-    /// Fails with code `busy` while another audit runs.
-    pub fn start_audit(&self) -> Result<AuditSlot, CommandError> {
-        if self
-            .audit_busy
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
-            return Err(CommandError::busy("an audit is already running"));
-        }
-        self.audit_cancel.store(false, Ordering::Release);
-        Ok(AuditSlot {
-            busy: Arc::clone(&self.audit_busy),
-            cancel: Arc::clone(&self.audit_cancel),
-        })
+    /// Claims the single library background job slot, clearing any earlier
+    /// cancel request. Fails with code `busy` naming the job already running.
+    pub fn start_job(&self, label: &'static str) -> Result<JobGuard, CommandError> {
+        self.library_job.try_acquire(label)
     }
 
-    /// Asks the running audit (if any) to stop after the tracks in flight.
+    /// Asks the running library job (if any) to stop after the tracks in flight.
     pub fn cancel_audit(&self) {
-        self.audit_cancel.store(true, Ordering::Release);
+        self.library_job.cancel();
     }
 
     pub fn check_session(&self) -> &Mutex<CheckSession> {
@@ -358,42 +397,13 @@ impl AppState {
 
     /// Claims the standalone check slot, clearing any earlier cancel request.
     /// Fails with code `busy` while another check runs.
-    pub fn start_check(&self) -> Result<AuditSlot, CommandError> {
-        if self
-            .check_busy
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
-            return Err(CommandError::busy("a quality check is already running"));
-        }
-        self.check_cancel.store(false, Ordering::Release);
-        Ok(AuditSlot {
-            busy: Arc::clone(&self.check_busy),
-            cancel: Arc::clone(&self.check_cancel),
-        })
+    pub fn start_check(&self) -> Result<JobGuard, CommandError> {
+        self.check_job.try_acquire("a quality check")
     }
 
     /// Asks the running standalone check (if any) to stop.
     pub fn cancel_check(&self) {
-        self.check_cancel.store(true, Ordering::Release);
-    }
-}
-
-/// Held while an audit runs; releases the slot when dropped.
-pub struct AuditSlot {
-    busy: Arc<AtomicBool>,
-    cancel: Arc<AtomicBool>,
-}
-
-impl AuditSlot {
-    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.cancel)
-    }
-}
-
-impl Drop for AuditSlot {
-    fn drop(&mut self) {
-        self.busy.store(false, Ordering::Release);
+        self.check_job.cancel();
     }
 }
 
@@ -434,18 +444,51 @@ pub mod tests {
     }
 
     #[test]
-    fn only_one_audit_slot_at_a_time() {
+    fn job_slot_names_active_job_and_releases_on_drop() {
+        let slot = JobSlot::default();
+        assert!(!slot.is_busy());
+
+        let guard = slot.try_acquire("a USB export").expect("first");
+        assert!(slot.is_busy());
+
+        let err = slot.try_acquire("an audit").err().expect("busy");
+        assert_eq!(err.code, "busy");
+        assert_eq!(err.message, "a USB export is already running");
+
+        slot.cancel();
+        assert!(guard.cancel_flag().load(Ordering::Acquire));
+
+        drop(guard);
+        assert!(!slot.is_busy());
+
+        let next = slot
+            .try_acquire("a metadata lookup")
+            .expect("slot is free again");
+        assert!(
+            !next.cancel_flag().load(Ordering::Acquire),
+            "a new job clears the old cancel request"
+        );
+        let err = slot.try_acquire("an audit").err().expect("busy");
+        assert_eq!(err.message, "a metadata lookup is already running");
+    }
+
+    #[test]
+    fn app_state_background_job_reports_running_job_name() {
         let dir = TempDir::new().expect("tempdir");
         let state = state_in(&dir);
-        let slot = state.start_audit().expect("first");
-        assert_eq!(state.start_audit().err().expect("busy").code, "busy");
+        let job = state.start_job("a FLAC conversion").expect("first");
+        let err = state.start_job("an audit").err().expect("busy");
+        assert_eq!(err.code, "busy");
+        assert_eq!(err.message, "a FLAC conversion is already running");
+
         state.cancel_audit();
-        assert!(slot.cancel_flag().load(Ordering::Acquire));
-        drop(slot);
-        let again = state.start_audit().expect("slot is free again");
+        assert!(job.cancel_flag().load(Ordering::Acquire));
+        drop(job);
+
+        let again = state.start_job("an audit").expect("slot is free again");
         assert!(
             !again.cancel_flag().load(Ordering::Acquire),
-            "a new audit clears the old cancel request"
+            "a new job clears the old cancel request"
         );
     }
 }

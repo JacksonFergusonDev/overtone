@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MusicMap, SpectrogramImage, TrackMusicMap } from "../lib/types";
-import { playTrack, usePlayer } from "../store/player";
+import { playingTrackId, playTrack, usePlayer } from "../store/player";
 import { useUi } from "../store/ui";
 import { backend, resetBackend } from "../test/backendMock";
 import { TRACKS, quality } from "../test/fixtures";
@@ -102,7 +102,7 @@ describe("Dedicated track inspection page", () => {
 
     // Playing a different track keeps the inspect page pinned to Bravo.
     playTrack(1);
-    expect(usePlayer.getState().currentId).toBe(1);
+    expect(playingTrackId(usePlayer.getState())).toBe(1);
     expect(useUi.getState().inspectedTrackId).toBe(2);
     expect(
       within(page).getByRole("heading", { name: "Bravo" }),
@@ -205,7 +205,7 @@ describe("Dedicated track inspection page", () => {
 
     // Clicking a section starts playing the inspected track at that section.
     await user.click(within(page).getByRole("button", { name: /Drop · 16b/ }));
-    expect(usePlayer.getState().currentId).toBe(2);
+    expect(playingTrackId(usePlayer.getState())).toBe(2);
     expect(usePlayer.getState().position).toBe(32);
 
     // Layer toggles hide and restore sections and instrument lanes.

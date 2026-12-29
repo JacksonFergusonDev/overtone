@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { keepDisplayAwake } from "../lib/platform";
 import type { CheckedFile, PlaybackState } from "../lib/types";
 import { backend } from "../test/backendMock";
 import { TRACKS } from "../test/fixtures";
@@ -7,12 +8,14 @@ import { useLibrary } from "./library";
 import { resetMusicMaps, useMusicMaps } from "./musicMaps";
 import { currentVisibleIds } from "./selectors";
 import {
+  activeCheckId,
   handleMediaCommand,
   isCurrentPlaybackRead,
   jumpTo,
-  keepDisplayAwake,
   playbackClock,
   playbackReadRevision,
+  playingCheck,
+  playingTrackId,
   pauseForQuickDouble,
   playCheckedItem,
   playCheckedItemAt,
@@ -20,6 +23,7 @@ import {
   resetPlayer,
   seek,
   setVolume,
+  subscribeMediaCommands,
   toggleMute,
   togglePlay,
   usePlayer,
@@ -102,7 +106,10 @@ describe("player transport", () => {
 
   it("queues resume behind pause when clicked rapidly", async () => {
     vi.useFakeTimers();
-    usePlayer.setState({ currentId: TRACKS[0].id, playing: true });
+    usePlayer.setState({
+      source: { kind: "track", id: TRACKS[0].id },
+      playing: true,
+    });
     let finishPause!: (state: PlaybackState) => void;
     backend.playerPause.mockImplementationOnce(
       () =>
@@ -163,7 +170,7 @@ describe("tracks from a paired desktop", () => {
     arrive();
     await settle();
     expect(backend.playerLoad).toHaveBeenCalledOnce();
-    expect(usePlayer.getState().currentId).toBe(local.id);
+    expect(playingTrackId(usePlayer.getState())).toBe(local.id);
   });
 
   it("holds the clock, then starts from where the DJ left it", async () => {
@@ -246,7 +253,7 @@ describe("a track that fails to load", () => {
     playTrack(second.id);
     await vi.advanceTimersByTimeAsync(1000);
     expect(usePlayer.getState()).toMatchObject({
-      currentId: second.id,
+      source: { kind: "track", id: second.id },
       playing: false,
       position: 0,
       error: "no such file",
@@ -305,14 +312,16 @@ describe("a file playing from Check", () => {
     playCheckedItem(item);
     await vi.advanceTimersByTimeAsync(0);
     resetCheck();
-    expect(usePlayer.getState().currentCheckTitle).toBe("old.flac");
-    expect(usePlayer.getState().currentCheckId).not.toBe(1);
+    expect(playingCheck(usePlayer.getState())?.title).toBe("old.flac");
+    expect(playingCheck(usePlayer.getState())?.expired).toBe(true);
+    expect(activeCheckId(usePlayer.getState())).toBeNull();
 
     backend.checkPlay.mockClear();
     playCheckedItemAt({ ...item, display_path: "new.flac" }, 12);
     await vi.advanceTimersByTimeAsync(0);
     expect(backend.checkPlay).toHaveBeenCalledExactlyOnceWith(1, true);
-    expect(usePlayer.getState().currentCheckTitle).toBe("new.flac");
+    expect(playingCheck(usePlayer.getState())?.title).toBe("new.flac");
+    expect(activeCheckId(usePlayer.getState())).toBe(1);
   });
 
   it("says so when Quick Double had the engine and the check is gone", async () => {
@@ -361,7 +370,10 @@ describe("volume", () => {
       ...playing,
       volume: 0.8,
     });
-    usePlayer.setState({ currentId: TRACKS[0].id, playing: false });
+    usePlayer.setState({
+      source: { kind: "track", id: TRACKS[0].id },
+      playing: false,
+    });
     togglePlay();
     await vi.advanceTimersByTimeAsync(0);
     expect(usePlayer.getState().volume).toBe(0.2);
@@ -371,7 +383,10 @@ describe("volume", () => {
 describe("system media commands", () => {
   it("plays and pauses only when that changes something", async () => {
     vi.useFakeTimers();
-    usePlayer.setState({ currentId: TRACKS[0].id, playing: true });
+    usePlayer.setState({
+      source: { kind: "track", id: TRACKS[0].id },
+      playing: true,
+    });
     handleMediaCommand({ kind: "play" });
     await vi.advanceTimersByTimeAsync(0);
     expect(backend.playerPlay).not.toHaveBeenCalled();
@@ -393,7 +408,10 @@ describe("system media commands", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(backend.playerSeek).not.toHaveBeenCalled();
 
-    usePlayer.setState({ currentId: TRACKS[0].id, duration: 210 });
+    usePlayer.setState({
+      source: { kind: "track", id: TRACKS[0].id },
+      duration: 210,
+    });
     handleMediaCommand({ kind: "seek", position_sec: 30 });
     await vi.advanceTimersByTimeAsync(0);
     expect(backend.playerSeek).toHaveBeenCalledWith(30);
@@ -401,7 +419,16 @@ describe("system media commands", () => {
 
   it("seeks a file playing from Check through the system controls", async () => {
     vi.useFakeTimers();
-    usePlayer.setState({ currentCheckId: 1, duration: 120, playing: true });
+    usePlayer.setState({
+      source: {
+        kind: "check",
+        id: 1,
+        title: "dub.flac",
+        subtitle: "Quality check",
+      },
+      duration: 120,
+      playing: true,
+    });
     handleMediaCommand({ kind: "seek", position_sec: 45 });
     await vi.advanceTimersByTimeAsync(0);
     expect(backend.playerSeek).toHaveBeenCalledWith(45);
@@ -410,7 +437,7 @@ describe("system media commands", () => {
   it("jumps by phrase and section with a track map, and not without", async () => {
     vi.useFakeTimers();
     const id = TRACKS[0].id;
-    usePlayer.setState({ currentId: id, duration: 64 });
+    usePlayer.setState({ source: { kind: "track", id }, duration: 64 });
     jumpTo("section", 1);
     await vi.advanceTimersByTimeAsync(0);
     expect(backend.playerSeek).not.toHaveBeenCalled();
@@ -459,9 +486,9 @@ describe("system media commands", () => {
     );
     playTrack(first);
     handleMediaCommand({ kind: "next_track" });
-    expect(usePlayer.getState().currentId).toBe(second);
+    expect(playingTrackId(usePlayer.getState())).toBe(second);
     handleMediaCommand({ kind: "previous_track" });
-    expect(usePlayer.getState().currentId).toBe(first);
+    expect(playingTrackId(usePlayer.getState())).toBe(first);
     await vi.advanceTimersByTimeAsync(0);
     expect(backend.playerLoad).toHaveBeenCalledTimes(3);
   });
@@ -472,6 +499,26 @@ describe("system media commands", () => {
     keepDisplayAwake(false);
     keepDisplayAwake(false);
     expect(backend.setKeepDisplayAwake.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it("registers pagehide idempotently and cleans it up on unsubscribe", () => {
+    const addSpy = vi.spyOn(window, "addEventListener");
+    const removeSpy = vi.spyOn(window, "removeEventListener");
+
+    const stopFirst = subscribeMediaCommands();
+    const stopSecond = subscribeMediaCommands();
+    expect(
+      addSpy.mock.calls.filter(([event]) => event === "pagehide"),
+    ).toHaveLength(1);
+
+    stopFirst();
+    stopSecond();
+    expect(
+      removeSpy.mock.calls.filter(([event]) => event === "pagehide"),
+    ).toHaveLength(1);
+
+    addSpy.mockRestore();
+    removeSpy.mockRestore();
   });
 });
 
@@ -497,7 +544,7 @@ describe("auto-advance on track end", () => {
 
     playTrack(first);
     await vi.advanceTimersByTimeAsync(150);
-    expect(usePlayer.getState().currentId).toBe(second);
+    expect(playingTrackId(usePlayer.getState())).toBe(second);
     expect(usePlayer.getState().playing).toBe(true);
     expect(backend.playerLoad).toHaveBeenLastCalledWith(second, true);
   });
@@ -523,7 +570,7 @@ describe("auto-advance on track end", () => {
     playTrack(last);
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(150);
-    expect(usePlayer.getState().currentId).toBe(last);
+    expect(playingTrackId(usePlayer.getState())).toBe(last);
     expect(usePlayer.getState().playing).toBe(false);
     expect(backend.playerLoad).toHaveBeenCalledOnce();
   });

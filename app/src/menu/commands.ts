@@ -80,6 +80,8 @@ import {
 import { musicMapOf } from "../store/musicMaps";
 import {
   jumpTo,
+  playingSet,
+  playingTrackId,
   playTrack,
   setVolume,
   toggleMute,
@@ -363,10 +365,7 @@ function onVibe(run: (id: number) => void): Command {
 
 // ---- Playback ----
 
-const loaded = () => {
-  const { currentId, currentSet, currentCheckId } = player();
-  return currentId !== null || currentSet !== null || currentCheckId !== null;
-};
+const loaded = () => player().source !== null;
 
 function step(direction: 1 | -1): Command {
   const name = direction === 1 ? "Next" : "Previous";
@@ -377,7 +376,7 @@ function step(direction: 1 | -1): Command {
     title: () =>
       showing("double")
         ? `${name} Deck B Candidate`
-        : player().currentSet
+        : playingSet(player())
           ? `${name} Chapter`
           : undefined,
   };
@@ -391,7 +390,7 @@ const seekBy = (seconds: number): Command => ({
 const jump = (level: "phrase" | "section", direction: 1 | -1): Command => ({
   run: () => jumpTo(level, direction),
   enabled: () =>
-    !showing("double") && musicMapOf(player().currentId) !== undefined,
+    !showing("double") && musicMapOf(playingTrackId(player())) !== undefined,
 });
 
 const VOLUME_STEP = 0.1;
@@ -737,8 +736,8 @@ const COMMANDS: Record<string, Command> = {
     run: toggleInspectPlaying,
     enabled: () =>
       !showing("double") &&
-      (player().currentId !== null || player().currentSet !== null),
-    title: () => (player().currentSet ? "Open Playing Set" : undefined),
+      (playingTrackId(player()) !== null || playingSet(player()) !== null),
+    title: () => (playingSet(player()) ? "Open Playing Set" : undefined),
   },
   "playback.clearQueue": {
     run: clearQueue,
