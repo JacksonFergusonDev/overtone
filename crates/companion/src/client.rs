@@ -359,58 +359,63 @@ impl CompanionClient {
             source,
         };
         let tag_path = version_tag_path(dest);
-        let tag = std::fs::read_to_string(&tag_path).ok();
-        let have = std::fs::metadata(dest).map_or(0, |m| m.len());
-        let mut request = self
-            .audio_agent
-            .get(&url)
-            .header("Authorization", &self.auth_header());
-        if let Some(tag) = tag.filter(|_| have > 0) {
-            request = request
-                .header("Range", &format!("bytes={have}-"))
-                .header("If-Range", &tag);
-        }
-        let mut resp = request
-            .call()
-            .map_err(|e| CompanionError::Http(e.to_string()))?;
-        match resp.status().as_u16() {
-            401 => return Err(CompanionError::Unauthorized),
-            404 => return Err(CompanionError::TrackNotFound(remote_track_id)),
-            // What is on disk is already everything, or does not match the
-            // server's file: start again.
-            416 => {
-                std::fs::remove_file(dest).map_err(io)?;
-                return self.download_original_resumable(remote_track_id, dest);
+        let mut retried_after_416 = false;
+        loop {
+            let tag = std::fs::read_to_string(&tag_path).ok();
+            let have = std::fs::metadata(dest).map_or(0, |m| m.len());
+            let mut request = self
+                .audio_agent
+                .get(&url)
+                .header("Authorization", &self.auth_header());
+            if let Some(tag) = tag.filter(|_| have > 0) {
+                request = request
+                    .header("Range", &format!("bytes={have}-"))
+                    .header("If-Range", &tag);
             }
-            200 | 206 => {}
-            status => {
-                let body = resp.body_mut().read_to_string().unwrap_or_default();
-                return Err(CompanionError::HttpStatus { status, body });
+            let mut resp = request
+                .call()
+                .map_err(|e| CompanionError::Http(e.to_string()))?;
+            match resp.status().as_u16() {
+                401 => return Err(CompanionError::Unauthorized),
+                404 => return Err(CompanionError::TrackNotFound(remote_track_id)),
+                // What is on disk is already everything, or does not match the
+                // server's file: clear partial state and retry once from scratch.
+                416 if !retried_after_416 => {
+                    retried_after_416 = true;
+                    remove_if_there(&tag_path).map_err(io)?;
+                    remove_if_there(dest).map_err(io)?;
+                    continue;
+                }
+                200 | 206 => {}
+                status => {
+                    let body = resp.body_mut().read_to_string().unwrap_or_default();
+                    return Err(CompanionError::HttpStatus { status, body });
+                }
             }
-        }
-        let resumed = resp.status().as_u16() == 206;
-        if !resumed {
-            // In this order, so that stopping at any point leaves either no
-            // name or the name of the version that is in the file.
+            let resumed = resp.status().as_u16() == 206;
+            if !resumed {
+                // In this order, so that stopping at any point leaves either no
+                // name or the name of the version that is in the file.
+                remove_if_there(&tag_path).map_err(io)?;
+                remove_if_there(dest).map_err(io)?;
+                let tag = resp.headers().get("ETag").and_then(|v| v.to_str().ok());
+                // A weak name does not promise the same bytes.
+                if let Some(tag) = tag.filter(|tag| tag.starts_with('"')) {
+                    std::fs::write(&tag_path, tag).map_err(io)?;
+                }
+            }
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .append(resumed)
+                .truncate(!resumed)
+                .open(dest)
+                .map_err(io)?;
+            std::io::copy(&mut resp.body_mut().as_reader(), &mut file)
+                .map_err(|e| CompanionError::Http(e.to_string()))?;
             remove_if_there(&tag_path).map_err(io)?;
-            remove_if_there(dest).map_err(io)?;
-            let tag = resp.headers().get("ETag").and_then(|v| v.to_str().ok());
-            // A weak name does not promise the same bytes.
-            if let Some(tag) = tag.filter(|tag| tag.starts_with('"')) {
-                std::fs::write(&tag_path, tag).map_err(io)?;
-            }
+            return Ok(file.metadata().map_err(io)?.len());
         }
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .append(resumed)
-            .truncate(!resumed)
-            .open(dest)
-            .map_err(io)?;
-        std::io::copy(&mut resp.body_mut().as_reader(), &mut file)
-            .map_err(|e| CompanionError::Http(e.to_string()))?;
-        remove_if_there(&tag_path).map_err(io)?;
-        Ok(file.metadata().map_err(io)?.len())
     }
 
     /// Sends queued edits. `seen` is the catalog epoch this device last synced
@@ -974,6 +979,7 @@ mod integration_tests {
                             &format!("op-{i}"),
                             &host.host_id,
                             op.kind_str(),
+                            op.remote_track_id(),
                             &serde_json::to_string(op).expect("json"),
                         )
                         .expect("enqueue");
@@ -1007,5 +1013,131 @@ mod integration_tests {
         assert_eq!(label.value.as_deref(), Some("Overtone Records"));
 
         handle.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod resumable_tests {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    fn read_http_request(stream: &mut std::net::TcpStream) -> String {
+        let mut reader = BufReader::new(stream);
+        let mut request = String::new();
+        loop {
+            let mut line = String::new();
+            let read = reader.read_line(&mut line).expect("read request line");
+            if read == 0 || line == "\r\n" || line == "\n" {
+                break;
+            }
+            request.push_str(&line);
+        }
+        request
+    }
+
+    #[test]
+    fn resumable_download_stops_after_one_416_retry() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let requests = Arc::new(AtomicUsize::new(0));
+        let requests_server = Arc::clone(&requests);
+
+        let server = std::thread::spawn(move || {
+            let mut seen_headers = Vec::new();
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().expect("accept");
+                requests_server.fetch_add(1, Ordering::SeqCst);
+                seen_headers.push(read_http_request(&mut stream));
+                let body = "range not satisfiable";
+                let response = format!(
+                    "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).expect("write");
+            }
+            seen_headers
+        });
+
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let dest = dir.path().join("track.flac");
+        std::fs::write(&dest, b"stale-partial").expect("seed partial");
+        std::fs::write(version_tag_path(&dest), "\"etag-v1\"").expect("seed etag");
+
+        let client = CompanionClient::new(format!("http://{addr}"), "token");
+        let err = client
+            .download_original_resumable(7, &dest)
+            .expect_err("double 416 must fail without recursing");
+
+        match err {
+            CompanionError::HttpStatus { status, body } => {
+                assert_eq!(status, 416);
+                assert_eq!(body, "range not satisfiable");
+            }
+            other => panic!("expected HttpStatus 416, got {other:?}"),
+        }
+
+        let seen_headers = server.join().expect("server thread");
+        assert_eq!(requests.load(Ordering::SeqCst), 2);
+        assert!(
+            seen_headers[0]
+                .to_ascii_lowercase()
+                .contains("range: bytes=13-"),
+            "first attempt sends Range: {}",
+            seen_headers[0]
+        );
+        assert!(
+            !seen_headers[1].to_ascii_lowercase().contains("range:"),
+            "retry clears partial state and omits Range: {}",
+            seen_headers[1]
+        );
+        assert!(!dest.exists(), "partial file removed on 416 reset");
+        assert!(
+            !version_tag_path(&dest).exists(),
+            "etag file removed on 416 reset"
+        );
+    }
+
+    #[test]
+    fn resumable_download_recovers_after_single_416() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+
+        let server = std::thread::spawn(move || {
+            let (mut first, _) = listener.accept().expect("accept 1");
+            let _ = read_http_request(&mut first);
+            first
+                .write_all(b"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .expect("write 416");
+
+            let (mut second, _) = listener.accept().expect("accept 2");
+            let req = read_http_request(&mut second);
+            assert!(!req.to_ascii_lowercase().contains("range:"), "{req}");
+            let payload = b"fresh-audio-bytes";
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nETag: \"etag-v2\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                payload.len()
+            );
+            second.write_all(response.as_bytes()).expect("write header");
+            second.write_all(payload).expect("write body");
+        });
+
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let dest = dir.path().join("track.flac");
+        std::fs::write(&dest, b"too-long-partial-file").expect("seed partial");
+        std::fs::write(version_tag_path(&dest), "\"etag-v1\"").expect("seed etag");
+
+        let client = CompanionClient::new(format!("http://{addr}"), "token");
+        let size = client
+            .download_original_resumable(7, &dest)
+            .expect("retry succeeds");
+        server.join().expect("server thread");
+
+        assert_eq!(size, 17);
+        assert_eq!(std::fs::read(&dest).expect("read"), b"fresh-audio-bytes");
+        assert!(!version_tag_path(&dest).exists());
     }
 }

@@ -4968,6 +4968,7 @@ dependencies = [
  "comfy-table",
  "indicatif",
  "overtone-audio",
+ "overtone-companion",
  "overtone-core",
  "overtone-sync-rekordbox",
  "overtone-sync-serato",

@@ -271,6 +271,29 @@ impl CompanionOp {
             Self::ClearFieldOverride { .. } => "clear_field_override",
         }
     }
+
+    /// The host's track ID this op targets, if it is track-scoped.
+    #[must_use]
+    pub const fn remote_track_id(&self) -> Option<i64> {
+        match self {
+            Self::VibeCreate { .. } | Self::VibeRename { .. } | Self::VibeDelete { .. } => None,
+            Self::VibeAssign {
+                remote_track_id, ..
+            }
+            | Self::VibeUnassign {
+                remote_track_id, ..
+            }
+            | Self::SetReview {
+                remote_track_id, ..
+            }
+            | Self::SetFieldOverride {
+                remote_track_id, ..
+            }
+            | Self::ClearFieldOverride {
+                remote_track_id, ..
+            } => Some(*remote_track_id),
+        }
+    }
 }
 
 /// Envelope around a [`CompanionOp`] with its idempotency ID and client timestamp.

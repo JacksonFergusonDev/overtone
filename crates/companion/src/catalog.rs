@@ -221,8 +221,9 @@ pub fn import_catalog(
             embedded: EmbeddedKeyBpm::default(),
         };
         // One step, so that a download that finishes meanwhile is either
-        // dropped here or sees the new hash.
-        let (local_id, previous) = lib.transaction(|lib| {
+        // dropped here or sees the new hash. Remove any invalidated cache file
+        // only after the transaction commits so a rollback leaves audio intact.
+        let (local_id, previous, stale_cache) = lib.transaction(|lib| {
             let previous = lib.companion_track_by_remote_id(host_id, ct.remote_track_id)?;
             if let Some(previous) = &previous {
                 // The path holds the file name, which the desktop may have
@@ -235,10 +236,11 @@ pub fn import_catalog(
             let Some(&(local_id, _)) = stored.first() else {
                 return Err(CompanionError::TrackNotFound(ct.remote_track_id));
             };
+            let mut stale_cache = None;
             if let Some(previous) = &previous {
                 let same_file = files.get(&local_id) == Some(&(ct.file_size, ct.modified_at));
                 if audio_changed(previous, ct.audio_hash.as_deref(), same_file) {
-                    drop_cached_audio(lib, previous)?;
+                    stale_cache = forget_cached_audio(lib, previous)?;
                 }
             }
             lib.upsert_companion_track(
@@ -247,8 +249,11 @@ pub fn import_catalog(
                 ct.remote_track_id,
                 ct.audio_hash.as_deref(),
             )?;
-            Ok::<_, CompanionError>((local_id, previous))
+            Ok::<_, CompanionError>((local_id, previous, stale_cache))
         })?;
+        if let Some(path) = stale_cache {
+            let _ = std::fs::remove_file(path);
+        }
         if previous.as_ref().and_then(|p| p.remote_waveform_at) != ct.waveform_at {
             lib.delete_waveform(local_id)?;
             lib.set_companion_waveform_time(local_id, ct.waveform_at)?;
@@ -503,10 +508,23 @@ fn audio_changed(previous: &CompanionTrack, audio_hash: Option<&str>, same_file:
     }
 }
 
-/// Forgets and deletes a track's cached audio, so it is downloaded again.
-pub(crate) fn drop_cached_audio(lib: &Library, track: &CompanionTrack) -> Result<(), LibraryError> {
+/// Forgets a track's cached audio in the database and returns the file path to
+/// delete once any enclosing transaction has committed.
+pub(crate) fn forget_cached_audio(
+    lib: &Library,
+    track: &CompanionTrack,
+) -> Result<Option<std::path::PathBuf>, LibraryError> {
     if let Some(path) = &track.cache_path {
         lib.update_companion_track_cache(track.track_id, None, None, 0)?;
+        return Ok(Some(path.clone()));
+    }
+    Ok(None)
+}
+
+/// Forgets and deletes a track's cached audio, so it is downloaded again.
+/// Call only outside an open database transaction.
+pub(crate) fn drop_cached_audio(lib: &Library, track: &CompanionTrack) -> Result<(), LibraryError> {
+    if let Some(path) = forget_cached_audio(lib, track)? {
         let _ = std::fs::remove_file(path);
     }
     Ok(())

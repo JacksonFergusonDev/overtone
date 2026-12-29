@@ -1,0 +1,1 @@
+- Vibe, metadata, and quality review edits made with `overtone-cli` on a mirrored library now queue to sync back to the paired home server.

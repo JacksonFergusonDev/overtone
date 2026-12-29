@@ -27,7 +27,7 @@ pub fn mark_review(
     state.with_library(|library| {
         library.transaction(|library| {
             library.set_review(track_id, review)?;
-            super::companion::record_track_op(library, track_id, |remote_track_id| {
+            overtone_companion::outbox::record_track_op(library, track_id, |remote_track_id| {
                 overtone_companion::CompanionOp::SetReview {
                     remote_track_id,
                     review,

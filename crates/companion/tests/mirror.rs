@@ -989,6 +989,7 @@ fn a_vibe_renamed_on_this_mac_is_followed_because_the_edit_goes_first() {
             "rename-1",
             HOST,
             "vibe_rename",
+            rename.remote_track_id(),
             &serde_json::to_string(&rename).expect("json"),
         )
         .expect("queue");

@@ -10,7 +10,7 @@ license.workspace = true
 default = ["server"]
 # Mirror mode (desktop only): keeps real copies of a server's tracks in a folder.
 mirror = ["dep:overtone-audio", "dep:overtone-fs", "dep:sysinfo"]
-server = ["dep:axum", "dep:flate2", "dep:overtone-ffmpeg", "dep:tokio", "dep:tokio-util"]
+server = ["dep:axum", "dep:flate2", "dep:overtone-ffmpeg", "dep:tempfile", "dep:tokio", "dep:tokio-util"]
 
 [dependencies]
 overtone-library.workspace = true
@@ -30,6 +30,7 @@ overtone-audio = { workspace = true, optional = true }
 overtone-ffmpeg = { workspace = true, optional = true }
 overtone-fs = { workspace = true, optional = true }
 sysinfo = { workspace = true, features = ["disk"], optional = true }
+tempfile = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 tokio-util = { workspace = true, optional = true }
 

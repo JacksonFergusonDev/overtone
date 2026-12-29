@@ -4,6 +4,7 @@ use std::sync::Mutex;
 use clap::{Args, ValueEnum};
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use overtone_audio::analysis::{ANALYZER_VERSION, AnalysisOptions, SpectrogramOptions, analyze};
+use overtone_companion::{CompanionOp, outbox};
 use overtone_core::CoreError;
 use overtone_core::audit::{self, AuditOptions, AuditProgress, DEFAULT_AUDIT_THREADS};
 use overtone_core::library::Library;
@@ -132,8 +133,16 @@ pub fn review(library: &Library, args: &ReviewArgs, out: &Output) -> Result<(), 
         ReviewChoice::Replace => ReviewStatus::ReplaceWanted,
         ReviewChoice::Clear => ReviewStatus::Unreviewed,
     };
-    library.set_review(track.id, status)?;
-    let updated = library.track(track.id)?;
+    let updated = library.transaction(|library| {
+        library.set_review(track.id, status)?;
+        outbox::record_track_op(library, track.id, |remote_track_id| {
+            CompanionOp::SetReview {
+                remote_track_id,
+                review: status,
+            }
+        })?;
+        Ok::<_, CoreError>(library.track(track.id)?)
+    })?;
     out.emit(&updated, || {
         println!(
             "Marked {} as {}",
