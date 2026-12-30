@@ -23,7 +23,7 @@ image.workspace = true
 log.workspace = true
 overtone-audio = { workspace = true, features = ["playback"] }
 overtone-companion = { workspace = true, default-features = false }
-overtone-core = { workspace = true, default-features = false }
+overtone-core = { workspace = true, default-features = false, features = ["desktop-workflows"] }
 overtone-visualizer.workspace = true
 serde.workspace = true
 serde_json.workspace = true

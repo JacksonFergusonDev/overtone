@@ -15,31 +15,49 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use ts_rs::TS;
 
+#[cfg(feature = "desktop-workflows")]
 pub mod apple;
 pub mod audit;
+#[cfg(feature = "desktop-workflows")]
 pub mod backups;
+#[cfg(feature = "desktop-workflows")]
 pub mod beat_cache;
+#[cfg(feature = "desktop-workflows")]
 pub mod beat_fusion;
+#[cfg(feature = "desktop-workflows")]
 pub mod check;
+#[cfg(feature = "desktop-workflows")]
 pub mod collection_import;
+#[cfg(feature = "desktop-workflows")]
 pub mod convert;
+#[cfg(feature = "desktop-workflows")]
 pub mod dj_sets;
 #[cfg(feature = "dj-sync")]
 pub mod dj_write;
+#[cfg(feature = "desktop-workflows")]
 pub mod duplicates;
+#[cfg(feature = "desktop-workflows")]
 pub mod export;
+#[cfg(feature = "desktop-workflows")]
 mod genre;
+#[cfg(feature = "desktop-workflows")]
 pub mod health;
 pub mod import_check;
+#[cfg(feature = "desktop-workflows")]
 pub mod integrity;
 #[cfg(feature = "dj-sync")]
 pub mod key_bpm;
+#[cfg(feature = "desktop-workflows")]
 pub mod lookup;
+#[cfg(feature = "desktop-workflows")]
 pub mod music_map;
+#[cfg(feature = "desktop-workflows")]
 pub mod music_pass;
 #[cfg(feature = "dj-sync")]
 pub mod play_history;
+#[cfg(feature = "desktop-workflows")]
 pub mod players;
+#[cfg(feature = "desktop-workflows")]
 pub mod quick_double;
 #[cfg(feature = "dj-sync")]
 pub mod rekordbox_db;
@@ -50,11 +68,15 @@ pub mod restore;
 pub mod scan;
 #[cfg(feature = "dj-sync")]
 pub mod sync;
+#[cfg(feature = "desktop-workflows")]
 mod tag_restore;
+#[cfg(feature = "desktop-workflows")]
 pub mod tags;
 #[cfg(feature = "dj-sync")]
 pub mod traktor;
+#[cfg(any(feature = "dj-sync", feature = "desktop-workflows"))]
 pub mod vibe_tree;
+#[cfg(feature = "desktop-workflows")]
 pub mod writeback;
 
 pub use overtone_ffmpeg as ffmpeg;
@@ -82,6 +104,7 @@ pub enum CoreError {
     Traktor(#[from] TraktorError),
     #[error(transparent)]
     Ffmpeg(#[from] overtone_ffmpeg::FfmpegError),
+    #[cfg(feature = "desktop-workflows")]
     #[error(transparent)]
     Apple(#[from] overtone_apple_helper::HelperError),
     #[error("couldn't find a folder for Overtone's data; set OVERTONE_DATA_DIR")]
@@ -181,7 +204,9 @@ impl CoreError {
                 overtone_ffmpeg::FfmpegError::NotFound | overtone_ffmpeg::FfmpegError::NotBundled,
             ) => "ffmpeg_missing",
             Self::Ffmpeg(_) => "ffmpeg",
+            #[cfg(feature = "desktop-workflows")]
             Self::Apple(overtone_apple_helper::HelperError::Command { .. }) => "apple_analysis",
+            #[cfg(feature = "desktop-workflows")]
             Self::Apple(_) => "apple_helper",
             Self::NoDataDir => "no_data_dir",
             Self::InvalidRoot { .. } => "invalid_root",
@@ -223,6 +248,16 @@ pub fn status(library: &Library, library_path: &Path) -> Result<AppStatus, CoreE
         library_path: library_path.display().to_string(),
         library: library.summary()?,
     })
+}
+
+/// File modification time as stored in `tracks.modified_at`.
+pub(crate) fn modified_millis(metadata: &std::fs::Metadata) -> overtone_model::UnixMillis {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|since| i64::try_from(since.as_millis()).ok())
+        .unwrap_or(0)
 }
 
 #[cfg(test)]

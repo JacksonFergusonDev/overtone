@@ -11,7 +11,7 @@ use overtone_testkit::{Fixture, Signal, write_fixture};
 use tempfile::TempDir;
 
 use super::{HASH_SCHEME, audio_hash, hash_payload, payload_layout};
-use crate::AudioError;
+use crate::FormatError;
 
 struct Scratch {
     dir: TempDir,
@@ -40,7 +40,7 @@ impl Scratch {
         audio_hash(&self.file(bytes)).expect("hash")
     }
 
-    fn hash_result(&self, bytes: &[u8]) -> Result<String, AudioError> {
+    fn hash_result(&self, bytes: &[u8]) -> Result<String, FormatError> {
         audio_hash(&self.file(bytes))
     }
 
@@ -326,7 +326,7 @@ fn mpeg_garbage_is_rejected_without_panicking() {
     bad_ape[footer + 12..footer + 16].copy_from_slice(&u32::MAX.to_le_bytes());
     assert!(matches!(
         scratch.hash_result(&bad_ape),
-        Err(AudioError::Malformed { .. })
+        Err(FormatError::Malformed { .. })
     ));
 }
 
@@ -443,7 +443,7 @@ fn flac_garbage_is_rejected_without_panicking() {
     let garbled = build_flac(&streaminfo, &[], &[0x12; 100]);
     assert!(matches!(
         scratch.hash_result(&garbled),
-        Err(AudioError::Malformed { .. })
+        Err(FormatError::Malformed { .. })
     ));
 }
 
@@ -809,14 +809,14 @@ fn unknown_and_empty_files_are_errors() {
         assert!(
             matches!(
                 scratch.hash_result(&bytes),
-                Err(AudioError::UnsupportedFormat(_))
+                Err(FormatError::UnsupportedFormat(_))
             ),
             "{bytes:?}"
         );
     }
     assert!(matches!(
         audio_hash(Path::new("/nonexistent/overtone/test.flac")),
-        Err(AudioError::Io { .. })
+        Err(FormatError::Io { .. })
     ));
 }
 

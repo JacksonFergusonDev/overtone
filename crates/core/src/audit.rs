@@ -316,7 +316,7 @@ fn stored_report_is_current(report: Option<&QualityReport>, path: &Path) -> bool
     report.is_some_and(|report| {
         report.analyzer_version == ANALYZER_VERSION
             && std::fs::metadata(path)
-                .is_ok_and(|m| crate::tags::modified_millis(&m) <= report.analyzed_at)
+                .is_ok_and(|m| crate::modified_millis(&m) <= report.analyzed_at)
     })
 }
 

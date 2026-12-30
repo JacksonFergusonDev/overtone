@@ -244,7 +244,7 @@ fn parse_adts(bytes: &[u8]) -> Option<Frame> {
 
 /// Every field of an MPEG audio frame header, for the import check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct MpegHeader {
+pub struct MpegHeader {
     /// 0, 1, 2 for MPEG-1, MPEG-2, MPEG-2.5.
     pub version: u8,
     /// 1 to 3.
@@ -261,7 +261,7 @@ pub(crate) struct MpegHeader {
 impl MpegHeader {
     /// Bytes of side information after the 4-byte header (and CRC), where
     /// a Layer III Xing or Info header starts.
-    pub(crate) fn side_info_len(self) -> usize {
+    pub fn side_info_len(self) -> usize {
         match (self.version, self.mono) {
             (0, false) => 32,
             (0, true) | (_, false) => 17,
@@ -270,7 +270,7 @@ impl MpegHeader {
     }
 
     /// Samples per channel in one frame.
-    pub(crate) fn samples(self) -> u32 {
+    pub fn samples(self) -> u32 {
         match (self.version, self.layer) {
             (_, 1) => 384,
             (0, _) | (_, 2) => 1152,
@@ -279,7 +279,7 @@ impl MpegHeader {
     }
 
     /// Whether two frames belong to the same stream.
-    pub(crate) fn same_stream(self, other: Self) -> bool {
+    pub fn same_stream(self, other: Self) -> bool {
         self.version == other.version
             && self.layer == other.layer
             && self.sample_rate == other.sample_rate
@@ -288,7 +288,7 @@ impl MpegHeader {
 
 /// Parses an MPEG audio (not ADTS) frame header from at least 4 bytes,
 /// keeping free-format frames, which [`parse_header`] rejects.
-pub(crate) fn parse_mpeg_header(bytes: &[u8]) -> Option<MpegHeader> {
+pub fn parse_mpeg_header(bytes: &[u8]) -> Option<MpegHeader> {
     if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] & 0xE0 != 0xE0 || bytes[1] & 0b0110 == 0 {
         return None;
     }
@@ -335,7 +335,7 @@ pub(crate) fn parse_mpeg_header(bytes: &[u8]) -> Option<MpegHeader> {
 }
 
 /// Whether `head` begins with an ADTS (raw AAC) frame header.
-pub(crate) fn starts_with_adts(head: &[u8]) -> bool {
+pub fn starts_with_adts(head: &[u8]) -> bool {
     head.len() >= HEADER_BYTES
         && head[0] == 0xFF
         && head[1] & 0b0110 == 0
@@ -345,7 +345,7 @@ pub(crate) fn starts_with_adts(head: &[u8]) -> bool {
 /// Finds the first confirmed frame at or after `start` (just past the
 /// leading ID3v2 tags), with its kind: `Some(layer)` for MPEG audio, or
 /// `None` for ADTS.
-pub(crate) fn first_frame<R: Read + Seek>(
+pub fn first_frame<R: Read + Seek>(
     src: &mut Source<R>,
     start: u64,
 ) -> Result<(u64, Option<u8>), PayloadError> {
