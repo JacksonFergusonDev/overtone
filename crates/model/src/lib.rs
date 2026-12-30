@@ -14,7 +14,9 @@ mod key;
 mod key_bpm;
 mod metadata;
 mod music_map;
+mod playback;
 mod quality;
+mod structure;
 mod track;
 mod vibe;
 mod visualizer;
@@ -40,17 +42,18 @@ pub use music_map::{
     MusicSummary, STEADY_TEMPO_SPREAD, TimeRange, activity_byte, activity_level, loudness_byte,
     loudness_lufs,
 };
+pub use playback::{OutputDevice, OutputDevices, PlaybackState};
 pub use quality::{
     ForensicFrameGrid, ForensicOpusEdge, ForensicWall, LoudnessReport, ModelOpinion,
     ModelWindowScore, QualityReport, QualityVerdict, ReviewStatus, TrackForensics, WallShape,
 };
+pub use structure::{BeatStructure, GridReview, SectionKind, TrackSection};
 pub use track::{
     AUDIO_EXTENSIONS, AudioFormat, AudioProperties, Track, TrackId, TrackTags, is_audio_extension,
 };
 pub use vibe::{MAX_VIBE_PATH_CHARS, VIBE_SEPARATOR, Vibe, VibeId, VibePath, VibePathError};
 pub use visualizer::{
-    BeatStructure, DECON_BANDS, GridReview, OutputDevice, OutputDevices, PARTIALS, PlaybackState,
-    SILENT_LUFS, SPECTRUM_BINS, SectionKind, TrackSection, VisualizerFrame, WAVEFORM_SAMPLES,
+    DECON_BANDS, PARTIALS, SILENT_LUFS, SPECTRUM_BINS, VisualizerFrame, WAVEFORM_SAMPLES,
 };
 
 use serde::{Deserialize, Serialize};

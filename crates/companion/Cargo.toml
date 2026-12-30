@@ -9,7 +9,7 @@ license.workspace = true
 [features]
 default = ["server"]
 # Mirror mode (desktop only): keeps real copies of a server's tracks in a folder.
-mirror = ["dep:overtone-audio", "dep:overtone-fs", "dep:sysinfo", "sysinfo/disk"]
+mirror = ["dep:overtone-audio-format", "dep:overtone-fs", "dep:sysinfo", "sysinfo/disk"]
 server = ["dep:axum", "dep:flate2", "dep:overtone-ffmpeg", "dep:sysinfo", "dep:tempfile", "dep:tokio", "dep:tokio-util"]
 
 [dependencies]
@@ -26,7 +26,7 @@ uuid.workspace = true
 axum = { workspace = true, optional = true }
 # Already compiled for ureq's gzip support; compresses the catalog.
 flate2 = { version = "1.1", optional = true }
-overtone-audio = { workspace = true, optional = true }
+overtone-audio-format = { workspace = true, optional = true }
 overtone-ffmpeg = { workspace = true, optional = true }
 overtone-fs = { workspace = true, optional = true }
 sysinfo = { workspace = true, optional = true }

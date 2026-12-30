@@ -4930,6 +4930,7 @@ dependencies = [
  "log",
  "lossprint",
  "overtone-audio",
+ "overtone-audio-format",
  "overtone-coreml",
  "overtone-ffmpeg",
  "overtone-fs",
@@ -4958,6 +4959,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "overtone-audio-format"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "overtone-model",
+ "overtone-testkit",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "overtone-cli"
 version = "0.1.0"
 dependencies = [
@@ -4981,7 +4993,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "flate2",
- "overtone-audio",
+ "overtone-audio-format",
  "overtone-core",
  "overtone-ffmpeg",
  "overtone-fs",

@@ -107,7 +107,7 @@ pub(super) fn free_name(dir: &Path, file_name: &str) -> Option<PathBuf> {
 }
 
 pub(super) fn hash_of(path: &Path) -> Option<String> {
-    overtone_audio::hash::hash_payload(path)
+    overtone_audio_format::hash::hash_payload(path)
         .ok()
         .map(|payload| payload.hash)
 }

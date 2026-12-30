@@ -18,11 +18,14 @@
 mod aiff;
 mod flac;
 mod mp4;
-pub(crate) mod mpeg;
+#[doc(hidden)]
+pub mod mpeg;
 mod ogg;
 mod riff;
-pub(crate) mod source;
-pub(crate) mod tag_blocks;
+#[doc(hidden)]
+pub mod source;
+#[doc(hidden)]
+pub mod tag_blocks;
 #[cfg(test)]
 mod tests;
 
@@ -33,7 +36,7 @@ use std::path::Path;
 
 use overtone_model::AudioFormat;
 
-use crate::AudioError;
+use crate::FormatError;
 use source::{PayloadError, Source};
 
 /// Identifies how [`audio_hash`] computes its digest. Stored as the prefix of
@@ -84,19 +87,19 @@ pub struct PayloadHash {
 /// Hashes the audio payload of the file at `path`, ignoring all tags.
 ///
 /// Returns `"blake3-payload-v1:<64 hex>"`. Opens the file read-only.
-pub fn audio_hash(path: &Path) -> Result<String, AudioError> {
+pub fn audio_hash(path: &Path) -> Result<String, FormatError> {
     hash_payload(path).map(|payload| payload.hash)
 }
 
 /// Like [`audio_hash`], but also returns the container's codec family and
 /// the number of bytes hashed.
-pub fn hash_payload(path: &Path) -> Result<PayloadHash, AudioError> {
+pub fn hash_payload(path: &Path) -> Result<PayloadHash, FormatError> {
     let file = open_read_only(path)?;
     let mut source = Source::new(file).map_err(|err| io_error(path, err))?;
-    let layout = find_layout(&mut source).map_err(|err| err.into_audio_error(path))?;
+    let layout = find_layout(&mut source).map_err(|err| err.into_format_error(path))?;
     let digest = hash_ranges(&mut source, &layout.ranges).map_err(|err| match err {
         PayloadError::Io(source) => io_error(path, source),
-        other => other.into_audio_error(path),
+        other => other.into_format_error(path),
     })?;
     Ok(PayloadHash {
         hash: format!("{HASH_SCHEME}:{}", digest.to_hex()),
@@ -107,19 +110,19 @@ pub fn hash_payload(path: &Path) -> Result<PayloadHash, AudioError> {
 
 /// Finds the audio payload byte ranges of the file at `path` without
 /// hashing them. Opens the file read-only.
-pub fn payload_layout(path: &Path) -> Result<PayloadLayout, AudioError> {
+pub fn payload_layout(path: &Path) -> Result<PayloadLayout, FormatError> {
     let file = open_read_only(path)?;
     let mut source = Source::new(file).map_err(|err| io_error(path, err))?;
-    find_layout(&mut source).map_err(|err| err.into_audio_error(path))
+    find_layout(&mut source).map_err(|err| err.into_format_error(path))
 }
 
-fn open_read_only(path: &Path) -> Result<File, AudioError> {
+fn open_read_only(path: &Path) -> Result<File, FormatError> {
     // `File::open` opens read-only; the scanner relies on that.
     File::open(path).map_err(|err| io_error(path, err))
 }
 
-fn io_error(path: &Path, source: std::io::Error) -> AudioError {
-    AudioError::Io {
+fn io_error(path: &Path, source: std::io::Error) -> FormatError {
+    FormatError::Io {
         path: path.to_path_buf(),
         source,
     }

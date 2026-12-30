@@ -265,12 +265,7 @@ fn apply_one(
 
 /// File modification time as stored in `tracks.modified_at`.
 pub fn modified_millis(metadata: &std::fs::Metadata) -> UnixMillis {
-    metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .and_then(|since| i64::try_from(since.as_millis()).ok())
-        .unwrap_or(0)
+    crate::modified_millis(metadata)
 }
 
 /// Whether the file is still the one the last scan read. Ask before writing.

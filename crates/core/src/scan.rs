@@ -277,6 +277,7 @@ pub fn scan_roots_with(
     Ok(report)
 }
 
+#[cfg(feature = "desktop-workflows")]
 #[derive(Clone)]
 pub(crate) struct CollectionFiles {
     pub root: String,
@@ -285,6 +286,7 @@ pub(crate) struct CollectionFiles {
     pub failures: Vec<ScanFailure>,
 }
 
+#[cfg(feature = "desktop-workflows")]
 pub(crate) fn walk_collection(
     path: &Path,
     excluded: &[String],
@@ -320,6 +322,7 @@ fn audio_path(path: &Path) -> bool {
         .is_some_and(overtone_model::is_audio_extension)
 }
 
+#[cfg(feature = "desktop-workflows")]
 pub(crate) fn inspect_audio_file(path: &Path) -> Result<FoundFile, ScanFailure> {
     let canonical =
         std::fs::canonicalize(path).map_err(|err| ScanFailure::new(path, &err.to_string()))?;

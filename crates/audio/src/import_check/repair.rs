@@ -204,5 +204,5 @@ fn copy_ranges(source: &Path, ranges: &[Range<u64>], target: &Path) -> io::Resul
 }
 
 fn payload_error(path: &Path, err: PayloadError) -> AudioError {
-    err.into_audio_error(path)
+    err.into_format_error(path).into()
 }
