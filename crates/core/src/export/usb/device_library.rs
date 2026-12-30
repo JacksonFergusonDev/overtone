@@ -14,8 +14,8 @@ use overtone_fs::{FsError, ProtectedRoots};
 use overtone_library::Library;
 use overtone_model::{AudioFormat, MetadataField, Track, TrackId, Vibe, VibeId};
 
-use super::manifest::{Manifest, Record, ensure_directory, folded, observe, refusal};
-use super::plan::{UsbAction, UsbEntry};
+use super::manifest::{Manifest, Record, ensure_directory, folded, observe};
+use super::plan::{UsbAction, UsbEntry, input_hash};
 use super::{UsbLayout, UsbProfile, UsbSelection, install};
 use crate::CoreError;
 use crate::players::{PlannedTrack, PlayerAction};
@@ -93,11 +93,6 @@ pub(super) struct DeviceLibraryOutcome {
     pub anlz_written: usize,
     pub pdb_written: bool,
     pub error: Option<String>,
-}
-
-fn input_hash(value: &impl serde::Serialize) -> Result<String, CoreError> {
-    let bytes = serde_json::to_vec(value).map_err(|err| refusal(err.to_string()))?;
-    Ok(blake3::hash(&bytes).to_hex().to_string())
 }
 
 /// Checks conflict/update status for a fixed destination path that cannot be
@@ -460,7 +455,7 @@ pub(super) fn plan_device_library(
     _copies: &[ExportedCopySpec],
     _selected_owners: &mut std::collections::HashSet<String>,
 ) -> Result<DeviceLibraryPlan, CoreError> {
-    Err(refusal(
+    Err(super::manifest::refusal(
         "CDJ device library export is not available on this platform.",
     ))
 }
@@ -507,14 +502,21 @@ pub(super) fn write_device_library(
                 return outcome;
             }
         };
-        let cues = read_serato_cues(Path::new(&track.path));
+        let serato_tags = overtone_sync_serato::read_serato_tags(Path::new(&track.path)).ok();
+        let cues = extract_serato_cues(serato_tags.as_ref());
         let has_hotcues = cues.iter().any(|c| c.hot_cue_slot.is_some());
         track_has_hotcues.push(has_hotcues);
 
         let need_dat = matches!(item.dat.action, UsbAction::Add | UsbAction::Update);
         let need_ext = matches!(item.ext.action, UsbAction::Add | UsbAction::Update);
         if need_dat || need_ext {
-            let beats = resolve_beatgrid(library, &track, fields.bpm, item.copy.duration_ms);
+            let beats = resolve_beatgrid(
+                library,
+                &track,
+                fields.bpm,
+                item.copy.duration_ms,
+                serato_tags.as_ref(),
+            );
             let waveform_buckets = load_waveform_buckets(library, &track);
             let anlz_input = AnlzTrackInput {
                 file_path: item.usb_file_path.clone(),
@@ -908,6 +910,7 @@ fn resolve_beatgrid(
     track: &Track,
     resolved_bpm: Option<f64>,
     duration_ms: u64,
+    serato_tags: Option<&overtone_sync_serato::SeratoTags>,
 ) -> Vec<BeatGridEntry> {
     // 1. Prefer cached/fused Overtone beatgrid when available on disk.
     let map = crate::music_map::load_any(library, track.id, track.audio_hash.as_deref())
@@ -951,8 +954,8 @@ fn resolve_beatgrid(
     }
 
     // 2. Fall back to Serato BeatGrid embedded in the source file.
-    if let Ok(serato) = overtone_sync_serato::read_serato_tags(Path::new(&track.path))
-        && let Some(bg) = serato.beatgrid
+    if let Some(serato) = serato_tags
+        && let Some(bg) = &serato.beatgrid
         && let Some(bpm) = bg.first_bpm().map(f64::from)
     {
         let start_s = bg
@@ -1026,31 +1029,31 @@ fn load_waveform_buckets(library: &Library, track: &Track) -> Vec<[f32; 2]> {
 }
 
 #[cfg(feature = "dj-sync")]
-fn read_serato_cues(source: &Path) -> Vec<CueEntry> {
-    let Ok(tags) = overtone_sync_serato::read_serato_tags(source) else {
+fn extract_serato_cues(tags: Option<&overtone_sync_serato::SeratoTags>) -> Vec<CueEntry> {
+    let Some(tags) = tags else {
         return Vec::new();
     };
     let mut cues = Vec::new();
-    if let Some(m2) = tags.markers2 {
-        for cue in m2.cues {
+    if let Some(m2) = &tags.markers2 {
+        for cue in &m2.cues {
             if cue.index < 8 {
                 cues.push(CueEntry {
                     hot_cue_slot: Some(cue.index + 1),
                     position_ms: cue.position_ms,
                     kind: CueKind::Single,
                     color_rgb: Some([cue.color.0, cue.color.1, cue.color.2]),
-                    comment: cue.name,
+                    comment: cue.name.clone(),
                 });
             }
         }
-        for lp in m2.loops {
+        for lp in &m2.loops {
             if lp.end_ms > lp.start_ms {
                 cues.push(CueEntry {
                     hot_cue_slot: None,
                     position_ms: lp.start_ms,
                     kind: CueKind::Loop { end_ms: lp.end_ms },
                     color_rgb: Some([lp.color.0, lp.color.1, lp.color.2]),
-                    comment: lp.name,
+                    comment: lp.name.clone(),
                 });
             }
         }
@@ -1058,8 +1061,8 @@ fn read_serato_cues(source: &Path) -> Vec<CueEntry> {
             return cues;
         }
     }
-    if let Some(legacy) = tags.legacy_markers {
-        for cue in legacy.cues {
+    if let Some(legacy) = &tags.legacy_markers {
+        for cue in &legacy.cues {
             if cue.index < 8 {
                 cues.push(CueEntry {
                     hot_cue_slot: Some(cue.index + 1),
@@ -1070,7 +1073,7 @@ fn read_serato_cues(source: &Path) -> Vec<CueEntry> {
                 });
             }
         }
-        for lp in legacy.loops {
+        for lp in &legacy.loops {
             if lp.end_ms > lp.start_ms {
                 cues.push(CueEntry {
                     hot_cue_slot: None,

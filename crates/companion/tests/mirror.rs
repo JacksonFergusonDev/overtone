@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use overtone_companion::mirror::{
-    FREE_SPACE_MARGIN_BYTES, FreeSpace, MirrorPlan, MirrorProgress, ServerMirrorReport,
-    fetch_and_plan, plan_mirror, prepare_pass, run_mirror,
+    FREE_SPACE_MARGIN_BYTES, FreeSpace, MirrorPlan, MirrorProgress, MirrorRunContext,
+    ServerMirrorReport, fetch_and_plan, plan_mirror, prepare_pass, run_mirror,
 };
 use overtone_companion::server::{CompanionServerHandle, start_server};
 use overtone_companion::{
@@ -167,18 +167,19 @@ impl World {
         on_progress: &dyn Fn(&MirrorProgress),
         cancel: &AtomicBool,
     ) -> Result<ServerMirrorReport, CompanionError> {
-        run_mirror(
-            &self.mac,
-            &self.client,
+        let roots = ProtectedRoots::none();
+        let plan = self.plan_for(config, catalog);
+        let ctx = MirrorRunContext {
+            lib: &self.mac,
+            client: &self.client,
             catalog,
             config,
-            &self.plan_for(config, catalog),
-            &ProtectedRoots::none(),
-            free,
-            ingest,
+            roots: &roots,
+            free_space: free,
             on_progress,
             cancel,
-        )
+        };
+        run_mirror(&ctx, &plan, ingest)
     }
 
     /// A pass over the catalog as it is now, counting the files it tries.
