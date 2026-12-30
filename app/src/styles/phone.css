@@ -1,0 +1,839 @@
+/* Phone viewports: bottom navigation bar, stacked mini-player, full-screen
+   inspector sheet. The width matches PHONE_LAYOUT in useMediaQuery.ts. */
+
+@media (pointer: coarse) {
+  kbd {
+    display: none;
+  }
+
+  /* Nothing to hover with. */
+  .vibe-actions {
+    position: static;
+    display: flex;
+    background: none;
+  }
+
+  .vibe-actions .icon-button {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+/* A phone held sideways: too short for the vibes to scroll on their own. */
+@media (max-height: 500px) {
+  .sidebar {
+    overflow-y: auto;
+  }
+
+  .vibe-tree {
+    flex: none;
+    overflow: visible;
+  }
+}
+
+@media (max-width: 720px) {
+  :root {
+    --cols: 20px minmax(0, 1fr) 34px 100px;
+  }
+
+  .table.with-plays {
+    --plays-cols: ;
+  }
+
+  .table .col-plays {
+    display: none;
+  }
+
+  .app,
+  .app.with-inspector {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "main"
+      "player"
+      "sidebar";
+  }
+
+  .status-bar {
+    display: none;
+  }
+
+  .sidebar {
+    flex-direction: row;
+    align-items: stretch;
+    gap: 2px;
+    padding: 4px 6px 6px;
+    border-right: none;
+    border-top: 1px solid var(--line);
+    position: relative;
+  }
+
+  .sidebar .brand {
+    display: none;
+  }
+
+  .sidebar-vibes {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    flex: 1;
+    padding: 0 12px 12px;
+  }
+  .sidebar-vibes .sidebar-heading {
+    font-size: 22px;
+    letter-spacing: normal;
+    text-transform: none;
+    color: var(--text);
+  }
+  .sidebar-vibes .vibe-actions {
+    display: flex;
+    position: static;
+    background: none;
+  }
+  .phone-tools .nav-item {
+    background: var(--panel-2);
+    padding: 16px;
+    border-radius: 14px;
+    gap: 14px;
+    font-size: 16px;
+    min-height: 60px;
+  }
+  .phone-tools .nav-item svg {
+    width: 22px;
+    height: 22px;
+    color: var(--accent);
+  }
+  .phone-tools .nav-item:active {
+    background: var(--selected-strong);
+  }
+  .nav-item {
+    touch-action: manipulation;
+    transition: none;
+  }
+  .sidebar-vibes .icon-button {
+    width: 40px;
+    height: 40px;
+  }
+
+  .vibes-all-tracks .nav-item,
+  .sidebar-vibes .vibe-button {
+    min-height: 44px;
+  }
+
+  .sidebar-bottom {
+    display: contents;
+  }
+
+  .sidebar .nav-item {
+    flex: 1 1 0;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    width: auto;
+    min-width: 0;
+    min-height: 48px;
+    padding: 4px 2px;
+    font-size: 11px;
+    line-height: 1.2;
+    text-align: center;
+  }
+
+  /* The desktop label grows to fill the row, which off-centers it in a column. */
+  .sidebar .nav-item .nav-label {
+    flex: none;
+    margin: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sidebar .nav-item svg {
+    flex: none;
+    margin: 0;
+  }
+
+  .sidebar .nav-item .nav-count {
+    display: none;
+  }
+
+  .col-artist,
+  .col-vibes,
+  .col-key,
+  .col-format,
+  .col-time,
+  .col-intro,
+  .col-outro {
+    display: none;
+  }
+
+  /* Covers the page, not the player or the navigation bar. */
+  .inspector {
+    grid-area: main;
+    z-index: 5;
+    width: 100%;
+    max-width: 100%;
+    border-left: none;
+  }
+
+  .view-header {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .scroll-view {
+    padding: 0 12px 16px;
+  }
+
+  .android-folder-form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .checkbox {
+    white-space: normal;
+  }
+
+  .android-folder-form input {
+    flex: none;
+    height: 40px;
+  }
+
+  .check-view {
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .check-view .view-header {
+    padding: 0;
+  }
+
+  .check-table th:nth-child(3),
+  .check-table td:nth-child(3),
+  .check-table th:nth-child(4),
+  .check-table td:nth-child(4),
+  .check-table th:nth-child(5),
+  .check-table td:nth-child(5) {
+    display: none;
+  }
+
+  .check-table th:nth-child(1) {
+    width: 96px;
+  }
+
+  .check-table th:nth-child(2) {
+    width: auto;
+  }
+
+  .check-table th:nth-child(6) {
+    width: 76px;
+  }
+
+  .check-table td {
+    min-height: 44px;
+    padding: 8px;
+  }
+
+  .check-actions-cell .icon-button {
+    width: 34px;
+    height: 34px;
+  }
+}
+
+/* Phone polish: pressed states that answer the finger, sheets that slide up
+   from the thumb's edge, and lists that read like a music app's. */
+
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes view-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (pointer: coarse) {
+  /* Touch has no hover: a hover color sticks after a tap, so press instead. */
+  .nav-item:hover:not([aria-current="page"]),
+  .vibe-button:hover:not([aria-current="page"]) {
+    background: transparent;
+  }
+
+  .icon-button:hover {
+    background: transparent;
+    color: var(--muted);
+  }
+
+  .icon-button.active:hover {
+    color: var(--accent);
+  }
+
+  .play-button:hover {
+    background: var(--text);
+    color: var(--bg);
+  }
+
+  .row:hover {
+    background: transparent;
+  }
+
+  .row.selected:hover {
+    background: var(--selected);
+  }
+
+  .btn:active:not(:disabled),
+  .chip:active,
+  .icon-button:active:not(:disabled) {
+    transform: scale(0.94);
+  }
+
+  .icon-button:active:not(:disabled) {
+    background: var(--raised);
+    color: var(--text);
+  }
+
+  .play-button:active:not(:disabled) {
+    transform: scale(0.9);
+    background: #fff;
+  }
+
+  .vibe-button:active,
+  .context-menu-item:active:not(:disabled) {
+    background: var(--raised);
+  }
+
+  .row:active {
+    background: rgba(var(--raised-rgb), 0.6);
+  }
+
+  /* Thin scroll bars belong to the mouse; phones show their own while
+     scrolling. */
+  * {
+    scrollbar-width: none;
+  }
+
+  *::-webkit-scrollbar {
+    display: none;
+  }
+
+  .table-head,
+  .table-body {
+    scrollbar-gutter: auto;
+  }
+}
+
+@media (max-width: 720px) {
+  /* Header: title, count, and icon actions stay on one line. */
+  .table-view .view-header {
+    flex-wrap: nowrap;
+    padding: 14px 16px 10px;
+  }
+
+  .view-title {
+    font-size: 22px;
+    letter-spacing: -0.02em;
+  }
+
+  .table-view .view-title {
+    flex: 0 1 auto;
+  }
+
+  /* Controls big enough for a thumb, with the brand color on native ones. */
+  :root {
+    accent-color: var(--accent);
+  }
+
+  .btn {
+    min-height: 36px;
+    padding: 0 14px;
+    border-radius: 10px;
+  }
+
+  .chip {
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 16px;
+  }
+
+  .table-view .view-count {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .view-header .btn-label {
+    display: none;
+  }
+
+  .view-header .btn-small:has(.btn-label) {
+    width: 40px;
+    min-height: 36px;
+    justify-content: center;
+    padding: 0;
+    border-radius: 18px;
+  }
+
+  /* Search across the width, filters in one row that scrolls sideways. */
+  .table-view .filter-bar {
+    flex-wrap: nowrap;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 0 0 10px;
+  }
+
+  .table-view .filter-bar .search {
+    flex: none;
+    max-width: none;
+    height: 40px;
+    margin: 0 16px;
+    padding: 0 12px;
+    border-radius: 20px;
+    border-color: transparent;
+    background: var(--raised);
+    font-size: 15px;
+  }
+
+  .table-view .filter-bar .search:focus-within {
+    border-color: var(--accent);
+  }
+
+  .filter-chips {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 0 16px;
+    scroll-padding-inline: 16px;
+    -webkit-mask-image: linear-gradient(
+      to right,
+      transparent,
+      #000 12px,
+      #000 calc(100% - 24px),
+      transparent
+    );
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      #000 12px,
+      #000 calc(100% - 24px),
+      transparent
+    );
+  }
+
+  .filter-chips .chips {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .filter-chips .chip {
+    flex: none;
+    height: 32px;
+    padding: 0 14px;
+    border-radius: 16px;
+    font-size: 13px;
+  }
+
+  .filter-chips > :last-child {
+    margin-right: 16px;
+  }
+
+  /* Two-line rows: title over artist, without column headings. */
+  .table {
+    border-top: none;
+  }
+
+  .table-head {
+    display: none;
+  }
+
+  .track-grid {
+    column-gap: 10px;
+    padding: 0 16px 0 6px;
+  }
+
+  .row {
+    border-bottom: none;
+  }
+
+  .row .col-title {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+  }
+
+  .row-title,
+  .row-subtitle {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .row-title {
+    font-size: 15px;
+    font-weight: 500;
+  }
+
+  .row-subtitle {
+    display: block;
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  .row.playing .row-subtitle {
+    color: var(--accent);
+    opacity: 0.75;
+  }
+
+  .row .col-bpm {
+    color: var(--muted);
+  }
+
+  .row.focused,
+  .table:focus-within .row.focused {
+    box-shadow: none;
+  }
+
+  .row.selected {
+    background: var(--selected);
+  }
+
+  .player.mini-player {
+    height: auto;
+    margin: 4px 10px;
+    padding: 4px 6px 4px 18px;
+    border: 1px solid var(--line);
+    border-radius: 32px;
+    background: var(--panel-2);
+    touch-action: pan-y;
+    user-select: none;
+  }
+
+  .mini-player .now-playing {
+    flex: 1;
+    max-width: none;
+    text-align: left;
+    justify-content: center;
+    min-height: 48px;
+    background: transparent;
+    color: inherit;
+    padding: 0;
+    border: none;
+    font: inherit;
+    gap: 2px;
+  }
+
+  .mini-player .play-button {
+    width: 48px;
+    height: 48px;
+  }
+  .mini-player:active {
+    background: var(--raised);
+  }
+  .mini-player .np-title {
+    font-size: 15px;
+  }
+
+  .app:has(> .full-player) > :is(.main, .sidebar, .inspector) {
+    visibility: hidden;
+  }
+
+  .player.full-player {
+    grid-area: 1 / 1 / -1 / -1;
+    z-index: 10;
+    display: grid;
+    grid-template-columns: 48px minmax(0, 1fr) 48px;
+    grid-template-rows: auto minmax(84px, 1fr) auto auto auto auto auto;
+    grid-template-areas:
+      "heading heading heading"
+      "cover cover cover"
+      "title title title"
+      "wave wave wave"
+      "start . end"
+      "transport transport transport"
+      "inspect volume visualizer";
+    height: auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 4px clamp(16px, 6vw, 40px) 20px;
+    border: none;
+    gap: clamp(4px, 1.3vh, 16px) 8px;
+    background: linear-gradient(var(--panel-2), var(--bg));
+  }
+  .player-heading {
+    grid-area: heading;
+    display: grid;
+    grid-template-columns: 48px 1fr 48px;
+    text-align: center;
+    align-items: center;
+  }
+  .player-cover {
+    grid-area: cover;
+    justify-self: center;
+    height: 100%;
+    max-width: 100%;
+    aspect-ratio: 1;
+    max-height: min(86vw, 440px);
+    display: grid;
+    place-items: center;
+    background: linear-gradient(145deg, var(--selected-strong), var(--panel-2));
+    border-radius: 18px;
+    color: var(--accent);
+    overflow: hidden;
+    box-shadow: 0 12px 28px rgb(0 0 0 / 20%);
+  }
+  .player-cover img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    min-height: 0;
+  }
+  .full-player .now-playing {
+    grid-area: title;
+    width: 100%;
+    max-width: none;
+    gap: 4px;
+    padding: 8px 0;
+  }
+  .full-player .np-title {
+    font-size: clamp(20px, 6vw, 28px);
+  }
+  .full-player .np-artist {
+    font-size: 16px;
+  }
+  .full-player .waveform {
+    grid-area: wave;
+    height: 56px;
+  }
+  .full-player .waveform.mapped {
+    height: 80px;
+  }
+  .full-player .clock[aria-label="Position"] {
+    grid-area: start;
+    text-align: left;
+  }
+  .full-player .clock[aria-label="Duration"] {
+    grid-area: end;
+    text-align: right;
+  }
+  .full-player .transport {
+    grid-area: transport;
+    justify-content: center;
+    gap: 6vw;
+  }
+  .full-player .icon-button {
+    width: 48px;
+    height: 48px;
+  }
+  .full-player .icon-button svg {
+    width: 24px;
+    height: 24px;
+  }
+  .full-player .play-button {
+    width: 68px;
+    height: 68px;
+  }
+  .full-player .play-button svg {
+    width: 32px;
+    height: 32px;
+  }
+  .full-player > .icon-button {
+    grid-area: inspect;
+  }
+  .full-player > .icon-button + .icon-button {
+    grid-area: visualizer;
+  }
+  .full-player .volume {
+    grid-area: volume;
+    justify-content: center;
+  }
+  .full-player .volume input {
+    min-width: 0;
+    width: 100%;
+    max-width: 160px;
+  }
+  .full-player .queue-badge {
+    top: 4px;
+    right: 2px;
+  }
+
+  /* Opens from the full-screen player, and covers it. */
+  .app > .queue-panel {
+    grid-area: 1 / 1 / -1 / -1;
+    inset: 0;
+    z-index: 11;
+  }
+  .app:has(> .full-player) > .queue-panel {
+    visibility: visible;
+  }
+  .queue-panel .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+
+  /* Navigation bar: an indicator behind the icon, as Android's own apps do. */
+  .sidebar {
+    gap: 0;
+    padding: 4px 4px 6px;
+    border-top-color: var(--line);
+    background: var(--panel);
+  }
+
+  .sidebar .nav-item {
+    position: relative;
+    gap: 4px;
+    min-height: 64px;
+    padding: 6px 0 4px;
+    border-radius: 0;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 500;
+    background: transparent;
+  }
+
+  .sidebar .nav-item svg {
+    box-sizing: content-box;
+    width: 24px;
+    height: 24px;
+    padding: 5px 14px;
+    border-radius: 16px;
+  }
+
+  .sidebar .nav-item[aria-current="page"],
+  .sidebar .nav-item[aria-expanded="true"] {
+    background: transparent;
+    color: var(--text);
+  }
+
+  .sidebar .nav-item[aria-current="page"] svg,
+  .sidebar .nav-item[aria-expanded="true"] svg {
+    background: var(--selected-strong);
+    color: var(--accent);
+  }
+
+  .sidebar .nav-item:active svg {
+    background: var(--selected);
+    color: var(--accent);
+  }
+
+  /* What needs attention shows as a badge on the icon. */
+  .sidebar .nav-item .nav-count.attention {
+    display: block;
+    position: absolute;
+    top: 3px;
+    left: calc(50% + 6px);
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    font-size: 10px;
+    line-height: 16px;
+    text-align: center;
+  }
+
+  /* Sheets: long-press menus. */
+  .sheet-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 19;
+    background: rgba(2, 6, 23, 0.55);
+    animation: fade-in 200ms ease;
+  }
+
+  .sheet-handle {
+    display: block;
+    flex: none;
+    width: 36px;
+    height: 4px;
+    margin: 8px auto 4px;
+    border-radius: 2px;
+    background: var(--line-strong);
+  }
+
+  .sidebar-vibes .vibe-row {
+    border-radius: 10px;
+  }
+
+  .sidebar-vibes .vibe-button {
+    border-radius: 10px;
+    font-size: 15px;
+  }
+
+  .sidebar-vibes .vibe-actions .icon-button {
+    opacity: 0.7;
+  }
+
+  .context-menu.sheet {
+    position: fixed;
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 1200;
+    min-width: 0;
+    padding: 0 8px calc(12px + env(safe-area-inset-bottom, 0px));
+    border: none;
+    border-radius: 16px 16px 0 0;
+    background: var(--panel-2);
+    box-shadow: 0 -16px 40px rgba(0, 0, 0, 0.5);
+    animation: sheet-in 260ms cubic-bezier(0.2, 0, 0, 1);
+    /* A long menu in landscape scrolls instead of running off the top. */
+    max-height: 85vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .sheet-backdrop:has(+ .context-menu.sheet) {
+    z-index: 1199;
+  }
+
+  .context-menu.sheet .context-menu-item {
+    min-height: 48px;
+    padding: 0 14px;
+    border-radius: 10px;
+    font-size: 15px;
+  }
+
+  .context-menu.sheet .context-menu-sep {
+    margin: 4px 14px;
+  }
+
+  /* Toasts sit above the player, across the width. */
+  .toasts {
+    right: 12px;
+    left: 12px;
+    /* Clear the compact player and five-tab bar. */
+    bottom: calc(144px + env(safe-area-inset-bottom, 0px));
+    max-width: none;
+  }
+
+  .toast {
+    border-radius: 12px;
+    animation: view-in 200ms cubic-bezier(0.2, 0, 0, 1);
+  }
+}
+
+@media (max-width: 720px) and (prefers-reduced-motion: reduce) {
+  .context-menu.sheet,
+  .info-popover.sheet,
+  .sheet-backdrop,
+  .toast {
+    animation: none;
+  }
+}

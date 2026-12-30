@@ -93,7 +93,7 @@ export function CompareTab({ report }: { report: PlayHistoryReport }) {
   ];
   const picker = (side: 0 | 1, label: string, value: string) => (
     <select
-      className="qd-select"
+      className="ui-select"
       aria-label={label}
       value={value}
       onChange={(event) =>

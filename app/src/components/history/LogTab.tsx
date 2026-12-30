@@ -150,7 +150,7 @@ export function LogTab({ report }: { report: PlayHistoryReport }) {
       <div className="history-toolbar">
         <Search value={query} onChange={setQuery} label="Search the log" />
         <select
-          className="qd-select"
+          className="ui-select"
           aria-label="Which loads"
           value={reason}
           onChange={(event) => setReason(event.target.value as typeof reason)}

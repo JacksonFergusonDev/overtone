@@ -38,9 +38,16 @@
   --selected-strong: rgba(192, 38, 109, 0.16);
   --wave: #b3a993;
   --wave-played: #c0266d;
+  --deck-b: #0369a1;
   --ink-rgb: 28, 26, 22;
   --radius: 3px;
   --serif: ui-serif, "New York", "Noto Serif", Georgia, serif;
+  --font-heading: var(--serif);
+  --heading-weight: 600;
+  --heading-tracking: -0.005em;
+  --font-label: var(--font);
+  --label-transform: uppercase;
+  --label-tracking: 0.12em;
 }
 
 :where(:root[data-theme="sleeve"]) ::selection {
@@ -230,13 +237,13 @@
 
 :where(:root[data-theme="sleeve"]) .qd-deck-badge.deck-b,
 :where(:root[data-theme="sleeve"]) .qd-cand-deck-btn.deck-b:hover {
-  color: #0369a1;
-  border-color: #0369a1;
+  color: var(--deck-b);
+  border-color: var(--deck-b);
 }
 
 :where(:root[data-theme="sleeve"]) .qd-vocal-duck-btn[aria-pressed="true"] {
-  border-color: #0369a1;
-  color: #0369a1;
+  border-color: var(--deck-b);
+  color: var(--deck-b);
 }
 
 /* The visualizer is a screen: inside it, the default dark palette. */

@@ -22,7 +22,7 @@ export function ExportTab() {
       <p className="dim">Uses the filters above and the rules on this page.</p>
       <div className="history-toolbar">
         <select
-          className="qd-select"
+          className="ui-select"
           aria-label="Table to export"
           value={table}
           onChange={(event) =>
