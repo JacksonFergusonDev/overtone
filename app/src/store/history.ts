@@ -305,6 +305,26 @@ export function openHistoryExport(): void {
   setView("history");
 }
 
+export function setHistoryLevel(level: HistoryLevel): void {
+  useHistory.setState({ level });
+}
+
+export function setHistoryExploreTab(exploreTab: ExploreTab): void {
+  useHistory.setState({ exploreTab });
+}
+
+export function setHistoryDataTab(dataTab: DataTab): void {
+  useHistory.setState({ dataTab });
+}
+
+export function openHistoryDataTab(dataTab: DataTab): void {
+  useHistory.setState({ level: "data", dataTab });
+}
+
+export function setHistoryExportTable(exportTable: HistoryTable): void {
+  useHistory.setState({ exportTable });
+}
+
 export function setPlaysColumn(on: boolean): void {
   localStorage.setItem(PLAYS_COLUMN, String(on));
   useHistory.setState({ playsColumn: on });

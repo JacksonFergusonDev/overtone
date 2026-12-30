@@ -305,6 +305,14 @@ export function setQueueOpen(open: boolean): void {
   useUi.setState({ queueOpen: open });
 }
 
+export function setPlayerExpanded(expanded: boolean): void {
+  useUi.setState({ playerExpanded: expanded });
+}
+
+export function setTreeFullscreen(fullscreen: boolean): void {
+  useUi.setState({ treeFullscreen: fullscreen });
+}
+
 /** Opens the dedicated full-page track inspector pinned to `trackId`. */
 export function openTrackInspect(
   trackId: TrackId,

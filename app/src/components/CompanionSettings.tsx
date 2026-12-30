@@ -27,7 +27,7 @@ import type {
   SyncSummary,
 } from "../lib/types";
 import { confirmAction } from "../store/confirm";
-import { reloadTracks, useLibrary } from "../store/library";
+import { clearWaveforms, reloadTracks, useLibrary } from "../store/library";
 import { refreshChangedMusicMaps } from "../store/musicMaps";
 import { notify, notifyError } from "../store/toasts";
 import { closeModal, openModal, useUi } from "../store/ui";
@@ -55,7 +55,7 @@ const PAIRING_POLL_MS = 2000;
 /** Shows what a sync changed. Waveforms may have been recomputed, and the
  * desktop may have mapped tracks already shown. */
 async function reloadAfterSync(): Promise<void> {
-  useLibrary.setState({ waveforms: new Map() });
+  clearWaveforms();
   await reloadTracks();
   void refreshChangedMusicMaps();
 }

@@ -208,6 +208,10 @@ export async function reloadTracks(): Promise<void> {
   await loadMusicSummaries();
 }
 
+export function clearWaveforms(): void {
+  useLibrary.setState({ waveforms: new Map() });
+}
+
 export async function reloadVibes(): Promise<void> {
   const vibes = await backend.listVibes();
   useLibrary.setState({ vibes });

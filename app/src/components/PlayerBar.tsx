@@ -34,12 +34,18 @@ import {
   usePlayer,
 } from "../store/player";
 import { useQueue } from "../store/queue";
-import { setQueueOpen, toggleVisualizer, useUi, VIEW_NAMES } from "../store/ui";
+import {
+  setPlayerExpanded,
+  setQueueOpen,
+  toggleVisualizer,
+  useUi,
+  VIEW_NAMES,
+} from "../store/ui";
 import { Waveform } from "./Waveform";
 import { VisualizerIcon } from "./icons";
 
 function collapsePlayer() {
-  useUi.setState({ playerExpanded: false });
+  setPlayerExpanded(false);
 }
 
 function MiniPlayer({
@@ -88,7 +94,7 @@ function MiniPlayer({
         type="button"
         className="now-playing"
         aria-label="Expand player"
-        onClick={() => useUi.setState({ playerExpanded: true })}
+        onClick={() => setPlayerExpanded(true)}
       >
         {children}
       </button>
