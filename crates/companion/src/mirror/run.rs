@@ -216,11 +216,10 @@ pub fn run_mirror(
     if !report.cancelled && report.stopped.is_none() && !report.out_of_space {
         // The revision goes first, then its epoch, as `import_catalog` does:
         // a failure in between leaves a revision with the epoch before it.
-        ctx.lib
-            .update_companion_host_sync(&ctx.config.host_id, ctx.catalog.server_rev)?;
+        let client = ctx.lib.companion_client();
+        client.update_companion_host_sync(&ctx.config.host_id, ctx.catalog.server_rev)?;
         if !ctx.catalog.catalog_epoch.is_empty() {
-            ctx.lib
-                .set_companion_host_epoch(&ctx.config.host_id, &ctx.catalog.catalog_epoch)?;
+            client.set_companion_host_epoch(&ctx.config.host_id, &ctx.catalog.catalog_epoch)?;
         }
     }
     (ctx.on_progress)(&MirrorProgress {
@@ -358,7 +357,7 @@ fn map_server_vibes(
     host_id: &str,
     catalog: &CatalogResponse,
 ) -> Result<(), CompanionError> {
-    let mut map = lib.companion_vibe_map(host_id)?;
+    let mut map = lib.companion_client().companion_vibe_map(host_id)?;
     map.retain(|remote, _| catalog.vibes.iter().any(|v| v.remote_vibe_id == *remote));
     let mut used: HashSet<VibeId> = map.values().copied().collect();
     let by_slug: HashMap<String, VibeId> = lib
@@ -374,7 +373,9 @@ fn map_server_vibes(
             map.insert(vibe.remote_vibe_id, *local);
         }
     }
-    Ok(lib.replace_companion_vibe_map(host_id, &map)?)
+    Ok(lib
+        .companion_client()
+        .replace_companion_vibe_map(host_id, &map)?)
 }
 
 /// Adds the server's Vibes for a track to it here, creating the Vibes if

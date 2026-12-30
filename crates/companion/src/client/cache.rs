@@ -51,6 +51,7 @@ fn download_track(
     cache_dir: &Path,
 ) -> Result<Option<PathBuf>, CompanionError> {
     let ct = lib
+        .companion_client()
         .companion_track_by_local_id(track_id)?
         .ok_or(CompanionError::TrackNotFound(track_id.0))?;
 
@@ -58,7 +59,8 @@ fn download_track(
         && existing.is_file()
         && ct.cache_quality == Some(host.audio_quality)
     {
-        lib.touch_companion_track_played(track_id)?;
+        lib.companion_client()
+            .touch_companion_track_played(track_id)?;
         return Ok(Some(existing.clone()));
     }
 
@@ -102,11 +104,12 @@ fn download_track(
     // One step, so that a sync either sees this file and drops it, or has
     // already stored the new hash.
     let kept = lib.transaction(|lib| {
-        let now = lib.companion_track_by_local_id(track_id)?;
+        let client = lib.companion_client();
+        let now = client.companion_track_by_local_id(track_id)?;
         if now.is_none_or(|now| now.remote_audio_hash != ct.remote_audio_hash) {
             return Ok::<_, CompanionError>(false);
         }
-        lib.update_companion_track_cache(
+        client.update_companion_track_cache(
             track_id,
             Some(&dest_path),
             Some(host.audio_quality),
@@ -123,7 +126,8 @@ fn download_track(
     {
         let _ = std::fs::remove_file(old);
     }
-    lib.touch_companion_track_played(track_id)?;
+    lib.companion_client()
+        .touch_companion_track_played(track_id)?;
     let _ = evict_cache_if_needed(lib, host, Some(track_id));
 
     Ok(Some(dest_path))
@@ -173,12 +177,13 @@ pub fn pinned_tracks_to_download(
     lib: &Library,
     host: &CompanionHost,
 ) -> Result<Vec<TrackId>, CompanionError> {
-    for track in lib.companion_cached_tracks(&host.host_id)? {
+    let client = lib.companion_client();
+    for track in client.companion_cached_tracks(&host.host_id)? {
         if !track.cache_path.as_deref().is_some_and(Path::is_file) {
             drop_cached_audio(lib, &track)?;
         }
     }
-    Ok(lib
+    Ok(client
         .list_unfetched_pinned_tracks(&host.host_id, host.audio_quality)?
         .into_iter()
         .map(|track| track.track_id)
@@ -194,13 +199,14 @@ pub fn evict_cache_if_needed(
     keep: Option<TrackId>,
 ) -> Result<usize, CompanionError> {
     let limit_bytes = host.cache_limit_mb.saturating_mul(1024 * 1024);
-    let mut total = lib.companion_cache_total_bytes(&host.host_id)?;
+    let client = lib.companion_client();
+    let mut total = client.companion_cache_total_bytes(&host.host_id)?;
     if total <= limit_bytes {
         return Ok(0);
     }
 
     let mut evicted = 0usize;
-    for candidate in lib.companion_cache_eviction_candidates(&host.host_id)? {
+    for candidate in client.companion_cache_eviction_candidates(&host.host_id)? {
         if total <= limit_bytes {
             break;
         }

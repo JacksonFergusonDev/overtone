@@ -36,6 +36,7 @@ fn last_epoch(lib: &Library, host: &CompanionHost) -> Result<Option<String>, Com
         return Ok(None);
     }
     Ok(lib
+        .companion_client()
         .companion_host_epoch(&host.host_id)?
         .filter(|epoch| !epoch.is_empty()))
 }
@@ -47,7 +48,9 @@ pub fn push_outbox(
     host: &CompanionHost,
     client: &CompanionClient,
 ) -> Result<(usize, usize), CompanionError> {
-    let outbox = lib.list_companion_outbox(&host.host_id)?;
+    let outbox = lib
+        .companion_client()
+        .list_companion_outbox(&host.host_id)?;
     let mut ops_pushed = 0usize;
     let mut ops_skipped = 0usize;
 
@@ -87,21 +90,23 @@ pub fn push_outbox(
         // to say so. In memory alone that would not survive a failed fetch or
         // import after this point, and the next sync would hear "unchanged".
         lib.transaction(|lib| {
+            let client = lib.companion_client();
             for skipped in &resp.skipped {
                 if let Some(entry) = queued.get(&skipped.op_id) {
-                    lib.record_rejected_companion_op(&host.host_id, entry, &skipped.reason)?;
+                    client.record_rejected_companion_op(&host.host_id, entry, &skipped.reason)?;
                 }
             }
             if !resp.skipped.is_empty() {
-                lib.forget_companion_host_rev(&host.host_id)?;
+                client.forget_companion_host_rev(&host.host_id)?;
             }
             let mut settled = resp.applied.clone();
             settled.extend(resp.skipped.iter().map(|s| s.op_id.clone()));
-            lib.delete_companion_outbox_ops(&settled)?;
+            client.delete_companion_outbox_ops(&settled)?;
             Ok::<_, CompanionError>(())
         })?;
     }
-    lib.prune_rejected_companion_ops(now_millis().saturating_sub(REJECTED_OP_RETENTION_MS))?;
+    lib.companion_client()
+        .prune_rejected_companion_ops(now_millis().saturating_sub(REJECTED_OP_RETENTION_MS))?;
     Ok((ops_pushed, ops_skipped))
 }
 

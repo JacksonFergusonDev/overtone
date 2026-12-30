@@ -48,7 +48,7 @@ pub fn export_catalog(
 ) -> Result<CatalogResponse, CompanionError> {
     // Created before the snapshot: the first call writes a setting, which a
     // read snapshot can't.
-    lib.companion_catalog_epoch()?;
+    lib.companion_server().companion_catalog_epoch()?;
     // One snapshot, so a scan or an edit landing meanwhile can't leave the
     // revision describing different data than the tracks and Vibes. The epoch
     // is read in it too: a new epoch starting meanwhile (see `epoch`) must not
@@ -61,8 +61,9 @@ fn export_catalog_snapshot(
     host_id: &str,
     since_rev: u64,
 ) -> Result<CatalogResponse, CompanionError> {
-    let catalog_epoch = lib.companion_catalog_epoch()?;
-    let server_rev = lib.companion_server_rev()?;
+    let server = lib.companion_server();
+    let catalog_epoch = server.companion_catalog_epoch()?;
+    let server_rev = server.companion_server_rev()?;
     if since_rev > 0 && since_rev == server_rev {
         return Ok(CatalogResponse {
             protocol_version: PROTOCOL_VERSION,
@@ -155,7 +156,8 @@ pub fn import_catalog(
 ) -> Result<SyncImportStats, CompanionError> {
     if catalog.unchanged {
         if !catalog.catalog_epoch.is_empty() {
-            lib.set_companion_host_epoch(host_id, &catalog.catalog_epoch)?;
+            lib.companion_client()
+                .set_companion_host_epoch(host_id, &catalog.catalog_epoch)?;
         }
         return Ok(SyncImportStats {
             server_rev: catalog.server_rev,
@@ -174,7 +176,9 @@ pub fn import_catalog(
         .collect();
     let (mut vibe_id_by_slug, tracks_removed, released_cache) = lib.transaction(|lib| {
         let vibes = reconcile_vibes(lib, host_id, &catalog.vibes)?;
-        let (count, cached) = lib.forget_absent_companion_tracks(host_id, &present)?;
+        let (count, cached) = lib
+            .companion_client()
+            .forget_absent_companion_tracks(host_id, &present)?;
         Ok::<_, CompanionError>((vibes, count, cached))
     })?;
     for path in released_cache {
@@ -193,8 +197,10 @@ pub fn import_catalog(
     // as the user left them. The edit is on its way, and the sync after it
     // settles brings this device in line either way. Reverting it here would
     // flip the screen back and forth.
-    let mut outbox_head = lib.companion_outbox_head(host_id)?;
-    let mut pending = lib.companion_pending_track_ids(host_id)?;
+    let mut outbox_head = lib.companion_client().companion_outbox_head(host_id)?;
+    let mut pending = lib
+        .companion_client()
+        .companion_pending_track_ids(host_id)?;
 
     // Upsert each desktop track and reconcile its metadata, Vibes and reports.
     let mut tracks_imported = 0usize;
@@ -224,11 +230,12 @@ pub fn import_catalog(
         // dropped here or sees the new hash. Remove any invalidated cache file
         // only after the transaction commits so a rollback leaves audio intact.
         let (local_id, previous, stale_cache) = lib.transaction(|lib| {
-            let previous = lib.companion_track_by_remote_id(host_id, ct.remote_track_id)?;
+            let client = lib.companion_client();
+            let previous = client.companion_track_by_remote_id(host_id, ct.remote_track_id)?;
             if let Some(previous) = &previous {
                 // The path holds the file name, which the desktop may have
                 // changed (for example by converting a WAV to FLAC).
-                lib.set_companion_track_path(previous.track_id, &scanned.path)?;
+                client.set_companion_track_path(previous.track_id, &scanned.path)?;
             }
             // Always rewritten: a newer desktop reads more from a file that
             // hasn't changed.
@@ -243,7 +250,7 @@ pub fn import_catalog(
                     stale_cache = forget_cached_audio(lib, previous)?;
                 }
             }
-            lib.upsert_companion_track(
+            client.upsert_companion_track(
                 local_id,
                 host_id,
                 ct.remote_track_id,
@@ -256,16 +263,19 @@ pub fn import_catalog(
         }
         if previous.as_ref().and_then(|p| p.remote_waveform_at) != ct.waveform_at {
             lib.delete_waveform(local_id)?;
-            lib.set_companion_waveform_time(local_id, ct.waveform_at)?;
+            lib.companion_client()
+                .set_companion_waveform_time(local_id, ct.waveform_at)?;
         }
         // The phone's own map stays until the desktop's is fetched, when a
         // view needs it or with a pinned Vibe's downloads.
         if previous.as_ref().and_then(|p| p.remote_music_map_at) != ct.music_map_at {
-            lib.set_companion_music_map_time(local_id, ct.music_map_at)?;
+            lib.companion_client()
+                .set_companion_music_map_time(local_id, ct.music_map_at)?;
         }
         // A track whose file is missing on the desktop can't be fetched, but a
         // copy already on the phone still plays.
         let playable_here = lib
+            .companion_client()
             .companion_track_by_local_id(local_id)?
             .and_then(|t| t.cache_path)
             .is_some_and(|path| path.is_file());
@@ -284,10 +294,11 @@ pub fn import_catalog(
         // this, so an edit lands either before it, and is seen in the queue, or
         // after it, and stays.
         lib.transaction(|lib| {
-            let head = lib.companion_outbox_head(host_id)?;
+            let client = lib.companion_client();
+            let head = client.companion_outbox_head(host_id)?;
             if head != outbox_head {
                 outbox_head = head;
-                pending = lib.companion_pending_track_ids(host_id)?;
+                pending = client.companion_pending_track_ids(host_id)?;
             }
             let edits_pending = pending.contains(&ct.remote_track_id);
             skipped_any |= edits_pending;
@@ -315,9 +326,10 @@ pub fn import_catalog(
     // revision with the epoch before it, which the host never matches wrongly.
     // The other order could pair a revision from one epoch with the next
     // epoch's name.
-    lib.update_companion_host_sync(host_id, stored_rev)?;
+    let client = lib.companion_client();
+    client.update_companion_host_sync(host_id, stored_rev)?;
     if !catalog.catalog_epoch.is_empty() {
-        lib.set_companion_host_epoch(host_id, &catalog.catalog_epoch)?;
+        client.set_companion_host_epoch(host_id, &catalog.catalog_epoch)?;
     }
 
     Ok(SyncImportStats {
@@ -384,7 +396,8 @@ fn reconcile_vibes(
     host_id: &str,
     remote: &[CatalogVibe],
 ) -> Result<HashMap<String, VibeId>, CompanionError> {
-    let known = lib.companion_vibe_map(host_id)?;
+    let client = lib.companion_client();
+    let known = client.companion_vibe_map(host_id)?;
     let remote: Vec<(i64, VibePath)> = remote
         .iter()
         .filter_map(|v| Some((v.remote_vibe_id, VibePath::parse(&v.path).ok()?)))
@@ -425,18 +438,18 @@ fn reconcile_vibes(
             continue;
         };
         let old_slug = old.path.slug();
-        let pinned = lib
+        let pinned = client
             .list_pinned_companion_vibes(host_id)?
             .iter()
             .any(|pin| pin.vibe_slug == old_slug);
         if pinned {
-            lib.pin_companion_vibe(host_id, &path.slug())?;
+            client.pin_companion_vibe(host_id, &path.slug())?;
         }
         if !remote_slugs.contains(&old_slug) {
             if only_this_hosts(lib, id, host_id)? {
                 lib.delete_vibe(id)?;
             } else if pinned {
-                lib.unpin_companion_vibe(host_id, &old_slug)?;
+                client.unpin_companion_vibe(host_id, &old_slug)?;
             }
         }
     }
@@ -448,7 +461,7 @@ fn reconcile_vibes(
         by_slug.insert(vibe.path.slug(), vibe.id);
         map.insert(*remote_id, vibe.id);
     }
-    lib.replace_companion_vibe_map(host_id, &map)?;
+    client.replace_companion_vibe_map(host_id, &map)?;
     Ok(by_slug)
 }
 
@@ -463,8 +476,9 @@ fn find_vibe(lib: &Library, id: VibeId) -> Result<Option<overtone_model::Vibe>, 
 /// Whether nothing but `host_id` uses the Vibe, so it can go when that host no
 /// longer has it.
 fn only_this_hosts(lib: &Library, id: VibeId, host_id: &str) -> Result<bool, LibraryError> {
-    Ok(!lib.vibe_is_on_another_host(id, host_id)?
-        && !lib.vibe_has_tracks_outside_host(id, host_id)?)
+    let client = lib.companion_client();
+    Ok(!client.vibe_is_on_another_host(id, host_id)?
+        && !client.vibe_has_tracks_outside_host(id, host_id)?)
 }
 
 /// [`rename_if_free`], but a Vibe that is another host's too keeps its name.
@@ -474,7 +488,9 @@ fn rename_for_host(
     path: &VibePath,
     host_id: &str,
 ) -> Result<bool, LibraryError> {
-    let shared = lib.vibe_is_on_another_host(id, host_id)?
+    let shared = lib
+        .companion_client()
+        .vibe_is_on_another_host(id, host_id)?
         && find_vibe(lib, id)?.is_some_and(|vibe| vibe.path.slug() != path.slug());
     if shared {
         return Ok(false);
@@ -515,7 +531,8 @@ pub(crate) fn forget_cached_audio(
     track: &CompanionTrack,
 ) -> Result<Option<std::path::PathBuf>, LibraryError> {
     if let Some(path) = &track.cache_path {
-        lib.update_companion_track_cache(track.track_id, None, None, 0)?;
+        lib.companion_client()
+            .update_companion_track_cache(track.track_id, None, None, 0)?;
         return Ok(Some(path.clone()));
     }
     Ok(None)
@@ -558,13 +575,14 @@ pub fn apply_ops(
             // Asked inside the op's transaction, so a new epoch that starts
             // meanwhile counts. (Track IDs can't be told apart this way; see
             // `epoch`.)
+            let server = lib.companion_server();
             let trust_ids = match &batch.catalog_epoch {
-                Some(sent) => *sent == lib.companion_catalog_epoch()?,
+                Some(sent) => *sent == server.companion_catalog_epoch()?,
                 None => true,
             };
-            if !lib.has_applied_companion_op(&env.op_id)? {
+            if !server.has_applied_companion_op(&env.op_id)? {
                 apply_single_op(lib, device_id, &env.op, edited_at, trust_ids)?;
-                lib.record_applied_companion_op(&env.op_id, device_id)?;
+                server.record_applied_companion_op(&env.op_id, device_id)?;
             }
             Ok(())
         });
@@ -581,7 +599,7 @@ pub fn apply_ops(
     Ok(OpsBatchResponse {
         applied,
         skipped,
-        server_rev: lib.companion_server_rev()?,
+        server_rev: lib.companion_server().companion_server_rev()?,
     })
 }
 

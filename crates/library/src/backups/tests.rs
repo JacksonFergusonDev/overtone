@@ -371,3 +371,45 @@ fn failed_outer_edit_preserves_the_existing_snapshot() {
     assert_eq!(library.vibe(vibe.id).unwrap().path.to_string(), "Before");
     assert_eq!(library.backup_status().unwrap().snapshots, [original]);
 }
+
+#[test]
+fn guarded_archive_operations_refuse_protected_roots() {
+    let dir = TempDir::new().unwrap();
+    let protected_dir = dir.path().join("protected");
+    fs::create_dir_all(&protected_dir).unwrap();
+    let roots = ProtectedRoots::new([protected_dir.clone()]);
+
+    let library = named_library(&dir, "source.sqlite");
+    library.create_vibe(&"Warmup".parse().unwrap()).unwrap();
+    let snapshot = library.create_backup().unwrap();
+    let archive = dir.path().join("portable.sqlite");
+    library.export_archive_guarded(&roots, &archive).unwrap();
+
+    let blocked_export = protected_dir.join("export.sqlite");
+    assert!(matches!(
+        library.export_archive_guarded(&roots, &blocked_export),
+        Err(LibraryError::Fs(overtone_fs::FsError::Protected { .. }))
+    ));
+    assert!(!blocked_export.exists());
+
+    let blocked_snapshot_export = protected_dir.join("snapshot-export.sqlite");
+    assert!(matches!(
+        library.export_backup_guarded(&roots, &snapshot.id, &blocked_snapshot_export),
+        Err(LibraryError::Fs(overtone_fs::FsError::Protected { .. }))
+    ));
+    assert!(!blocked_snapshot_export.exists());
+
+    let blocked_restore = protected_dir.join("restored.sqlite");
+    assert!(matches!(
+        Library::restore_archive_to_guarded(&roots, &archive, &blocked_restore),
+        Err(LibraryError::Fs(overtone_fs::FsError::Protected { .. }))
+    ));
+    assert!(!blocked_restore.exists());
+
+    let protected_library = Library::open(&protected_dir.join("empty.sqlite")).unwrap();
+    assert!(matches!(
+        protected_library.import_archive_guarded(&roots, &archive),
+        Err(LibraryError::Fs(overtone_fs::FsError::Protected { .. }))
+    ));
+    assert!(protected_library.vibes().unwrap().is_empty());
+}

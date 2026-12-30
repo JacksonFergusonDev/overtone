@@ -117,10 +117,11 @@ fn authenticate_request(lib: &Library, headers: &HeaderMap) -> Result<String, Ap
     let token = extract_bearer_token(headers)
         .ok_or_else(|| ApiError::unauthorized("missing bearer token"))?;
     let hashed = hash_token(token);
-    let device = lib
+    let server = lib.companion_server();
+    let device = server
         .find_active_companion_device_by_token_hash(&hashed)?
         .ok_or_else(|| ApiError::unauthorized("invalid or revoked token"))?;
-    let _ = lib.touch_companion_device(&device.device_id);
+    let _ = server.touch_companion_device(&device.device_id);
     Ok(device.device_id)
 }
 
@@ -155,22 +156,23 @@ pub(super) async fn handle_pair(
     let paired = tokio::task::spawn_blocking(move || -> Result<bool, ApiError> {
         let lib = Library::open(&lib_path)?;
         let ok = lib.transaction(|lib| {
+            let server = lib.companion_server();
             let matched =
-                lib.redeem_companion_pairing(&req_code, now_millis(), MAX_PAIRING_ATTEMPTS)?;
+                server.redeem_companion_pairing(&req_code, now_millis(), MAX_PAIRING_ATTEMPTS)?;
             if !matched {
                 // Return Ok(false) so the transaction commits the incremented
                 // failed-attempt count (or deletion of an expired/exhausted code).
                 return Ok::<_, overtone_library::LibraryError>(false);
             }
             let old = match previous_hash {
-                Some(hash) => lib.find_active_companion_device_by_token_hash(&hash)?,
+                Some(hash) => server.find_active_companion_device_by_token_hash(&hash)?,
                 None => None,
             };
             // A phone that pairs again keeps the name it was given first.
             let name = old.as_ref().map_or(&device_name, |device| &device.name);
-            lib.insert_companion_device(&device_id_clone, name, &token_hash)?;
+            server.insert_companion_device(&device_id_clone, name, &token_hash)?;
             if let Some(old) = old {
-                lib.revoke_companion_device(&old.device_id)?;
+                server.revoke_companion_device(&old.device_id)?;
             }
             Ok(true)
         })?;
@@ -208,7 +210,7 @@ pub(super) async fn handle_health(
         let lib = Library::open(&lib_path)?;
         let _device_id = authenticate_request(&lib, &headers)?;
         let summary = lib.summary()?;
-        let server_rev = lib.companion_server_rev()?;
+        let server_rev = lib.companion_server().companion_server_rev()?;
         let transcode_available = overtone_ffmpeg::Ffmpeg::locate().is_ok();
         Ok(Json(HealthResponse {
             protocol_version: PROTOCOL_VERSION,
@@ -268,8 +270,9 @@ pub(super) async fn handle_catalog(
         };
 
         // Nothing new: a small answer, not worth caching.
-        let rev = lib.companion_server_rev()?;
-        let epoch = lib.companion_catalog_epoch()?;
+        let server = lib.companion_server();
+        let rev = server.companion_server_rev()?;
+        let epoch = server.companion_catalog_epoch()?;
         if query.since_rev > 0 && query.since_rev == rev && same_epoch(&epoch) {
             let unchanged = export_catalog(&lib, &host_id, query.since_rev)?;
             // The epoch could have changed since it was read above.
@@ -287,8 +290,8 @@ pub(super) async fn handle_catalog(
         let mut attempts = 0;
         let cached = loop {
             attempts += 1;
-            let rev = lib.companion_server_rev()?;
-            let epoch = lib.companion_catalog_epoch()?;
+            let rev = server.companion_server_rev()?;
+            let epoch = server.companion_catalog_epoch()?;
             let cached = {
                 // Held while building, so requests that arrive together share
                 // one build instead of each reading the whole library.
@@ -311,7 +314,7 @@ pub(super) async fn handle_catalog(
                     built
                 }
             };
-            let current = lib.companion_catalog_epoch()?;
+            let current = server.companion_catalog_epoch()?;
             // Three tries is far more than rotations in a row: each one needs
             // a client that saw more than the host has.
             if cached.epoch == current || attempts >= 3 {

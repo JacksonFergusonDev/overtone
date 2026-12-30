@@ -41,11 +41,13 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub use backups::{
-    BackupInfo, BackupPolicy, BackupReason, BackupStatus, BackupVerification, BulkBackup,
+    BackupInfo, BackupPolicy, BackupReason, BackupStatus, BackupVerification, BackupsRepo,
+    BulkBackup,
 };
 pub use companion::{
-    CompanionAudioQuality, CompanionDevice, CompanionHost, CompanionOutboxEntry,
-    CompanionPinnedVibe, CompanionRejectedOp, CompanionTrack,
+    CompanionAudioQuality, CompanionClientRepo, CompanionDevice, CompanionHost,
+    CompanionOutboxEntry, CompanionPinnedVibe, CompanionRejectedOp, CompanionServerRepo,
+    CompanionTrack,
 };
 pub use error::LibraryError;
 pub use health::{
@@ -59,15 +61,16 @@ pub use mirror::{MirrorConfig, MirrorLink, MirrorState};
 pub use music_maps::{MapVersion, StoredMusicMap};
 pub use overtone_model as model;
 pub use play_history::{
-    HistoryChanges, HistoryDecisions, HistorySource, NewEntry, NewSession, SetLabel, StoredEntry,
-    StoredSession, same_session,
+    HistoryChanges, HistoryDecisions, HistorySource, NewEntry, NewSession, PlayHistoryRepo,
+    SetLabel, StoredEntry, StoredSession, same_session,
 };
 pub use recovery::{OrganizationEvent, OrganizationKind, RecoveryChange, RecoveryResult};
 pub use roots::LibraryRoot;
 pub use snapshots::{COMMENT_FIELD, TagSnapshot};
 pub use steady_clock::{SteadyTime, on_todays_clock};
 pub use sync_runs::{SyncRun, SyncStatus};
-pub use tracks::{ScannedTrack, StoredFileState, UpsertOutcome};
+pub use tracks::{ScannedTrack, StoredFileState, TracksRepo, UpsertOutcome};
+pub use vibes::VibesRepo;
 pub use waveforms::{AnalysisRecord, StoredWaveform};
 
 /// File name of the library database inside the app data directory.

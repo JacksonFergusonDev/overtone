@@ -124,17 +124,22 @@ impl CoreError {
             Self::PlayHistory(_) => "play_history",
             Self::CollectionChanged => "collection_changed",
             Self::Audio(_) => "audio",
-            Self::Fs(FsError::Protected { .. }) => "protected_path",
+            Self::Fs(FsError::Protected { .. })
+            | Self::Library(LibraryError::Fs(FsError::Protected { .. })) => "protected_path",
             #[cfg(feature = "dj-sync")]
             Self::Serato(SeratoError::Fs(FsError::Protected { .. }))
             | Self::Rekordbox(RekordboxError::Fs(FsError::Protected { .. })) => "protected_path",
-            Self::Fs(FsError::Busy) => "sync_busy",
-            Self::Fs(FsError::Unfinished(_)) | Self::Interrupted(_) | Self::OpenedPartway(_) => {
-                "sync_interrupted"
+            Self::Fs(FsError::Busy) | Self::Library(LibraryError::Fs(FsError::Busy)) => "sync_busy",
+            Self::Fs(FsError::Unfinished(_))
+            | Self::Library(LibraryError::Fs(FsError::Unfinished(_)))
+            | Self::Interrupted(_)
+            | Self::OpenedPartway(_) => "sync_interrupted",
+            Self::Fs(FsError::Damaged { .. })
+            | Self::Library(LibraryError::Fs(FsError::Damaged { .. })) => "backup_damaged",
+            Self::Fs(FsError::InUse(_)) | Self::Library(LibraryError::Fs(FsError::InUse(_))) => {
+                "dj_app_running"
             }
-            Self::Fs(FsError::Damaged { .. }) => "backup_damaged",
-            Self::Fs(FsError::InUse(_)) => "dj_app_running",
-            Self::Fs(_) => "io",
+            Self::Fs(_) | Self::Library(LibraryError::Fs(_)) => "io",
             Self::Restore(_) => "restore",
             Self::RestoreChanged => "restore_changed",
             Self::Library(LibraryError::NotFound { .. } | LibraryError::NotFoundByName { .. }) => {
@@ -259,6 +264,14 @@ mod tests {
     fn error_codes_are_stable() {
         let err = CoreError::from(LibraryError::VibeExists("Dubs".into()));
         assert_eq!(err.code(), "vibe_exists");
+        assert_eq!(
+            CoreError::from(LibraryError::Fs(FsError::Protected {
+                path: PathBuf::from("/protected/lib.sqlite"),
+                root: PathBuf::from("/protected"),
+            }))
+            .code(),
+            "protected_path"
+        );
         assert_eq!(CoreError::NoDataDir.code(), "no_data_dir");
         #[cfg(feature = "dj-sync")]
         {

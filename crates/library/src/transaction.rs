@@ -37,7 +37,7 @@ impl<'a> WriteTx<'a> {
         Ok(Self {
             library,
             nested,
-            had_backup: library.pending_backup.borrow().is_some(),
+            had_backup: library.has_pending_backup(),
             open: true,
         })
     }
@@ -49,10 +49,8 @@ impl<'a> WriteTx<'a> {
             "COMMIT"
         })?;
         self.open = false;
-        if !self.nested
-            && let Some(backup) = self.library.pending_backup.borrow_mut().take()
-        {
-            backup.keep();
+        if !self.nested {
+            self.library.finish_pending_backup(true);
         }
         Ok(())
     }
@@ -75,7 +73,7 @@ impl Drop for WriteTx<'_> {
                 "ROLLBACK"
             });
             if !self.had_backup {
-                self.library.pending_backup.borrow_mut().take();
+                self.library.finish_pending_backup(false);
             }
         }
     }

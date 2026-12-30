@@ -37,7 +37,7 @@ pub fn fetch_music_map(
     track: TrackId,
     accepted: &[MapVersion<'_>],
 ) -> Result<MapFetch, CompanionError> {
-    let Some(companion) = lib.companion_track_by_local_id(track)? else {
+    let Some(companion) = lib.companion_client().companion_track_by_local_id(track)? else {
         return Ok(MapFetch::NotNeeded);
     };
     let Some(listed) = companion.remote_music_map_at else {
@@ -46,7 +46,7 @@ pub fn fetch_music_map(
     if companion.music_map_fetched_at == Some(listed) {
         return Ok(MapFetch::NotNeeded);
     }
-    let Some(host) = lib.companion_host(&companion.host_id)? else {
+    let Some(host) = lib.companion_client().companion_host(&companion.host_id)? else {
         return Ok(MapFetch::NotNeeded);
     };
     let client = CompanionClient::new(&host.base_url, &host.token);
@@ -87,6 +87,7 @@ pub fn fetch_music_map(
         }
         _ => MapFetch::Kept,
     };
-    lib.set_companion_music_map_fetched(track, Some(listed))?;
+    lib.companion_client()
+        .set_companion_music_map_fetched(track, Some(listed))?;
     Ok(outcome)
 }

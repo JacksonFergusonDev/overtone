@@ -13,10 +13,9 @@ pub fn export(
     snapshot: Option<&str>,
     roots: &ProtectedRoots,
 ) -> Result<BackupVerification, CoreError> {
-    roots.check(path)?;
     match snapshot {
-        Some(id) => Ok(library.export_backup(id, path)?),
-        None => Ok(library.export_archive(path)?),
+        Some(id) => Ok(library.export_backup_guarded(roots, id, path)?),
+        None => Ok(library.export_archive_guarded(roots, path)?),
     }
 }
 
@@ -25,8 +24,9 @@ pub fn restore_new(
     library: &Path,
     roots: &ProtectedRoots,
 ) -> Result<BackupVerification, CoreError> {
-    roots.check(library)?;
-    Ok(Library::restore_archive_to(archive, library)?)
+    Ok(Library::restore_archive_to_guarded(
+        roots, archive, library,
+    )?)
 }
 
 pub fn import(
@@ -36,5 +36,5 @@ pub fn import(
     roots: &ProtectedRoots,
 ) -> Result<BackupVerification, CoreError> {
     roots.check(library_path)?;
-    Ok(library.import_archive(archive)?)
+    Ok(library.import_archive_guarded(roots, archive)?)
 }
