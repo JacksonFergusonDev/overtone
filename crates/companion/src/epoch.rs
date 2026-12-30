@@ -48,29 +48,47 @@ static WRITING: Mutex<()> = Mutex::new(());
 
 /// Replaces the marker in one step, so a crash never leaves half of one.
 fn write(path: &Path, epoch: &str, highest_rev: u64) -> Result<(), CompanionError> {
-    let temp = path.with_extension("tmp");
-    std::fs::write(&temp, format!("{epoch}\n{highest_rev}\n"))
-        .and_then(|()| std::fs::rename(&temp, path))
-        .map_err(|source| CompanionError::Io {
-            path: path.to_path_buf(),
-            source,
-        })
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let io = |source| CompanionError::Io {
+        path: path.to_path_buf(),
+        source,
+    };
+    let mut temp = tempfile::Builder::new()
+        .prefix(".catalog-epoch-")
+        .suffix(".tmp")
+        .tempfile_in(parent)
+        .map_err(io)?;
+    std::io::Write::write_all(
+        temp.as_file_mut(),
+        format!("{epoch}\n{highest_rev}\n").as_bytes(),
+    )
+    .map_err(io)?;
+    temp.as_file().sync_all().map_err(io)?;
+    temp.persist(path).map_err(|err| io(err.error))?;
+    Ok(())
 }
 
 /// Checks the database against the marker at `path` when the host starts, and
 /// starts a new epoch if the database is not the one the clients know. Returns
 /// the epoch in force, and whether it is a new one.
 pub fn check_on_start(lib: &Library, path: &Path) -> Result<(String, bool), CompanionError> {
+    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    let current = read(path);
     let epoch = lib.companion_catalog_epoch()?;
     let rev = lib.companion_server_rev()?;
-    let went_back = read(path).is_some_and(|m| m.epoch != epoch || rev < m.highest_rev);
+    let went_back = current
+        .as_ref()
+        .is_some_and(|m| m.epoch != epoch || rev < m.highest_rev);
     let epoch = if went_back {
         lib.skip_reused_ids()?;
         lib.rotate_companion_catalog_epoch()?
     } else {
         epoch
     };
-    let highest = read(path)
+    let highest = current
         .filter(|_| !went_back)
         .map_or(rev, |m| m.highest_rev.max(rev));
     write(path, &epoch, highest)?;
@@ -154,4 +172,59 @@ pub fn check_client(
         write(marker, &epoch, rev)?;
     }
     Ok(epoch)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn check_on_start_writes_atomically_without_fixed_tmp_and_detects_rollback() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let marker = dir.path().join("library.sqlite.catalog-epoch");
+        let lib = Library::open_in_memory().expect("open");
+
+        let (epoch1, rotated1) = check_on_start(&lib, &marker).expect("first start");
+        assert!(!rotated1);
+        assert_eq!(
+            read(&marker),
+            Some(Marker {
+                epoch: epoch1.clone(),
+                highest_rev: lib.companion_server_rev().expect("rev"),
+            })
+        );
+
+        // Concurrent `record_served` + `check_on_start` leave no leftover temp files.
+        std::thread::scope(|scope| {
+            for rev in 1..=8 {
+                let marker = &marker;
+                let epoch = &epoch1;
+                scope.spawn(move || record_served(marker, epoch, rev));
+            }
+        });
+        assert_eq!(
+            read(&marker),
+            Some(Marker {
+                epoch: epoch1.clone(),
+                highest_rev: 8,
+            })
+        );
+        let entries: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("readdir")
+            .map(|e| e.expect("entry").file_name())
+            .collect();
+        assert_eq!(entries.len(), 1, "no leftover temp files: {entries:?}");
+
+        // Database revision is behind marker (8), so `check_on_start` rotates.
+        let (epoch2, rotated2) = check_on_start(&lib, &marker).expect("rollback start");
+        assert!(rotated2);
+        assert_ne!(epoch2, epoch1);
+        assert_eq!(
+            read(&marker),
+            Some(Marker {
+                epoch: epoch2,
+                highest_rev: lib.companion_server_rev().expect("rev"),
+            })
+        );
+    }
 }

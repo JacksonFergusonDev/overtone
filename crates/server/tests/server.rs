@@ -793,24 +793,13 @@ fn restoring_an_older_backup_of_the_same_library_starts_a_new_catalog_epoch() {
 /// Take the fixture back one version so server startup exercises migration.
 fn downgrade(env: &Env) -> i64 {
     let raw = rusqlite::Connection::open(env.state.join("library.sqlite")).expect("raw");
-    let triggers = {
-        let mut query = raw
-            .prepare("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'organization_history_*'")
-            .expect("history triggers");
-        query
-            .query_map([], |row| row.get::<_, String>(0))
-            .expect("query")
-            .collect::<Result<Vec<_>, _>>()
-            .expect("triggers")
-    };
-    for name in triggers {
-        raw.execute_batch(&format!("DROP TRIGGER {name}"))
-            .expect("drop trigger");
-    }
-    raw.execute_batch("DROP TABLE organization_history; DROP TABLE organization_delete_paths; DROP TABLE library_identity;")
-        .expect("undo migration 32");
-    raw.pragma_update(None, "user_version", 31).expect("older");
-    31
+    raw.execute_batch(
+        "DROP INDEX companion_outbox_host_track_idx;
+         ALTER TABLE companion_outbox DROP COLUMN remote_track_id;",
+    )
+    .expect("undo migration 33");
+    raw.pragma_update(None, "user_version", 32).expect("older");
+    32
 }
 
 #[test]
@@ -1091,7 +1080,13 @@ fn a_queued_edit_for_a_vibe_whose_id_was_reused_after_a_restore_lands_nowhere() 
     let dubs = made[0];
     let payload = assign_to_dubs(host.track, dubs);
     host.phones[0]
-        .enqueue_companion_op("assign-dubs", &host.host_id, "vibe_assign", &payload)
+        .enqueue_companion_op(
+            "assign-dubs",
+            &host.host_id,
+            "vibe_assign",
+            Some(host.track.0),
+            &payload,
+        )
         .expect("queue");
 
     host.restore_the_state_folder();
@@ -1202,7 +1197,13 @@ fn an_ordinary_phone_never_starts_a_new_catalog_epoch() {
     host.sync(0);
     let payload = assign_to_dubs(host.track, made[0]);
     host.phones[1]
-        .enqueue_companion_op("assign", &host.host_id, "vibe_assign", &payload)
+        .enqueue_companion_op(
+            "assign",
+            &host.host_id,
+            "vibe_assign",
+            Some(host.track.0),
+            &payload,
+        )
         .expect("queue");
     host.sync(1);
     host.sync(1);

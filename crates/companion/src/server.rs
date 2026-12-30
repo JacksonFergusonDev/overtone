@@ -358,23 +358,6 @@ async fn handle_pair(
             ),
         ));
     }
-    let redeem_path = state.config.library_path.clone();
-    let matched = tokio::task::spawn_blocking(move || -> Result<bool, String> {
-        let lib = Library::open(&redeem_path).map_err(|e| e.to_string())?;
-        lib.redeem_companion_pairing(&req_code, now_millis(), MAX_PAIRING_ATTEMPTS)
-            .map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-
-    if !matched {
-        return Err((
-            StatusCode::UNAUTHORIZED,
-            "invalid or expired pairing code".to_string(),
-        ));
-    }
-
     let device_name = req.device_name.trim().to_string();
     let device_name = if device_name.is_empty() {
         "Android Companion".to_string()
@@ -385,30 +368,43 @@ async fn handle_pair(
     let token = generate_token();
     let token_hash = hash_token(&token);
     let lib_path = state.config.library_path.clone();
-
     let previous_hash = req.previous_token.as_deref().map(hash_token);
     let device_id_clone = device_id.clone();
-    tokio::task::spawn_blocking(move || -> Result<(), String> {
+
+    let paired = tokio::task::spawn_blocking(move || -> Result<bool, String> {
         let lib = Library::open(&lib_path).map_err(|e| e.to_string())?;
-        let old = match previous_hash {
-            Some(hash) => lib
-                .find_active_companion_device_by_token_hash(&hash)
-                .map_err(|e| e.to_string())?,
-            None => None,
-        };
-        // A phone that pairs again keeps the name it was given first.
-        let name = old.as_ref().map_or(&device_name, |device| &device.name);
-        lib.insert_companion_device(&device_id_clone, name, &token_hash)
-            .map_err(|e| e.to_string())?;
-        if let Some(old) = old {
-            lib.revoke_companion_device(&old.device_id)
-                .map_err(|e| e.to_string())?;
-        }
-        Ok(())
+        lib.transaction(|lib| {
+            let matched =
+                lib.redeem_companion_pairing(&req_code, now_millis(), MAX_PAIRING_ATTEMPTS)?;
+            if !matched {
+                // Return Ok(false) so the transaction commits the incremented
+                // failed-attempt count (or deletion of an expired/exhausted code).
+                return Ok::<_, overtone_library::LibraryError>(false);
+            }
+            let old = match previous_hash {
+                Some(hash) => lib.find_active_companion_device_by_token_hash(&hash)?,
+                None => None,
+            };
+            // A phone that pairs again keeps the name it was given first.
+            let name = old.as_ref().map_or(&device_name, |device| &device.name);
+            lib.insert_companion_device(&device_id_clone, name, &token_hash)?;
+            if let Some(old) = old {
+                lib.revoke_companion_device(&old.device_id)?;
+            }
+            Ok(true)
+        })
+        .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    if !paired {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            "invalid or expired pairing code".to_string(),
+        ));
+    }
 
     Ok(Json(PairResponse {
         host_id: state.config.host_id.clone(),
@@ -689,6 +685,43 @@ fn gzip(bytes: &[u8]) -> Bytes {
     encoder.finish().unwrap_or_default().into()
 }
 
+struct PreparedAudio {
+    path: PathBuf,
+    format: Option<AudioFormat>,
+    sample_rate_hz: Option<u32>,
+    audio_hash: Option<String>,
+    track_id: i64,
+    file_size: u64,
+    modified_at: overtone_model::UnixMillis,
+}
+
+impl PreparedAudio {
+    fn as_source(&self) -> AudioSource<'_> {
+        AudioSource {
+            path: &self.path,
+            format: self.format,
+            sample_rate_hz: self.sample_rate_hz,
+            audio_hash: self.audio_hash.as_deref(),
+            track_id: self.track_id,
+            file_size: self.file_size,
+            modified_at: self.modified_at,
+        }
+    }
+}
+
+enum AudioResolution {
+    Ready(PathBuf, &'static str),
+    NeedsTranscode(PreparedAudio),
+}
+
+fn map_audio_error(err: &CompanionError) -> (StatusCode, String) {
+    let status = match err {
+        CompanionError::SourceChanging(_) => StatusCode::SERVICE_UNAVAILABLE,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    (status, err.to_string())
+}
+
 async fn handle_audio(
     State(state): State<ServerState>,
     headers: HeaderMap,
@@ -700,15 +733,14 @@ async fn handle_audio(
         dir: state.config.transcode_cache_dir.clone(),
         limit_bytes: state.config.transcode_cache_limit_bytes,
     };
-    let permits = Arc::clone(&state.transcode_permits);
-    let runtime = tokio::runtime::Handle::current();
     let range_header = headers
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
         .map(ToOwned::to_owned);
     let if_range = headers.get(header::IF_RANGE).cloned();
 
-    let (file_path, content_type) = tokio::task::spawn_blocking(move || {
+    let cache_for_prepare = cache.clone();
+    let resolution = tokio::task::spawn_blocking(move || {
         let lib = Library::open(&lib_path)
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
         let _device_id = authenticate_request(&lib, &headers)?;
@@ -731,38 +763,58 @@ async fn handle_audio(
             file_size: track.file_size,
             modified_at: track.modified_at,
         };
-        let refuse = |err: CompanionError| {
-            let status = match err {
-                CompanionError::SourceChanging(_) => StatusCode::SERVICE_UNAVAILABLE,
-                _ => StatusCode::INTERNAL_SERVER_ERROR,
-            };
-            (status, err.to_string())
-        };
         // A transcode kept from the scanned audio is still that audio.
-        let audio = if needs_transcode(&audio, query.quality, &cache) {
-            audio.on_disk().map_err(refuse)?
+        let audio = if needs_transcode(&audio, query.quality, &cache_for_prepare) {
+            audio.on_disk().map_err(|err| map_audio_error(&err))?
         } else {
             audio
         };
-        // Hold a permit while ffmpeg runs, so a burst of first-time requests
-        // on a small machine queues instead of starting one encode each.
-        // `resolve_audio_file` checks the cache again, so a request that waited
-        // behind an encode of the same track reuses it.
-        let _permit = if needs_transcode(&audio, query.quality, &cache) {
-            // Closed means the server is stopping: don't start an encode then.
-            Some(runtime.block_on(permits.acquire()).map_err(|_| {
-                (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "the server is stopping".to_owned(),
-                )
-            })?)
+        if needs_transcode(&audio, query.quality, &cache_for_prepare) {
+            Ok(AudioResolution::NeedsTranscode(PreparedAudio {
+                path: audio.path.to_path_buf(),
+                format: audio.format,
+                sample_rate_hz: audio.sample_rate_hz,
+                audio_hash: audio.audio_hash.map(ToOwned::to_owned),
+                track_id: audio.track_id,
+                file_size: audio.file_size,
+                modified_at: audio.modified_at,
+            }))
         } else {
-            None
-        };
-        resolve_audio_file(&audio, query.quality, &cache).map_err(refuse)
+            let (path, mime) = resolve_audio_file(&audio, query.quality, &cache_for_prepare)
+                .map_err(|err| map_audio_error(&err))?;
+            Ok(AudioResolution::Ready(path, mime))
+        }
     })
     .await
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+
+    let (file_path, content_type) = match resolution {
+        AudioResolution::Ready(path, mime) => (path, mime),
+        AudioResolution::NeedsTranscode(prepared) => {
+            // Acquire the transcode permit asynchronously before entering
+            // `spawn_blocking`, so blocking pool threads are never pinned
+            // waiting on permits. Closed means the server is stopping.
+            let permit = Arc::clone(&state.transcode_permits)
+                .acquire_owned()
+                .await
+                .map_err(|_| {
+                    (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "the server is stopping".to_owned(),
+                    )
+                })?;
+            // Hold `permit` inside `spawn_blocking` while ffmpeg runs.
+            // `resolve_audio_file` checks the cache again, so a request that
+            // waited behind an encode of the same track reuses it.
+            tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                resolve_audio_file(&prepared.as_source(), query.quality, &cache)
+                    .map_err(|err| map_audio_error(&err))
+            })
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??
+        }
+    };
 
     let mut file = tokio::fs::File::open(&file_path)
         .await

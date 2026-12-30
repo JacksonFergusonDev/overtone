@@ -344,8 +344,8 @@ impl Library {
         host_id: &str,
     ) -> Result<std::collections::HashSet<i64>, LibraryError> {
         let mut stmt = self.conn.prepare(
-            "SELECT DISTINCT json_extract(payload, '$.remote_track_id') FROM companion_outbox \
-             WHERE host_id = ?1 AND json_extract(payload, '$.remote_track_id') IS NOT NULL",
+            "SELECT DISTINCT remote_track_id FROM companion_outbox \
+             WHERE host_id = ?1 AND remote_track_id IS NOT NULL",
         )?;
         let rows = stmt.query_map([host_id], |row| row.get::<_, i64>(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -565,10 +565,7 @@ impl Library {
         now: UnixMillis,
         max_attempts: u32,
     ) -> Result<bool, LibraryError> {
-        let tx = rusqlite::Transaction::new_unchecked(
-            &self.conn,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
+        let tx = self.write_tx()?;
         let session: Option<(String, UnixMillis, u32)> = tx
             .query_row(
                 "SELECT code, expires_at, failed_attempts FROM companion_pairing WHERE id = 1",
@@ -1002,17 +999,19 @@ impl Library {
         op_id: &str,
         host_id: &str,
         kind: &str,
+        remote_track_id: Option<i64>,
         payload: &str,
     ) -> Result<i64, LibraryError> {
         let steady = SteadyTime::now();
         self.conn.execute(
             "INSERT INTO companion_outbox \
-             (op_id, host_id, kind, payload, created_at, boot_id, since_boot_ms) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+             (op_id, host_id, kind, remote_track_id, payload, created_at, boot_id, since_boot_ms) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 op_id,
                 host_id,
                 kind,
+                remote_track_id,
                 payload,
                 now_millis(),
                 steady.as_ref().map(|time| &time.boot_id),
@@ -1030,14 +1029,15 @@ impl Library {
         op_id: &str,
         host_id: &str,
         kind: &str,
+        remote_track_id: Option<i64>,
         payload: &str,
         created_at: i64,
     ) -> Result<i64, LibraryError> {
         self.conn.execute(
             "INSERT INTO companion_outbox \
-             (op_id, host_id, kind, payload, created_at, boot_id, since_boot_ms) \
-             VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL)",
-            params![op_id, host_id, kind, payload, created_at],
+             (op_id, host_id, kind, remote_track_id, payload, created_at, boot_id, since_boot_ms) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, NULL)",
+            params![op_id, host_id, kind, remote_track_id, payload, created_at],
         )?;
         Ok(self.conn.last_insert_rowid())
     }
@@ -1215,15 +1215,21 @@ mod tests {
         assert_eq!(candidates[0].track_id, t2);
 
         // Outbox + applied ops dedup.
-        lib.enqueue_companion_op("op-1", "host-1", "set_review", "{}")
+        lib.enqueue_companion_op("op-1", "host-1", "set_review", Some(10), "{}")
             .expect("enqueue");
-        assert_eq!(lib.companion_outbox_count("host-1").expect("count"), 1);
+        lib.enqueue_companion_op("op-2", "host-1", "vibe_create", None, "{}")
+            .expect("enqueue global");
+        assert_eq!(lib.companion_outbox_count("host-1").expect("count"), 2);
+        assert_eq!(
+            lib.companion_pending_track_ids("host-1").expect("pending"),
+            HashSet::from([10])
+        );
         let ops = lib.list_companion_outbox("host-1").expect("list");
         assert_eq!(ops[0].op_id, "op-1");
         assert_eq!(
-            lib.delete_companion_outbox_ops(&["op-1".to_string()])
+            lib.delete_companion_outbox_ops(&["op-1".to_string(), "op-2".to_string()])
                 .expect("delete"),
-            1
+            2
         );
         assert!(!lib.has_applied_companion_op("op-1").expect("not applied"));
         lib.record_applied_companion_op("op-1", "dev-1")

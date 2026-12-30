@@ -208,7 +208,7 @@ pub fn set_track_field(
         library.transaction(|library| {
             let updated = library.set_user_field(track_id, field, value.as_deref())?;
             let op_value = updated.value.clone();
-            super::companion::record_track_op(library, track_id, |remote_track_id| {
+            overtone_companion::outbox::record_track_op(library, track_id, |remote_track_id| {
                 overtone_companion::CompanionOp::SetFieldOverride {
                     remote_track_id,
                     field,
@@ -230,7 +230,7 @@ pub fn reset_track_field(
     state.with_library(|library| {
         library.transaction(|library| {
             library.clear_field_override(track_id, field)?;
-            super::companion::record_track_op(library, track_id, |remote_track_id| {
+            overtone_companion::outbox::record_track_op(library, track_id, |remote_track_id| {
                 overtone_companion::CompanionOp::ClearFieldOverride {
                     remote_track_id,
                     field,
@@ -267,13 +267,15 @@ pub fn accept(
             let suggestion = library.suggestion(suggestion_id)?;
             let updated = library.accept_suggestion(suggestion_id, replace)?;
             // The desktop doesn't have this suggestion, so it gets the value.
-            super::companion::record_track_op(library, suggestion.track_id, |remote_track_id| {
-                overtone_companion::CompanionOp::SetFieldOverride {
+            overtone_companion::outbox::record_track_op(
+                library,
+                suggestion.track_id,
+                |remote_track_id| overtone_companion::CompanionOp::SetFieldOverride {
                     remote_track_id,
                     field: suggestion.field,
                     value: updated.value.clone(),
-                }
-            })?;
+                },
+            )?;
             Ok(updated)
         })
     })
