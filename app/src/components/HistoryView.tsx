@@ -23,7 +23,6 @@ import { HistoryData } from "./HistoryData";
 import { HistoryExplore } from "./HistoryExplore";
 import { HistoryOverview } from "./HistoryOverview";
 import { KeptPanels, ShownContext } from "./HistoryPanels";
-import "../history.css";
 
 const LEVELS: Record<HistoryLevel, string> = {
   overview: "Overview",
@@ -109,7 +108,7 @@ function Filters() {
   return (
     <div className="history-filters">
       <select
-        className="qd-select"
+        className="ui-select"
         aria-label="Period"
         value={filter.period}
         onChange={(event) =>
@@ -139,7 +138,7 @@ function Filters() {
         </>
       )}
       <select
-        className="qd-select"
+        className="ui-select"
         aria-label="Sets to count"
         value={filter.sets}
         onChange={(event) =>

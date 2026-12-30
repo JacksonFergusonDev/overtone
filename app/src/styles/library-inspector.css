@@ -1,0 +1,946 @@
+/* Track table */
+
+.table {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+
+/* Intro and Outro, once Music Understanding has mapped tracks. */
+.table.with-music {
+  --music-cols: 44px 44px;
+}
+
+.table.with-plays {
+  --plays-cols: 52px;
+}
+
+.col-intro,
+.col-outro,
+.col-plays {
+  text-align: right;
+}
+
+.table:focus-visible {
+  outline-offset: -2px;
+}
+
+/* The focused row already shows where you are. */
+.table:focus-visible[aria-activedescendant] {
+  outline: none;
+}
+
+/* BPM and Time are right-aligned, so the columns after them need a gap. */
+.table .col-key,
+.table .col-quality {
+  padding-left: 8px;
+}
+
+.track-grid {
+  display: grid;
+  grid-template-columns: var(--cols) var(--music-cols,) var(--plays-cols,);
+  align-items: center;
+  column-gap: 8px;
+  padding: 0 12px 0 8px;
+}
+
+.table-head,
+.table-body {
+  scrollbar-gutter: stable;
+}
+
+.table-head {
+  overflow: hidden;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.head-row {
+  height: 28px;
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.sort-button {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  max-width: 100%;
+}
+
+.sort-button:hover {
+  color: var(--text);
+}
+
+.sort-arrow {
+  font-size: 8px;
+}
+
+.table-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overflow-x: hidden;
+  contain: strict;
+}
+
+.table-spacer {
+  position: relative;
+  width: 100%;
+}
+
+.row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: var(--row-h);
+  cursor: default;
+  user-select: none;
+  border-bottom: 1px solid rgba(var(--line-rgb), 0.5);
+}
+
+.row:hover {
+  background: rgba(var(--raised-rgb), 0.6);
+}
+
+.row.selected {
+  background: var(--selected);
+}
+
+.table:focus-within .row.focused {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.row.focused {
+  box-shadow: inset 2px 0 0 var(--line-strong);
+}
+
+.row.missing {
+  color: var(--muted);
+}
+
+.row.missing .col-title {
+  text-decoration: line-through;
+  text-decoration-color: rgba(154, 168, 188, 0.6);
+}
+
+.row.playing .col-title {
+  color: var(--accent);
+}
+
+/* The phone layout shows the artist under the title. */
+.row-subtitle {
+  display: none;
+}
+
+.filter-chips {
+  display: contents;
+}
+
+/* Shared by the phone's vibes drawer and menus. */
+.sheet-backdrop {
+  display: none;
+}
+
+.sheet-handle {
+  display: none;
+}
+
+.cell {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.cell.num {
+  text-align: right;
+}
+
+/* Another source has a different key or BPM; the hover text says which. */
+.cell.disagrees {
+  text-decoration: underline dotted var(--warn);
+  text-underline-offset: 3px;
+}
+
+.col-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.icon-missing {
+  color: var(--warn);
+}
+
+.icon-playing {
+  color: var(--accent);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  padding: 1px 8px 1px 6px;
+  border-radius: 10px;
+  background: var(--raised);
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.badge-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.badge-review {
+  color: var(--muted);
+}
+
+.verdict-pass {
+  color: var(--ok);
+}
+.verdict-warning {
+  color: var(--warn);
+}
+.verdict-suspect {
+  color: var(--danger);
+}
+.verdict-inconclusive {
+  color: var(--info);
+}
+.verdict-unchecked {
+  color: var(--muted);
+}
+
+.badge.verdict-pass {
+  background: var(--ok-soft);
+}
+.badge.verdict-warning {
+  background: var(--warn-soft);
+}
+.badge.verdict-suspect {
+  background: var(--danger-soft);
+}
+
+.badge.review-verified_ok,
+.badge.review-replace_wanted {
+  opacity: 0.85;
+}
+
+.verdict-chip[aria-pressed="false"] {
+  color: var(--muted);
+}
+
+.pills {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  /* Fade pills that run past the cell instead of cutting them off. */
+  mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
+}
+
+.pill {
+  flex-shrink: 0;
+}
+
+.pill {
+  font-size: 11px;
+  padding: 0 7px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: #bae6fd;
+  white-space: nowrap;
+  line-height: 18px;
+}
+
+/* Inspector */
+
+.inspector {
+  grid-area: inspector;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.inspector-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 12px 4px 16px;
+}
+
+.inspector-header h2 {
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.inspector-body {
+  padding: 4px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.inspector-body p {
+  margin: 0;
+}
+
+.inspector-title {
+  font-size: 15px;
+}
+
+.inspector-unchecked {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  margin: 0;
+}
+
+.facts dt {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.facts dd {
+  margin: 0;
+}
+
+/* The trained model's opinion needs the width for its codec and bitrate. */
+.facts .fact-wide {
+  grid-column: 1 / -1;
+}
+
+/* A check that disagrees with the other: the reason explains which won. */
+.facts .fact-disagree dt {
+  color: var(--warn);
+}
+
+.reason {
+  color: var(--text);
+  background: var(--panel-2);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+}
+
+.review-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.review-actions .review-verified_ok[aria-pressed="true"] {
+  background: var(--ok-soft);
+  border-color: var(--ok);
+}
+
+.review-actions .review-replace_wanted[aria-pressed="true"] {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+}
+
+.spectrogram-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.spectrogram {
+  margin: 0;
+  padding-top: 6px;
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr) 56px;
+  column-gap: 6px;
+}
+
+.spectrogram-frame {
+  position: relative;
+  aspect-ratio: 5 / 4;
+  background: #000;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.spectrogram-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  display: block;
+}
+
+.spectrogram-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  padding: 12px;
+  text-align: center;
+}
+
+.freq-axis {
+  position: relative;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.freq-tick {
+  position: absolute;
+  right: 0;
+  padding-right: 7px;
+  transform: translateY(50%);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.freq-tick::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 50%;
+  width: 4px;
+  border-top: 1px solid var(--muted);
+}
+
+.time-axis {
+  grid-column: 2;
+  position: relative;
+  height: 18px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.time-tick {
+  position: absolute;
+  top: 0;
+  padding-top: 7px;
+  transform: translateX(-50%);
+  font-variant-numeric: tabular-nums;
+}
+
+.time-tick::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  height: 4px;
+  border-left: 1px solid var(--muted);
+}
+
+.level-scale {
+  display: flex;
+  gap: 4px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.level-bar {
+  flex: none;
+  width: 8px;
+  border-radius: 2px;
+}
+
+.level-ticks {
+  position: relative;
+  flex: 1;
+}
+
+.level-tick {
+  position: absolute;
+  left: 0;
+  transform: translateY(-50%);
+  /* Wide enough that the tick doesn't read as a second minus sign. */
+  padding-left: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.level-tick::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 4px;
+  border-top: 1px solid var(--muted);
+}
+
+.cutoff-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px dashed var(--warn);
+}
+
+.cutoff-label {
+  position: absolute;
+  right: 4px;
+  bottom: 2px;
+  font-size: 11px;
+  color: var(--warn);
+  background: rgba(0, 0, 0, 0.6);
+  padding: 0 4px;
+  border-radius: 3px;
+}
+
+.cutoff-label.below {
+  top: 2px;
+  bottom: auto;
+}
+
+/* Queue */
+
+.queue-button {
+  position: relative;
+}
+
+.queue-badge {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent-strong);
+  color: #0f172a;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+}
+
+.queue-panel {
+  overflow: hidden;
+}
+
+.queue-empty {
+  margin: 0;
+  padding: 8px 16px 12px;
+}
+
+.queue-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  outline: none;
+}
+
+.queue-spacer {
+  position: relative;
+}
+
+.queue-spacer ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.queue-heading,
+.queue-row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+}
+
+.queue-heading {
+  height: 36px;
+  margin: 0;
+  padding: 14px 16px 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.queue-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px 0 4px;
+}
+
+.queue-row:hover,
+.queue-row:focus-within {
+  background: var(--raised);
+}
+
+/* The others slide aside for the row being dragged, which follows at once. */
+.queue-spacer.reordering :is(.queue-row, .queue-heading) {
+  transition: transform 120ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .queue-spacer.reordering :is(.queue-row, .queue-heading) {
+    transition: none;
+  }
+}
+
+.queue-spacer.reordering .queue-row.dragging {
+  z-index: 1;
+  background: var(--raised);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  transition: none;
+}
+
+.queue-grip {
+  width: 24px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.queue-row.dragging .queue-grip {
+  cursor: grabbing;
+}
+
+.queue-track {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+
+.queue-title,
+.queue-artist {
+  width: 100%;
+}
+
+.queue-artist,
+.queue-time {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.queue-time {
+  flex: none;
+  padding: 0 4px;
+}
+
+/* A narrower table hides low-priority columns. It goes by its own width, not
+   the window's, because the inspector and the queue take space beside it. The
+   phone layout has columns of its own. */
+@media (min-width: 721px) {
+  .table {
+    container: tracks / inline-size;
+  }
+
+  @container tracks (max-width: 959px) {
+    .table > * {
+      --cols: 28px minmax(130px, 2fr) minmax(90px, 1.3fr) 52px 44px 88px 118px
+        minmax(90px, 1.1fr);
+    }
+    .table .col-time {
+      display: none;
+    }
+  }
+
+  @container tracks (max-width: 829px) {
+    .table > * {
+      --cols: 28px minmax(120px, 2fr) minmax(80px, 1.2fr) 48px 44px 118px
+        minmax(80px, 1fr);
+      --music-cols: ;
+    }
+    .table .col-format,
+    .table .col-intro,
+    .table .col-outro {
+      display: none;
+    }
+  }
+
+  @container tracks (max-width: 599px) {
+    .table > * {
+      --cols: 28px minmax(120px, 2fr) minmax(80px, 1.2fr) 48px 44px 118px;
+    }
+    .table .col-vibes {
+      display: none;
+    }
+  }
+}
+
+/* Smaller windows float the inspector. */
+
+@media (max-width: 1100px) {
+  :root {
+    --sidebar-w: 190px;
+  }
+  .app.with-inspector {
+    grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+    grid-template-areas:
+      "sidebar main"
+      "player player"
+      "status status";
+  }
+  .inspector {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 90px;
+    width: min(var(--inspector-w), 60vw);
+    z-index: 20;
+    box-shadow: -12px 0 32px rgba(0, 0, 0, 0.45);
+  }
+}
+
+/* Track details in the inspector: sound, metadata sources, suggestions, files. */
+.btn-small {
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.link-button {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.link-button:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.link-button:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.track-details {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
+.arrangement-strip {
+  display: flex;
+  gap: 1px;
+  height: 8px;
+  margin: 2px 0 8px;
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.arrangement-run {
+  flex-basis: 0;
+  min-width: 2px;
+  opacity: 0.85;
+}
+
+.details-section h4 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.details-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.import-findings {
+  list-style: none;
+  margin: 4px 0 8px;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.details-actions select,
+.field-edit input {
+  min-width: 0;
+  background: var(--raised);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  padding: 2px 6px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.fields {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.field-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+}
+
+.field-row dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.field-row dd {
+  margin: 0;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.field-value {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.field-edit {
+  display: flex;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.field-edit input {
+  flex: 1;
+}
+
+.source-pill {
+  flex: none;
+  font-size: 10px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  color: var(--muted);
+}
+
+.source-user {
+  color: var(--ok);
+  border-color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.source-lookup {
+  color: var(--info);
+  border-color: var(--info);
+}
+
+.unwritten-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  align-self: center;
+}
+
+.suggestions {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.suggestion {
+  background: var(--panel-2);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.suggestion-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.settings-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  max-width: 520px;
+}
+
+.settings-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.settings-form input {
+  background: var(--raised);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  padding: 4px 8px;
+  font: inherit;
+}
+
+.settings-form .btn {
+  justify-self: start;
+}
+
+.chip-count {
+  margin-left: 4px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}

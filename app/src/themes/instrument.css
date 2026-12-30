@@ -31,6 +31,12 @@
   --grid: rgba(37, 52, 60, 0.32);
   --radius: 4px;
   --font: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-heading: var(--font);
+  --heading-weight: 500;
+  --heading-tracking: -0.02em;
+  --font-label: var(--mono);
+  --label-transform: uppercase;
+  --label-tracking: 0.08em;
   --label-font: var(--mono);
 }
 
@@ -262,7 +268,7 @@
 
 :where(:root[data-theme="instrument"])
   .chip.qd-vocal-duck-btn[aria-pressed="true"] {
-  border-color: #38bdf8;
+  border-color: var(--deck-b);
 }
 
 :where(:root[data-theme="instrument"]) .chip[aria-pressed="true"],
@@ -279,6 +285,7 @@
 
 :where(:root[data-theme="instrument"]) .search input,
 :where(:root[data-theme="instrument"]) .palette-input,
+:where(:root[data-theme="instrument"]) .ui-select,
 :where(:root[data-theme="instrument"]) .qd-select,
 :where(:root[data-theme="instrument"]) .visualizer-bar-select {
   font-family: var(--mono);
