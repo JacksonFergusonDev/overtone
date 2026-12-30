@@ -50,6 +50,9 @@ jobs:
         uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
         with:
           key: ${{ matrix.target }}
+          # Tools use taiki-e/install-action rather than cargo install, so drop
+          # obsolete .crate files and unpacked registry sources when saving.
+          cache-all-crates: 'false'
 
       - name: Install Linux system libraries
         if: runner.os == 'Linux'
