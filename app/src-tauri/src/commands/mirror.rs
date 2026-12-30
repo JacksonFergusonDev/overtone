@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use overtone_companion::mirror::{
-    MirrorPlan, MirrorProgress, ServerMirrorReport, check_mirror_folder, disk_free_space,
-    fetch_and_plan, plan_fits, prepare_pass, run_mirror,
+    MirrorPlan, MirrorProgress, MirrorRunContext, ServerMirrorReport, check_mirror_folder,
+    disk_free_space, fetch_and_plan, plan_fits, prepare_pass, run_mirror,
 };
 use overtone_companion::{CompanionClient, CompanionError, PairRequest};
 use overtone_core::CoreError;
@@ -349,21 +349,21 @@ pub async fn mirror_run(
                     ))
                 })
         };
-        let report = run_mirror(
-            &library,
-            &client,
-            &catalog,
-            &config,
-            &plan,
-            ProtectedRoots::global(),
-            &disk_free_space,
-            &mut ingest,
-            &|progress| {
-                let _ = on_progress.send(progress.clone());
-            },
-            &guard.cancel_flag(),
-        )
-        .map_err(|err| server_error(&err))?;
+        let progress_cb = |progress: &MirrorProgress| {
+            let _ = on_progress.send(progress.clone());
+        };
+        let cancel_flag = guard.cancel_flag();
+        let ctx = MirrorRunContext {
+            lib: &library,
+            client: &client,
+            catalog: &catalog,
+            config: &config,
+            roots: ProtectedRoots::global(),
+            free_space: &disk_free_space,
+            on_progress: &progress_cb,
+            cancel: &cancel_flag,
+        };
+        let report = run_mirror(&ctx, &plan, &mut ingest).map_err(|err| server_error(&err))?;
         Ok(ServerMirrorReport {
             edits_sent: pass.edits_sent,
             edits_rejected: pass.edits_rejected,

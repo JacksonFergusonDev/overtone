@@ -241,7 +241,7 @@ fn planned_subfolders(folders: &TrackFolders) -> BTreeMap<String, HashSet<String
     subfolders
 }
 
-fn input_hash(value: &impl Serialize) -> Result<String, CoreError> {
+pub(super) fn input_hash(value: &impl Serialize) -> Result<String, CoreError> {
     let bytes = serde_json::to_vec(value).map_err(|err| refusal(err.to_string()))?;
     Ok(blake3::hash(&bytes).to_hex().to_string())
 }
