@@ -107,6 +107,9 @@ const YAMNET_MODEL: ModelSpec = ModelSpec {
     blake3: "4be85fafeb70c4c97e9f8075f463864ea26905f95e6aa2a924a64167a17b2c55",
 };
 
+/// Held while the activity models are checked and downloaded.
+pub(super) static ACTIVITY_MODELS: model_store::FamilyLock = model_store::FamilyLock::new();
+
 /// Verified paths to the five ONNX models used by [`analyze_activity`].
 #[derive(Debug, Clone)]
 pub struct ActivityModelPaths {
@@ -147,7 +150,7 @@ pub fn ensure_activity_models_with_progress(
     model_dir: &Path,
     on_download: &dyn Fn(usize, usize),
 ) -> Result<ActivityModelPaths, String> {
-    let _guard = model_store::lock();
+    let _guard = ACTIVITY_MODELS.lock();
     let root = std::env::var_os("OVERTONE_ACTIVITY_MODELS_DIR")
         .filter(|v| !v.is_empty())
         .map_or_else(|| model_dir.to_path_buf(), PathBuf::from);
