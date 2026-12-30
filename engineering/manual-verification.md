@@ -276,7 +276,7 @@ Known limit, nothing to check: the start time of a set played in another time zo
 - [ ] **B** While Serato plays on two decks, open **History** a few times. Serato doesn't stutter or complain, and after you quit Serato and reopen the page the new set appears by itself.
 - [ ] **B** Find out when Serato marks a track as played: load one and don't play it, play one for 5 seconds, and play one only in the headphones for over a minute. Then look at the three in **Data**, **Log**.
 - [ ] **A** Label a set **Ignored**: the numbers change, and it can be found again under **Ignored** in **Sets**.
-- [ ] **A** Turn on the Plays column in **Settings**, **Appearance**, and sort by it.
+- [ ] **A** Turn on the Plays column in **Settings**, **Appearance**, and sort by it. Partial check December 29, 2026 (macOS 27.2.1 arm64, bundled debug build fc1cb21): toggled the Appearance setting off and back on in the scratch profile, but All Tracks showed no Plays column or header to sort. This profile has no imported DJ play history; recheck with history present.
 - [ ] **A** Export a table as CSV and open it in Numbers: accents and commas in titles are right.
 
 ## Desktop app commands
