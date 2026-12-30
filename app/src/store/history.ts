@@ -11,7 +11,7 @@ import { save } from "../lib/fileDialog";
 import type { TrackId } from "../lib/types";
 import { DEFAULT_RULES, historyQuery, type Period } from "../lib/playHistory";
 import { notify, notifyError } from "./toasts";
-import { setView } from "./ui";
+import { setView, useUi } from "./ui";
 
 export type HistoryLevel = "overview" | "explore" | "data";
 export type ExploreTab =
@@ -110,6 +110,28 @@ let loadingPlayed: Promise<void> | null = null;
 /** Loads `played` once, for the Plays column and the track inspector. */
 export function ensurePlayed(): Promise<void> {
   return useHistory.getState().played ? Promise.resolve() : loadPlayed();
+}
+
+/**
+ * Loads `played` the first time a track is selected or inspected, so "Show Play
+ * History" knows which tracks have history without blocking startup on a long
+ * history database.
+ */
+export function subscribePlayedOnSelection(): () => void {
+  let asked = false;
+  const check = () => {
+    if (asked) return;
+    const ui = useUi.getState();
+    const hasSelection =
+      (ui.view === "inspect" && ui.inspectedTrackId !== null) ||
+      ((ui.view === "library" || ui.view === "review") &&
+        ui.tables[ui.view].selection.selected.size > 0);
+    if (!hasSelection) return;
+    asked = true;
+    void ensurePlayed();
+  };
+  check();
+  return useUi.subscribe(check);
 }
 
 function loadPlayed(): Promise<void> {

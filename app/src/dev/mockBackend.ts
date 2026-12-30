@@ -14,6 +14,7 @@ import type { SetAnalysis } from "../bindings/SetAnalysis";
 import { mockCollectionReview } from "./collectionMock";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { setBackend, type Backend } from "../lib/backend";
+import { installMockAssetResolvers } from "./mockAssets";
 import { mockKeyBpm } from "./keyBpm";
 import { createPlayHistoryMock } from "./playHistoryMock";
 import { createMetadataMock } from "./mockMetadata";
@@ -1323,6 +1324,7 @@ export function createMockBackend(): Backend {
       };
       return { ...mockPlayer, artwork: null };
     },
+    menuState: async () => undefined,
     openCredit: async (url) => {
       if (typeof window !== "undefined") {
         window.open(url, "_blank", "noopener,noreferrer");
@@ -2450,6 +2452,7 @@ export function createMockBackend(): Backend {
 }
 
 export function installMockBackend(): void {
+  installMockAssetResolvers();
   setBackend(createMockBackend());
   // Window metadata and plugin IPC, so native dialogs and Finder drops work.
   mockWindows("main");

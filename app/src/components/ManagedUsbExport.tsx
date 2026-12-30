@@ -14,7 +14,7 @@ import type {
   VibeId,
 } from "../lib/types";
 import { confirmAction } from "../store/confirm";
-import { runUsbExport } from "../store/details";
+import { runUsbExport } from "../store/jobRunners";
 import { useJobs } from "../store/jobs";
 import { notify, notifyError } from "../store/toasts";
 

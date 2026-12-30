@@ -1067,4 +1067,176 @@ mod tests {
             build_double_session(&in_a, &in_b, &req, Some(&cache_a)).expect("cached session");
         assert_eq!(plan2.drop_timeline_sec, plan.drop_timeline_sec);
     }
+
+    #[test]
+    fn quick_double_golden_parity() {
+        #[derive(serde::Deserialize)]
+        struct DeckVector {
+            fader: f32,
+            low: f32,
+            mid: f32,
+            high: f32,
+            filter: f32,
+            echo_send: f32,
+            reverb_send: f32,
+        }
+
+        #[derive(serde::Deserialize)]
+        struct TransitionVector {
+            preset: overtone_model::DoubleTransitionPreset,
+            progress: f32,
+            bar_rel: f32,
+            bar_sec: f32,
+            bass_owner: DeckSide,
+            solo: Option<DeckSide>,
+            a: DeckVector,
+            b: DeckVector,
+        }
+
+        #[derive(serde::Deserialize)]
+        struct CamelotVector {
+            a: String,
+            b: String,
+            compatible: bool,
+            same_key: bool,
+        }
+
+        #[derive(serde::Deserialize)]
+        struct FoldTempoVector {
+            bpm_a: f32,
+            bpm_b: f32,
+            folded_bpm: f32,
+            octave_factor: f32,
+            stretch_pct: f32,
+        }
+
+        #[derive(serde::Deserialize)]
+        struct ParityFixture {
+            presets: Vec<DoubleTransitionConfig>,
+            transitions: Vec<TransitionVector>,
+            camelot: Vec<CamelotVector>,
+            fold_tempo: Vec<FoldTempoVector>,
+        }
+
+        const EPS: f32 = 1e-5;
+        let assert_close = |actual: f32, expected: f32, label: &str| {
+            assert!(
+                (actual - expected).abs() < EPS,
+                "{label}: actual={actual} expected={expected} diff={}",
+                (actual - expected).abs()
+            );
+        };
+
+        let fixture: ParityFixture =
+            serde_json::from_str(include_str!("../../../app/src/lib/quickDoubleParity.json"))
+                .expect("parse quickDoubleParity.json");
+
+        assert_eq!(fixture.presets.len(), 6);
+        for expected in &fixture.presets {
+            let actual = DoubleTransitionConfig::for_preset(expected.preset);
+            assert_eq!(actual.preset, expected.preset);
+            assert_eq!(actual.anchor, expected.anchor);
+            assert_eq!(actual.curve, expected.curve);
+            assert_eq!(actual.echo_division, expected.echo_division);
+            assert_eq!(actual.vocal_ducking, expected.vocal_ducking);
+            assert_close(
+                actual.duration_bars,
+                expected.duration_bars,
+                "duration_bars",
+            );
+            assert_close(actual.filter_sweep, expected.filter_sweep, "filter_sweep");
+            assert_close(
+                actual.filter_resonance,
+                expected.filter_resonance,
+                "filter_resonance",
+            );
+            assert_close(actual.echo_wet, expected.echo_wet, "echo_wet");
+            assert_close(
+                actual.echo_feedback,
+                expected.echo_feedback,
+                "echo_feedback",
+            );
+            assert_close(actual.reverb_wet, expected.reverb_wet, "reverb_wet");
+            assert_close(actual.reverb_decay, expected.reverb_decay, "reverb_decay");
+        }
+
+        for vec in &fixture.transitions {
+            let cfg = DoubleTransitionConfig::for_preset(vec.preset);
+            let actual = overtone_audio::double::transition::evaluate_transition(
+                cfg,
+                vec.bar_rel,
+                vec.bar_sec,
+                vec.bass_owner,
+                vec.solo,
+                0.0,
+                0.0,
+            );
+            let tag = format!("{:?}@{}", vec.preset, vec.progress);
+            assert_close(actual.deck_a.fader, vec.a.fader, &format!("{tag}.a.fader"));
+            assert_close(actual.deck_a.low, vec.a.low, &format!("{tag}.a.low"));
+            assert_close(actual.deck_a.mid, vec.a.mid, &format!("{tag}.a.mid"));
+            assert_close(actual.deck_a.high, vec.a.high, &format!("{tag}.a.high"));
+            assert_close(
+                actual.deck_a.filter,
+                vec.a.filter,
+                &format!("{tag}.a.filter"),
+            );
+            assert_close(
+                actual.deck_a.echo_send,
+                vec.a.echo_send,
+                &format!("{tag}.a.echo_send"),
+            );
+            assert_close(
+                actual.deck_a.reverb_send,
+                vec.a.reverb_send,
+                &format!("{tag}.a.reverb_send"),
+            );
+            assert_close(actual.deck_b.fader, vec.b.fader, &format!("{tag}.b.fader"));
+            assert_close(actual.deck_b.low, vec.b.low, &format!("{tag}.b.low"));
+            assert_close(actual.deck_b.mid, vec.b.mid, &format!("{tag}.b.mid"));
+            assert_close(actual.deck_b.high, vec.b.high, &format!("{tag}.b.high"));
+            assert_close(
+                actual.deck_b.filter,
+                vec.b.filter,
+                &format!("{tag}.b.filter"),
+            );
+            assert_close(
+                actual.deck_b.echo_send,
+                vec.b.echo_send,
+                &format!("{tag}.b.echo_send"),
+            );
+            assert_close(
+                actual.deck_b.reverb_send,
+                vec.b.reverb_send,
+                &format!("{tag}.b.reverb_send"),
+            );
+        }
+
+        for vec in &fixture.camelot {
+            let key_a = overtone_model::MusicalKey::parse(&vec.a).expect("parse key a");
+            let key_b = overtone_model::MusicalKey::parse(&vec.b).expect("parse key b");
+            assert_eq!(
+                key_a.is_camelot_adjacent(key_b),
+                vec.compatible,
+                "{} vs {}",
+                vec.a,
+                vec.b
+            );
+            assert_eq!(
+                key_a == key_b,
+                vec.same_key,
+                "{} vs {} same_key",
+                vec.a,
+                vec.b
+            );
+        }
+
+        for vec in &fixture.fold_tempo {
+            let (folded, octave, stretch) = fold_tempo(vec.bpm_a, vec.bpm_b);
+            let tag = format!("fold_tempo({}, {})", vec.bpm_a, vec.bpm_b);
+            assert_close(folded, vec.folded_bpm, &format!("{tag}.folded_bpm"));
+            assert_close(octave, vec.octave_factor, &format!("{tag}.octave_factor"));
+            assert_close(stretch, vec.stretch_pct, &format!("{tag}.stretch_pct"));
+        }
+    }
 }

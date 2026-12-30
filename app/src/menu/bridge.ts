@@ -1,34 +1,14 @@
 /** Keeps the macOS menu bar in step with the app, and runs what it asks for. */
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useFileDialog } from "../lib/fileDialog";
+import { backend } from "../lib/backend";
 import { isMac } from "../lib/platform";
-import { selectedTrackIds } from "../store/actions";
-import { useApple } from "../store/apple";
-import { useCheck } from "../store/check";
-import { useDetails } from "../store/details";
-import { useDuplicates } from "../store/duplicates";
-import { ensurePlayed, useHistory } from "../store/history";
-import { useJobs } from "../store/jobs";
-import { useLibrary } from "../store/library";
-import { useMusicMaps } from "../store/musicMaps";
-import { usePlayer, type PlayerState } from "../store/player";
-import { useQueue } from "../store/queue";
-import { useQuickDouble, type QuickDoubleStore } from "../store/quickDouble";
-import { useSets } from "../store/sets";
 import {
-  COMMENT_TAGS,
-  REKORDBOX_TAGS,
-  REKORDBOX_XML,
-  SERATO,
-  TRAKTOR,
-} from "../store/syncPlans";
-import { useSyncRecovery } from "../store/syncRecovery";
-import { useTheme } from "../store/theme";
-import { useToasts } from "../store/toasts";
-import { useUi } from "../store/ui";
-import { useVisualizer } from "../store/visualizer";
-import { menuItems, runCommand, type ItemState } from "./commands";
+  menuItems,
+  runCommand,
+  subscribeMenuDependencies,
+  type ItemState,
+} from "./commands";
 import { subscribeViewCommands } from "./registry";
 
 /** The event with a chosen item's id. Also in `src-tauri/src/menu.rs`. */
@@ -42,23 +22,13 @@ export function hasMenuBar(): boolean {
   return isTauri() && isMac();
 }
 
-/** The clock moves several times a second and no item depends on it. */
-function onlyClockMoved<T extends PlayerState | QuickDoubleStore>(
-  state: T,
-  before: T,
-): boolean {
-  return (Object.keys(state) as (keyof T)[]).every(
-    (key) => key === "position" || state[key] === before[key],
-  );
-}
-
 let sent: Promise<unknown> = Promise.resolve();
 
 /** Sends a report once the one before it has arrived, so they stay in order. */
 function send(items: Record<string, ItemState>): Promise<boolean> {
   const sending = sent.then(async () => {
     try {
-      await invoke("menu_state", { items });
+      await backend.menuState(items);
       return true;
     } catch (error) {
       console.warn("Couldn't update the menu bar", error);
@@ -97,50 +67,10 @@ export function connectMenuBar(): () => void {
     }, SETTLE_MS);
   };
 
-  const stores = [
-    useApple,
-    useCheck,
-    useDetails,
-    useDuplicates,
-    useFileDialog,
-    useHistory,
-    useJobs,
-    useLibrary,
-    useMusicMaps,
-    useQueue,
-    useSets,
-    useSyncRecovery,
-    useTheme,
-    useToasts,
-    useUi,
-    useVisualizer,
-    SERATO.use,
-    REKORDBOX_XML.use,
-    REKORDBOX_TAGS.use,
-    TRAKTOR.use,
-    COMMENT_TAGS.use,
+  const stops = [
+    subscribeMenuDependencies(changed),
+    subscribeViewCommands(changed),
   ];
-  const stops = stores.map((store) => store.subscribe(changed));
-  stops.push(
-    usePlayer.subscribe((state, before) => {
-      if (!onlyClockMoved(state, before)) changed();
-    }),
-    useQuickDouble.subscribe((state, before) => {
-      if (!onlyClockMoved(state, before)) changed();
-    }),
-  );
-  stops.push(subscribeViewCommands(changed));
-
-  // Show Play History needs to know which tracks have one. Reading that takes
-  // a moment in a long history, so wait until a track is selected.
-  let askedPlayed = false;
-  stops.push(
-    useUi.subscribe(() => {
-      if (askedPlayed || selectedTrackIds().length === 0) return;
-      askedPlayed = true;
-      void ensurePlayed();
-    }),
-  );
 
   // Listen first: an item is off until its first report, so none can be
   // chosen before the page hears it.

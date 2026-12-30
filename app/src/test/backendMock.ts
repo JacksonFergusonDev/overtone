@@ -96,6 +96,7 @@ function createBackend(): Mocked<Backend> {
     setAddFolder: vi.fn(),
     setRemoveFolder: vi.fn(),
     openCredit: vi.fn(async () => undefined),
+    menuState: vi.fn(async () => undefined),
     setOpenLink: vi.fn(async () => undefined),
     setArtwork: vi.fn(async () => null),
     setAnalysis: vi.fn(),
