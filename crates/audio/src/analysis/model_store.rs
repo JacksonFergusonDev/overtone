@@ -1,5 +1,5 @@
 //! Shared verified model-artifact cache helpers (streaming BLAKE3 check,
-//! atomic download, and a single process-wide lock).
+//! atomic download, and the lock type each model family holds).
 
 use std::fs;
 use std::io::{Read, Write};
@@ -7,15 +7,22 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-/// Serializes model checks and downloads across analyzers so concurrent tasks
-/// never write the same artifact file at once.
-static MODEL_LOCK: Mutex<()> = Mutex::new(());
+/// Serializes checks and downloads of one family of models, so that concurrent
+/// tasks never write the same artifact file at once. Each family has its own
+/// lock, because one family's download can take minutes and must not hold up
+/// an analysis that needs only another's.
+pub(crate) struct FamilyLock(Mutex<()>);
 
-/// Acquires the process-wide model-artifact lock.
-pub(crate) fn lock() -> MutexGuard<'static, ()> {
-    MODEL_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+impl FamilyLock {
+    pub(crate) const fn new() -> Self {
+        Self(Mutex::new(()))
+    }
+
+    pub(crate) fn lock(&self) -> MutexGuard<'_, ()> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 /// Whether the file at `path` exists and matches `expected_blake3` (lowercase
