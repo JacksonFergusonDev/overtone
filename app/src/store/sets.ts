@@ -295,3 +295,24 @@ export function parseSetTracklist(
   }
   return [...chapters.values()].sort((a, b) => a.start_sec - b.start_sec);
 }
+
+/**
+ * Refreshes the sets catalog immediately, on window focus/visibility changes,
+ * and every 15 seconds while at least one folder is configured.
+ */
+export function subscribeSetsPolling(): () => void {
+  const refresh = () => {
+    if (!document.hidden) void refreshSets();
+  };
+  refresh();
+  window.addEventListener("focus", refresh);
+  document.addEventListener("visibilitychange", refresh);
+  const timer = window.setInterval(() => {
+    if (useSets.getState().catalog?.folders.length) refresh();
+  }, 15_000);
+  return () => {
+    window.removeEventListener("focus", refresh);
+    document.removeEventListener("visibilitychange", refresh);
+    window.clearInterval(timer);
+  };
+}

@@ -12,7 +12,9 @@ import {
 import {
   importHistory,
   openHistory,
+  openHistoryDataTab,
   setHistoryFilter,
+  setHistoryLevel,
   useHistory,
   type HistoryLevel,
 } from "../store/history";
@@ -196,9 +198,7 @@ function Problems() {
         <button
           type="button"
           className="link-button"
-          onClick={() =>
-            useHistory.setState({ level: "data", dataTab: "rules" })
-          }
+          onClick={() => openHistoryDataTab("rules")}
         >
           See where history comes from
         </button>
@@ -252,7 +252,7 @@ export function HistoryView() {
               label="Level of detail"
               names={LEVELS}
               current={level}
-              onSelect={(next) => useHistory.setState({ level: next })}
+              onSelect={setHistoryLevel}
             />
             <Filters />
           </>

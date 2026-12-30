@@ -122,6 +122,11 @@ export function trackDragOver(x: number, y: number): void {
   }
 }
 
+/** Clears the highlighted vibe target when a drag leaves the window. */
+export function clearDragOverVibe(): void {
+  useTrackDrag.setState({ overVibe: null });
+}
+
 /** Ends a track drag at Tauri's position: routes to vibe, Quick Double nav, or Quick Double deck. */
 export function dropTrackDrag(x: number, y: number): void {
   const { ids } = useTrackDrag.getState();

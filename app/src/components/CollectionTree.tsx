@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { CollectionFolder } from "../bindings/CollectionFolder";
 import type { CollectionRules } from "../bindings/CollectionRules";
 import type { FolderAction } from "../bindings/FolderAction";
-import { useUi } from "../store/ui";
+import { setTreeFullscreen, useUi } from "../store/ui";
 
 const labels = {
   skip: "Skip branch",
@@ -105,8 +105,8 @@ export function CollectionTree({
   if (fullscreen && !uncovered) setFullscreen(false);
   useLayoutEffect(() => {
     if (!fullscreen) return;
-    useUi.setState({ treeFullscreen: true });
-    return () => useUi.setState({ treeFullscreen: false });
+    setTreeFullscreen(true);
+    return () => setTreeFullscreen(false);
   }, [fullscreen]);
   useLayoutEffect(() => {
     const dialog = frame.current;

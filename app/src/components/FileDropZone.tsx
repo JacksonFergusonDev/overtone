@@ -8,7 +8,11 @@ import { goTo } from "../store/actions";
 import { isCheckDropPath, runCheck } from "../store/check";
 import { reloadTracks, useLibrary } from "../store/library";
 import { playTrack } from "../store/player";
-import { dropTrackDrag, trackDragOver, useTrackDrag } from "../store/trackDrag";
+import {
+  clearDragOverVibe,
+  dropTrackDrag,
+  trackDragOver,
+} from "../store/trackDrag";
 import { notify, notifyError } from "../store/toasts";
 import { useUi } from "../store/ui";
 import { CheckIcon } from "./icons";
@@ -51,7 +55,7 @@ export function FileDropZone() {
         }
       } else if (payload.type === "leave") {
         setHoverMode(null);
-        useTrackDrag.setState({ overVibe: null });
+        clearDragOverVibe();
       } else if (payload.type === "drop") {
         setHoverMode(null);
         if (!files) {
