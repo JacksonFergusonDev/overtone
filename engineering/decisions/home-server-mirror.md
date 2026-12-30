@@ -33,7 +33,6 @@ A phone's tracks are placeholders: a synthetic path (`companion://...`), audio f
 
 - Edits made on the server (by a phone, say) reach the Mac only when a track is first linked. A mirror does not pull them afterwards yet, so a Vibe a phone adds to a mirrored track later does not appear on the Mac. The ongoing pull needs the same time rules as the host side (the Mac is a client with real edits of its own), and was left for a follow-up.
 - Vibes and edits a track already had on the Mac when it was linked are not sent to the server. Only edits made afterwards are.
-- Edits made with `overtone-cli` are not sent. The hooks are in the app's commands, as they are for a phone.
 - **Stop mirroring** does not revoke the Mac on the server. Run `overtone-server devices revoke "Mac mirror"` there. **Reconnect** with a code does replace the old pairing.
 - A moved file is recognised by its audio hash. If the server's operator moves a file and changes its audio in the same step, the Mac sees a removed track and a new one, and downloads the new one.
 - If two server tracks have the same audio (a copy, not a move) and the original link is still live, the copy is a new server track and is downloaded as its own file.

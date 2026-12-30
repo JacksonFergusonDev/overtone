@@ -520,7 +520,7 @@ impl Grid {
         let pass_44 = self.mean(19_000.0, 21_200.0)?;
         let stop_44 = self.mean(25_000.0, 29_000.0)?;
         let pass_48 = self.mean(20_500.0, 23_200.0)?;
-        let stop_48 = self.mean(25_500.0, 29_000.0)?;
+        let stop_48 = self.mean(25_500.0, 29_500.0)?;
         let drop_44 = pass_44 - stop_44;
         let drop_48 = pass_48 - stop_48;
         // Also check a 20 kHz MP3/lossy cutoff upsampled to hi-res (where
