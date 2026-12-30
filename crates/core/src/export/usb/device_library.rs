@@ -19,6 +19,8 @@ use super::plan::{UsbAction, UsbEntry};
 use super::{UsbLayout, UsbProfile, UsbSelection, install};
 use crate::CoreError;
 use crate::players::{PlannedTrack, PlayerAction};
+#[cfg(feature = "dj-sync")]
+use crate::vibe_tree::{VibeTree, VibeTreeNode};
 
 #[cfg(feature = "dj-sync")]
 use overtone_sync_rekordbox::{
@@ -1125,6 +1127,20 @@ fn playlist_tree_fingerprint(
 }
 
 #[cfg(feature = "dj-sync")]
+fn to_pdb_playlist_node(node: VibeTreeNode<usize>) -> PdbPlaylistNode {
+    match node {
+        VibeTreeNode::Folder { name, children } => PdbPlaylistNode::Folder {
+            name,
+            children: children.into_iter().map(to_pdb_playlist_node).collect(),
+        },
+        VibeTreeNode::Playlist { name, tracks } => PdbPlaylistNode::Playlist {
+            name,
+            track_indices: tracks,
+        },
+    }
+}
+
+#[cfg(feature = "dj-sync")]
 fn build_playlists(
     library: &Library,
     plan: &DeviceLibraryPlan,
@@ -1139,23 +1155,28 @@ fn build_playlists(
 
     let mut nodes = Vec::new();
     if let Some(vibe_id) = plan.vibe_id {
-        let root = library.vibe(vibe_id)?;
-        let all_vibes: Vec<Vibe> = library
-            .vibes()?
-            .into_iter()
-            .filter(|v| v.id == root.id || (plan.recursive && root.path.is_ancestor_of(&v.path)))
-            .collect();
-        if let Some(node) = build_vibe_node(
-            library,
-            &root,
-            &all_vibes,
-            root.path.depth(),
-            plan.layout,
-            &by_track_and_folder,
-            &by_track,
-        )? {
-            nodes.push(node);
-        }
+        let root_depth = library.vibe(vibe_id)?.path.depth();
+        let tree = VibeTree::from_vibe_subtree(library, vibe_id, plan.recursive)?;
+        let projected = tree.project_playlists(|vibe_path, track_ids| {
+            let folder_key = if plan.layout == UsbLayout::VibeFolders {
+                vibe_path.map(|path| folded(&super::plan::track_folder(path, root_depth)))
+            } else {
+                None
+            };
+            let mut indices: Vec<usize> = track_ids
+                .iter()
+                .filter_map(|track_id| {
+                    folder_key
+                        .as_ref()
+                        .and_then(|f| by_track_and_folder.get(&(*track_id, f.clone())).copied())
+                        .or_else(|| by_track.get(track_id).copied())
+                })
+                .collect();
+            indices.sort_unstable();
+            indices.dedup();
+            indices
+        });
+        nodes.extend(projected.into_iter().map(to_pdb_playlist_node));
     }
 
     if !plan.direct_track_ids.is_empty() {
@@ -1175,79 +1196,4 @@ fn build_playlists(
     }
 
     Ok(nodes)
-}
-
-#[cfg(feature = "dj-sync")]
-fn build_vibe_node(
-    library: &Library,
-    vibe: &Vibe,
-    all_vibes: &[Vibe],
-    root_depth: usize,
-    layout: UsbLayout,
-    by_track_and_folder: &BTreeMap<(TrackId, String), usize>,
-    by_track: &BTreeMap<TrackId, usize>,
-) -> Result<Option<PdbPlaylistNode>, CoreError> {
-    let mut direct_children: Vec<&Vibe> = all_vibes
-        .iter()
-        .filter(|candidate| {
-            candidate.path.depth() == vibe.path.depth() + 1
-                && vibe.path.is_ancestor_of(&candidate.path)
-        })
-        .collect();
-    direct_children.sort_by_key(|a| a.path.name().to_lowercase());
-
-    let folder_key = if layout == UsbLayout::VibeFolders {
-        let folder = super::plan::track_folder(&vibe.path, root_depth);
-        Some(folded(&folder))
-    } else {
-        None
-    };
-
-    let mut own_indices: Vec<usize> = library
-        .tracks_in_vibe(vibe.id)?
-        .into_iter()
-        .filter_map(|track_id| {
-            folder_key
-                .as_ref()
-                .and_then(|f| by_track_and_folder.get(&(track_id, f.clone())).copied())
-                .or_else(|| by_track.get(&track_id).copied())
-        })
-        .collect();
-    own_indices.sort_unstable();
-    own_indices.dedup();
-
-    let mut child_nodes = Vec::new();
-    for child in direct_children {
-        if let Some(node) = build_vibe_node(
-            library,
-            child,
-            all_vibes,
-            root_depth,
-            layout,
-            by_track_and_folder,
-            by_track,
-        )? {
-            child_nodes.push(node);
-        }
-    }
-
-    if child_nodes.is_empty() {
-        return Ok(Some(PdbPlaylistNode::Playlist {
-            name: vibe.path.name().to_owned(),
-            track_indices: own_indices,
-        }));
-    }
-
-    let mut folder_children = Vec::with_capacity(child_nodes.len() + 1);
-    if !own_indices.is_empty() {
-        folder_children.push(PdbPlaylistNode::Playlist {
-            name: vibe.path.name().to_owned(),
-            track_indices: own_indices,
-        });
-    }
-    folder_children.extend(child_nodes);
-    Ok(Some(PdbPlaylistNode::Folder {
-        name: vibe.path.name().to_owned(),
-        children: folder_children,
-    }))
 }

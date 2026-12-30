@@ -5,7 +5,7 @@ use overtone_core::library::Library;
 use overtone_core::model::TrackId;
 use overtone_core::tags::{self, MirrorReport};
 
-use super::{find_vibe, parse_vibe, resolve_track};
+use super::resolve_track;
 use crate::output::Output;
 
 #[derive(Debug, Subcommand)]
@@ -79,17 +79,11 @@ fn select(
     selection: &Selection,
     with_snapshot: bool,
 ) -> Result<Vec<TrackId>, CoreError> {
+    if selection.tracks.is_empty() && !with_snapshot {
+        return tags::tracks_for_vibe(library, selection.vibe.as_deref());
+    }
     let mut ids: Vec<TrackId> = if selection.tracks.is_empty() {
-        if with_snapshot {
-            library.tracks_with_tag_snapshot(overtone_core::library::COMMENT_FIELD)?
-        } else {
-            library
-                .tracks()?
-                .into_iter()
-                .filter(|t| t.missing_since.is_none())
-                .map(|t| t.id)
-                .collect()
-        }
+        library.tracks_with_tag_snapshot(overtone_core::library::COMMENT_FIELD)?
     } else {
         selection
             .tracks
@@ -98,9 +92,7 @@ fn select(
             .collect::<Result<_, _>>()?
     };
     if let Some(name) = &selection.vibe {
-        let vibe = find_vibe(library, &parse_vibe(name)?)?;
-        let members = library.tracks_in_vibe(vibe.id)?;
-        ids.retain(|id| members.contains(id));
+        tags::filter_by_vibe(library, &mut ids, name)?;
     }
     Ok(ids)
 }

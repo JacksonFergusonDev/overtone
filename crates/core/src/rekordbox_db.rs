@@ -53,6 +53,7 @@ use ts_rs::TS;
 use crate::CoreError;
 use crate::dj_write::{ClosedCheck, SyncFolders, WriteKind, Writer, Written, ensure_app_closed};
 use crate::sync::{file_name, link_target};
+use crate::vibe_tree::VibeTree;
 
 /// Where Rekordbox 6 and 7 keep `master.db`, relative to the home folder.
 pub const MASTER_DB_RELATIVE: &str = "Library/Pioneer/rekordbox/master.db";
@@ -78,11 +79,17 @@ fn master_db_path(explicit: Option<&Path>) -> Result<PathBuf, CoreError> {
 /// One tag per vibe, named by its full path such as `Dubs/Deep`, holding
 /// the tracks assigned directly to that vibe that aren't missing.
 pub fn desired_tags(library: &Library) -> Result<Vec<DesiredTag>, CoreError> {
-    Ok(crate::sync::desired_crates(library)?
-        .into_iter()
-        .map(|desired| DesiredTag {
-            name: desired.segments.join("/"),
-            tracks: desired.tracks,
+    let tree = VibeTree::from_library(library)?;
+    Ok(tree
+        .flat_vibes()
+        .iter()
+        .map(|entry| DesiredTag {
+            name: entry.path.to_string(),
+            tracks: entry
+                .tracks
+                .iter()
+                .filter_map(|id| tree.track(*id).map(|track| PathBuf::from(&track.path)))
+                .collect(),
         })
         .collect())
 }

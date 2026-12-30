@@ -14,7 +14,7 @@ use overtone_core::fs::ProtectedRoots;
 use overtone_core::import_check::{self, RepairReport};
 use overtone_core::integrity::{self, IntegrityOptions, IntegrityProgress, IntegrityRunReport};
 use overtone_core::library::Library;
-use overtone_core::model::{AudioFormat, ImportCheck, TrackId};
+use overtone_core::model::{ImportCheck, TrackId};
 use overtone_core::players::{self, Player, PlayerExportPlan, PlayerProfile};
 use tauri::State;
 use tauri::ipc::Channel;
@@ -48,22 +48,6 @@ pub fn run_integrity(
     )?)
 }
 
-/// WAV and AIFF tracks that are present, for "convert everything".
-fn convertible_tracks(library: &Library) -> Result<Vec<TrackId>, CommandError> {
-    Ok(library
-        .tracks()?
-        .into_iter()
-        .filter(|t| {
-            t.missing_since.is_none()
-                && matches!(
-                    t.properties.format,
-                    Some(AudioFormat::Wav | AudioFormat::Aiff)
-                )
-        })
-        .map(|t| t.id)
-        .collect())
-}
-
 pub fn run_convert(
     library_path: &Path,
     track_ids: Option<Vec<TrackId>>,
@@ -74,7 +58,7 @@ pub fn run_convert(
     let library = Library::open(library_path).map_err(CoreError::from)?;
     let ids = match track_ids {
         Some(ids) => ids,
-        None => convertible_tracks(&library)?,
+        None => convert::convertible_track_ids(&library, None)?,
     };
     Ok(convert::convert_tracks(
         &library,

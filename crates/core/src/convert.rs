@@ -18,7 +18,7 @@ use overtone_audio::convert::{
 use overtone_ffmpeg::Ffmpeg;
 use overtone_fs::{FsError, ProtectedRoots};
 use overtone_library::Library;
-use overtone_model::{ConversionStatus, TrackId};
+use overtone_model::{AudioFormat, ConversionStatus, TrackId, VibeId};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -73,6 +73,26 @@ pub struct ConvertOptions {
     pub write: bool,
     pub threads: usize,
     pub cancel: Option<Arc<AtomicBool>>,
+}
+
+/// Present WAV and AIFF tracks in `library`, optionally narrowed to `vibe`.
+pub fn convertible_track_ids(
+    library: &Library,
+    vibe: Option<VibeId>,
+) -> Result<Vec<TrackId>, CoreError> {
+    Ok(library
+        .tracks()?
+        .into_iter()
+        .filter(|track| {
+            track.missing_since.is_none()
+                && matches!(
+                    track.properties.format,
+                    Some(AudioFormat::Wav | AudioFormat::Aiff)
+                )
+                && vibe.is_none_or(|vibe_id| track.vibes.contains(&vibe_id))
+        })
+        .map(|track| track.id)
+        .collect())
 }
 
 struct Job {
@@ -487,5 +507,43 @@ mod tests {
         assert!(reason.contains("couldn't record"), "{reason}");
         assert!(!output.exists());
         assert!(source.exists());
+    }
+
+    #[test]
+    fn convertible_track_ids_filters_pcm_present_and_optional_vibe() {
+        let library = Library::open_in_memory().expect("open");
+        let add_fmt = |path: &str, format: Option<AudioFormat>| {
+            library
+                .upsert_scanned(&overtone_library::ScannedTrack {
+                    path: path.to_owned(),
+                    properties: overtone_model::AudioProperties {
+                        format,
+                        ..overtone_model::AudioProperties::default()
+                    },
+                    ..overtone_library::ScannedTrack::default()
+                })
+                .expect("insert")
+                .0
+        };
+        let wav = add_fmt("/m/a.wav", Some(AudioFormat::Wav));
+        let aiff = add_fmt("/m/b.aiff", Some(AudioFormat::Aiff));
+        let missing_wav = add_fmt("/m/c.wav", Some(AudioFormat::Wav));
+        let _flac = add_fmt("/m/d.flac", Some(AudioFormat::Flac));
+        library
+            .set_missing(&[missing_wav], Some(1))
+            .expect("missing");
+        let dubs = library
+            .create_vibe(&"Dubs".parse().expect("vibe"))
+            .expect("vibe");
+        library.assign_vibe(&[aiff], dubs.id).expect("assign");
+
+        assert_eq!(
+            convertible_track_ids(&library, None).expect("all"),
+            vec![wav, aiff]
+        );
+        assert_eq!(
+            convertible_track_ids(&library, Some(dubs.id)).expect("vibe"),
+            vec![aiff]
+        );
     }
 }
