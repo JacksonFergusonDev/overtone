@@ -237,7 +237,7 @@ mod tests {
 
     #[test]
     fn status_counts_tracks_in_a_temp_library() {
-        let mut temp = overtone_testkit::TempLibrary::new();
+        let temp = overtone_testkit::TempLibrary::new();
         let path = temp.add_fixture(
             "tone",
             &overtone_testkit::Signal::cd(16_000.0),

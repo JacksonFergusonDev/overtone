@@ -355,6 +355,7 @@ pub async fn mirror_run(
             &catalog,
             &config,
             &plan,
+            ProtectedRoots::global(),
             &disk_free_space,
             &mut ingest,
             &|progress| {

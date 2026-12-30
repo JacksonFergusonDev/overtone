@@ -336,7 +336,7 @@ mod tests {
     #[test]
     fn details_show_sources_and_pending_suggestions() {
         let dir = TempDir::new().expect("tempdir");
-        let mut library = Library::open(&dir.path().join("lib.sqlite")).expect("open");
+        let library = Library::open(&dir.path().join("lib.sqlite")).expect("open");
         let (id, _) = library
             .upsert_scanned(&ScannedTrack {
                 path: "/m/a.flac".into(),

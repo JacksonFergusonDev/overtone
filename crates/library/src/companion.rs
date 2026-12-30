@@ -412,21 +412,6 @@ impl Library {
             > 0)
     }
 
-    /// Runs `read` against one consistent snapshot of the database: a write
-    /// that lands meanwhile, from another connection, is not seen partway.
-    /// `read` must only read.
-    pub fn read_snapshot<T, E: From<LibraryError>>(
-        &self,
-        read: impl FnOnce(&Self) -> Result<T, E>,
-    ) -> Result<T, E> {
-        self.conn
-            .execute_batch("BEGIN")
-            .map_err(LibraryError::from)?;
-        let result = read(self);
-        let _ = self.conn.execute_batch("ROLLBACK");
-        result
-    }
-
     /// Changes where a paired desktop is reached, such as after its router
     /// gave it a new address. Everything else about the pairing stays.
     pub fn update_companion_host_address(
@@ -457,7 +442,7 @@ impl Library {
 
     /// Removes a paired desktop host and all of its companion track rows.
     pub fn delete_companion_host(&self, host_id: &str) -> Result<bool, LibraryError> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         tx.execute(
             "DELETE FROM tracks WHERE id IN (SELECT track_id FROM companion_tracks WHERE host_id = ?1)",
             [host_id],

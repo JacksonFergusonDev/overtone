@@ -410,7 +410,7 @@ mod tests {
 
     #[test]
     fn assigns_and_counts_overlapping_vibes() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (t1, _) = lib.upsert_scanned(&scanned("/m/1.flac")).expect("t1");
         let (t2, _) = lib.upsert_scanned(&scanned("/m/2.flac")).expect("t2");
         let warmup = lib.create_vibe(&path("Warmup")).expect("warmup");
@@ -437,7 +437,7 @@ mod tests {
 
     #[test]
     fn rename_moves_nested_vibes_and_keeps_tracks() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (track, _) = lib.upsert_scanned(&scanned("/m/1.flac")).expect("track");
         let dubs = lib.create_vibe(&path("Dubs")).expect("dubs");
         let deep = lib.create_vibe(&path("Dubs/Deep")).expect("deep");
@@ -456,7 +456,7 @@ mod tests {
 
     #[test]
     fn branch_membership_is_unique_and_follows_a_subtree_move() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (direct, _) = lib.upsert_scanned(&scanned("/m/1.flac")).expect("direct");
         let (nested, _) = lib.upsert_scanned(&scanned("/m/2.flac")).expect("nested");
         let root = lib.create_vibe(&path("Dubs")).expect("root");

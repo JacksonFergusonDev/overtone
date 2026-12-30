@@ -147,7 +147,7 @@ impl World {
         fixture::use_fast_keys();
         let data = dir.join("data");
         let fresh = !data.exists();
-        let mut library = Library::open(&dir.join("library.sqlite")).expect("library");
+        let library = Library::open(&dir.join("library.sqlite")).expect("library");
         // These don't exist, and syncing doesn't look.
         let music = Path::new("/Overtone test music");
         let (a, b) = (music.join("a.mp3"), music.join("b.mp3"));
@@ -1528,7 +1528,7 @@ fn a_real_master_db_comes_back_logically_identical() {
         let contents = db.contents_by_path().expect("contents");
         contents.into_keys().take(500).collect()
     };
-    let mut library = Library::open_in_memory().expect("library");
+    let library = Library::open_in_memory().expect("library");
     let ids: Vec<_> = tracks
         .iter()
         .map(|path| {

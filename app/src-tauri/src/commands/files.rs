@@ -84,6 +84,7 @@ pub fn run_convert(
             threads: 0,
             cancel,
         },
+        ProtectedRoots::global(),
         on_progress,
     )?)
 }
@@ -128,6 +129,7 @@ pub async fn export_tracks(
             &PathBuf::from(folder),
             &settings,
             &options,
+            ProtectedRoots::global(),
             &|progress| {
                 let _ = on_progress.send(progress);
             },
@@ -180,6 +182,7 @@ pub async fn export_for_players(
             &PathBuf::from(folder),
             &players,
             &options,
+            ProtectedRoots::global(),
             &|progress| {
                 let _ = on_progress.send(progress);
             },
@@ -216,7 +219,12 @@ pub async fn preview_usb_export(
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let library = Library::open(&library_path).map_err(CoreError::from)?;
-        Ok(usb::preview(&library, &profile, &selection)?)
+        Ok(usb::preview(
+            &library,
+            &profile,
+            &selection,
+            ProtectedRoots::global(),
+        )?)
     })
     .await
     .map_err(|err| join_error(&err))?
@@ -239,6 +247,7 @@ pub async fn run_usb_export(
             &profile,
             &selection,
             Some(&token),
+            ProtectedRoots::global(),
             &slot.cancel_flag(),
             &|progress| {
                 let _ = on_progress.send(progress);
@@ -296,7 +305,9 @@ pub fn discard_conversion(
     state: State<'_, AppState>,
     track_id: TrackId,
 ) -> Result<bool, CommandError> {
-    state.with_library(|library| convert::discard_conversion(library, track_id))
+    state.with_library(|library| {
+        convert::discard_conversion(library, track_id, ProtectedRoots::global())
+    })
 }
 
 /// Tracks whose latest import check found something DJ apps are likely to

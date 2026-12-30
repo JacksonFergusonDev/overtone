@@ -1477,7 +1477,7 @@ mod tests {
             tags: TrackTags::default(),
             embedded: EmbeddedKeyBpm::default(),
         };
-        let mut library = library;
+        let library = library;
         let (mirrored, _) = library
             .upsert_scanned(&scanned("/m/a.flac", "a"))
             .expect("a");

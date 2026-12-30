@@ -16,7 +16,7 @@
 
 use std::path::Path;
 
-use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+use overtone_fs::process::{any_process_matches, is_app_bundle_executable};
 
 const BUNDLE_PREFIX: &str = "Serato DJ";
 const IGNORED_HELPER_PREFIX: &str = "seratodj-monitor";
@@ -30,32 +30,13 @@ pub fn is_serato_dj_executable(exe: &Path) -> bool {
     if helper {
         return false;
     }
-    exe.components().any(|component| {
-        component.as_os_str().to_str().is_some_and(|part| {
-            part.starts_with(BUNDLE_PREFIX)
-                && Path::new(part)
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
-        })
-    })
+    is_app_bundle_executable(exe, BUNDLE_PREFIX)
 }
 
-/// Whether Serato DJ is running now. Errs on the side of "not running" only
-/// when the process list can't be read at all.
+/// Whether Serato DJ is running now. Fails closed: reports running when the
+/// process list can't be read at all, so writers refuse rather than guess.
 pub fn serato_running() -> bool {
-    let Ok(mut system) = System::new() else {
-        return false;
-    };
-    system.refresh_processes_specifics(
-        ProcessesToUpdate::All,
-        true,
-        ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
-    );
-    system
-        .processes()
-        .values()
-        .filter_map(sysinfo::Process::exe)
-        .any(is_serato_dj_executable)
+    any_process_matches(is_serato_dj_executable)
 }
 
 #[cfg(test)]

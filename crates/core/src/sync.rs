@@ -622,7 +622,7 @@ mod tests {
     use super::*;
 
     fn rekordbox_library(dir: &TempDir) -> Library {
-        let mut library = Library::open_in_memory().expect("open");
+        let library = Library::open_in_memory().expect("open");
         let music = dir.path().join("music");
         let mut ids = Vec::new();
         for (name, title) in [
@@ -747,7 +747,7 @@ mod tests {
     #[test]
     fn plans_and_applies_vibes_into_a_serato_folder() {
         let dir = TempDir::new().expect("tempdir");
-        let mut library = Library::open_in_memory().expect("open");
+        let library = Library::open_in_memory().expect("open");
         let music = dir.path().join("music");
         let (a, _) = library
             .upsert_scanned(&ScannedTrack {
@@ -813,7 +813,7 @@ mod tests {
 
     /// A library with one track, at `path`, in `Dubs`.
     fn library_with_track_at(path: &str) -> (Library, overtone_model::TrackId) {
-        let mut library = Library::open_in_memory().expect("open");
+        let library = Library::open_in_memory().expect("open");
         let (id, _) = library
             .upsert_scanned(&ScannedTrack {
                 path: path.to_string(),

@@ -36,7 +36,7 @@ fn now_ms() -> i64 {
 
 impl Host {
     fn new() -> Self {
-        let mut lib = Library::open_in_memory().expect("library");
+        let lib = Library::open_in_memory().expect("library");
         let track = lib
             .upsert_scanned(&ScannedTrack {
                 path: "/m/a.flac".to_owned(),
@@ -481,7 +481,7 @@ fn a_devices_own_later_edit_wins_even_if_its_earlier_one_was_slow_to_arrive() {
 fn edits_arriving_at_the_same_moment_still_resolve_by_time() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("library.sqlite");
-    let mut setup = Library::open(&path).expect("library");
+    let setup = Library::open(&path).expect("library");
     let tracks: Vec<TrackId> = (0..150)
         .map(|n| {
             setup

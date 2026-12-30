@@ -189,7 +189,7 @@ mod tests {
 
     #[test]
     fn track_ops_record_remote_track_id_for_mirrored_and_companion_tracks_only() {
-        let mut library = Library::open_in_memory().expect("library");
+        let library = Library::open_in_memory().expect("library");
         library
             .upsert_companion_host("pi", "Pi", "http://pi:4242", "token")
             .expect("host");

@@ -35,8 +35,8 @@ fn finish((mut check, errors): (IntegrityCheck, String)) -> Result<IntegrityChec
 
 impl Library {
     /// Saves checks, replacing earlier ones for the same tracks.
-    pub fn save_integrity_checks(&mut self, checks: &[IntegrityCheck]) -> Result<(), LibraryError> {
-        let tx = self.conn.transaction()?;
+    pub fn save_integrity_checks(&self, checks: &[IntegrityCheck]) -> Result<(), LibraryError> {
+        let tx = self.write_tx()?;
         for check in checks {
             let errors: Vec<&String> = check
                 .errors
@@ -112,7 +112,7 @@ mod tests {
 
     #[test]
     fn saves_and_finds_damaged_and_changed_tracks() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (a, _) = lib.upsert_scanned(&scanned("/m/a.flac")).expect("a");
         let (b, _) = lib.upsert_scanned(&scanned("/m/b.flac")).expect("b");
         assert_eq!(

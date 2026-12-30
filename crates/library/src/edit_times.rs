@@ -179,7 +179,7 @@ mod tests {
     use crate::tracks::tests::scanned;
 
     fn lib_with_track() -> (Library, TrackId, VibeId) {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (track, _) = lib.upsert_scanned(&scanned("/m/a.flac")).expect("track");
         let vibe = lib
             .create_vibe(&VibePath::parse("Dubs").expect("path"))
@@ -314,7 +314,7 @@ mod tests {
 
     #[test]
     fn deleting_a_vibe_or_a_track_leaves_no_tombstones() {
-        let (mut lib, track, vibe) = lib_with_track();
+        let (lib, track, vibe) = lib_with_track();
         let other = lib
             .create_vibe(&VibePath::parse("Rollers").expect("path"))
             .expect("vibe")
@@ -359,7 +359,7 @@ mod tests {
     fn cascade_deletes_leave_no_tombstones_for_a_vibe_with_a_cleared_pair() {
         // A pair unassigned earlier has a tombstone; deleting its Vibe or track
         // removes that tombstone too, so none outlive what they describe.
-        let (mut lib, track, vibe) = lib_with_track();
+        let (lib, track, vibe) = lib_with_track();
         lib.assign_vibe(&[track], vibe).expect("assign");
         lib.unassign_vibe(&[track], vibe).expect("unassign");
         assert_eq!(count(&lib, "track_vibe_tombstones"), 1);

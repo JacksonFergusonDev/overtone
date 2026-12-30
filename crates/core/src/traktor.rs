@@ -355,7 +355,7 @@ mod tests {
         )
         .expect("write");
 
-        let mut library = Library::open_in_memory().expect("open");
+        let library = Library::open_in_memory().expect("open");
         let mut ids = Vec::new();
         for name in ["a.mp3", "Caf\u{e9}.flac", "c.wav", "d.aiff"] {
             let (id, _) = library

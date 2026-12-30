@@ -161,6 +161,7 @@ pub fn convert_tracks(
     library: &Library,
     ids: &[TrackId],
     options: &ConvertOptions,
+    roots: &ProtectedRoots,
     on_progress: &(dyn Fn(ConvertProgress) + Sync),
 ) -> Result<ConvertReport, CoreError> {
     let mut report = ConvertReport {
@@ -228,7 +229,6 @@ pub fn convert_tracks(
     }
 
     let ffmpeg = Ffmpeg::locate()?;
-    let roots = ProtectedRoots::global();
     let total = u32::try_from(jobs.len()).unwrap_or(u32::MAX);
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(if options.threads == 0 {
@@ -293,7 +293,11 @@ pub fn convert_tracks(
 
 /// Discards a waiting conversion: deletes the FLAC Overtone wrote (never
 /// the original) and records it as discarded.
-pub fn discard_conversion(library: &Library, track: TrackId) -> Result<bool, CoreError> {
+pub fn discard_conversion(
+    library: &Library,
+    track: TrackId,
+    roots: &ProtectedRoots,
+) -> Result<bool, CoreError> {
     let Some(conversion) = library.pending_conversion(track)? else {
         return Ok(false);
     };
@@ -302,7 +306,7 @@ pub fn discard_conversion(library: &Library, track: TrackId) -> Result<bool, Cor
     if path == Path::new(&original) {
         return Ok(false);
     }
-    ProtectedRoots::global().check(path)?;
+    roots.check(path)?;
     match std::fs::remove_file(path) {
         Ok(()) => {}
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
@@ -348,10 +352,12 @@ mod tests {
         let (aiff, aiff_path) = add_wav(&mut temp, "b", Fixture::Aiff { bits: 16 });
         let before = std::fs::read(&wav_path).expect("read");
 
+        let roots = ProtectedRoots::none();
         let preview = convert_tracks(
             &temp.library,
             &[wav, aiff],
             &ConvertOptions::default(),
+            &roots,
             &|_| {},
         )
         .expect("preview");
@@ -368,6 +374,7 @@ mod tests {
                 write: true,
                 ..ConvertOptions::default()
             },
+            &roots,
             &|_| {},
         )
         .expect("convert");
@@ -394,11 +401,12 @@ mod tests {
                 write: true,
                 ..ConvertOptions::default()
             },
+            &roots,
             &|_| {},
         )
         .expect("again");
         assert_eq!(again.skipped.len(), 1);
-        assert!(discard_conversion(&temp.library, wav).expect("discard"));
+        assert!(discard_conversion(&temp.library, wav, &roots).expect("discard"));
         assert!(!wav_path.with_extension("flac").exists());
         assert!(wav_path.exists());
     }
@@ -407,8 +415,14 @@ mod tests {
     fn refuses_float_wav() {
         let mut temp = TempLibrary::new();
         let (id, _) = add_wav(&mut temp, "float", Fixture::Wav { bits: 32 });
-        let report = convert_tracks(&temp.library, &[id], &ConvertOptions::default(), &|_| {})
-            .expect("preview");
+        let report = convert_tracks(
+            &temp.library,
+            &[id],
+            &ConvertOptions::default(),
+            &ProtectedRoots::none(),
+            &|_| {},
+        )
+        .expect("preview");
         assert!(report.planned.is_empty());
         assert!(
             report.skipped[0].reason.contains("floating-point"),
@@ -435,6 +449,7 @@ mod tests {
                 threads: 1,
                 ..ConvertOptions::default()
             },
+            &ProtectedRoots::none(),
             &|progress| {
                 // What a scan running meanwhile would see.
                 let other = Library::open(&library_path).expect("open");

@@ -362,7 +362,7 @@ mod tests {
     }
 
     fn library_with(title: &str, artist: &str, secs: u64) -> (Library, TrackId) {
-        let mut library = Library::open_in_memory().expect("open");
+        let library = Library::open_in_memory().expect("open");
         let (id, _) = library
             .upsert_scanned(&ScannedTrack {
                 path: "/music/one-more-time.flac".into(),

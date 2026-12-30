@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use overtone_fs::ProtectedRoots;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use unicode_normalization::UnicodeNormalization;
 
@@ -109,14 +110,22 @@ impl std::fmt::Debug for MasterDb {
 }
 
 impl MasterDb {
-    /// Opens an existing database file read-write, never creating one.
+    /// Opens an existing database file read-write under [`ProtectedRoots::global`],
+    /// never creating one.
+    pub fn open(path: &Path) -> Result<Self, RekordboxError> {
+        Self::open_guarded(ProtectedRoots::global(), path)
+    }
+
+    /// Opens an existing database file read-write after checking `roots`, never
+    /// creating one.
     ///
     /// Follows rbox-db `connection.rs` `setup_connection`: the key is applied
     /// before anything reads the file, then the busy timeout, then a schema
     /// read proves the key worked, then synchronous `EXTRA`, foreign keys,
     /// and (on macOS) full fsync. rbox sets no `cipher_compatibility`, and
     /// neither does Overtone: SQLCipher 4 defaults open Rekordbox 7 files.
-    pub fn open(path: &Path) -> Result<Self, RekordboxError> {
+    pub fn open_guarded(roots: &ProtectedRoots, path: &Path) -> Result<Self, RekordboxError> {
+        roots.check(path)?;
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let conn = Connection::open_with_flags(path, flags)?;
         conn.execute_batch(&format!(

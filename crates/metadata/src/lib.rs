@@ -16,7 +16,7 @@ pub mod musicbrainz;
 use overtone_model::{MetadataField, NewSuggestion};
 use thiserror::Error;
 
-pub use http::{Http, HttpResponse, UreqHttp};
+pub use http::{DEFAULT_RATE_LIMITS, Http, HttpResponse, UreqHttp};
 
 #[derive(Debug, Error)]
 pub enum LookupError {

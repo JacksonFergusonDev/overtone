@@ -533,8 +533,10 @@ pub fn export_tracks(
     dir: &Path,
     settings: &ExportSettings,
     options: &ExportOptions,
+    roots: &ProtectedRoots,
     on_progress: &(dyn Fn(ExportProgress) + Sync),
 ) -> Result<ExportReport, CoreError> {
+    roots.check(dir)?;
     let ffmpeg = Ffmpeg::locate()?;
     std::fs::create_dir_all(dir).map_err(|source| FsError::io(dir, source))?;
     let mut taken = HashSet::new();
@@ -549,7 +551,7 @@ pub fn export_tracks(
             &mut taken,
         )?);
     }
-    run_jobs(&ffmpeg, &jobs, dir, options, on_progress, Vec::new())
+    run_jobs(&ffmpeg, &jobs, dir, options, roots, on_progress, Vec::new())
 }
 
 /// Checks `ids` against `players` and the drive, then exports: files the
@@ -562,10 +564,11 @@ pub fn export_for_players(
     dir: &Path,
     player_list: &[Player],
     options: &ExportOptions,
+    roots: &ProtectedRoots,
     on_progress: &(dyn Fn(ExportProgress) + Sync),
 ) -> Result<ExportReport, CoreError> {
     let plan = players::plan_player_export(library, ids, dir, player_list)?;
-    export_planned(library, &plan, dir, options, on_progress)
+    export_planned(library, &plan, dir, options, roots, on_progress)
 }
 
 fn export_planned(
@@ -573,11 +576,13 @@ fn export_planned(
     plan: &PlayerExportPlan,
     dir: &Path,
     options: &ExportOptions,
+    roots: &ProtectedRoots,
     on_progress: &(dyn Fn(ExportProgress) + Sync),
 ) -> Result<ExportReport, CoreError> {
     if !plan.can_export() {
         return Err(CoreError::ExportRefused(plan.problems.join(" ")));
     }
+    roots.check(dir)?;
     let ffmpeg = Ffmpeg::locate()?;
     std::fs::create_dir_all(dir).map_err(|source| FsError::io(dir, source))?;
     let mut taken = HashSet::new();
@@ -593,7 +598,7 @@ fn export_planned(
         };
         jobs.push(job(library, planned.track_id, dir, mode, true, &mut taken)?);
     }
-    run_jobs(&ffmpeg, &jobs, dir, options, on_progress, skipped)
+    run_jobs(&ffmpeg, &jobs, dir, options, roots, on_progress, skipped)
 }
 
 fn player_mode(library: &Library, planned: &PlannedTrack) -> Result<Option<Mode>, CoreError> {
@@ -672,20 +677,29 @@ impl Caps {
     }
 }
 
+static NEVER_CANCEL: AtomicBool = AtomicBool::new(false);
+
+fn cancel_flag(options: &ExportOptions) -> &AtomicBool {
+    options.cancel.as_deref().unwrap_or(&NEVER_CANCEL)
+}
+
 fn render(
     ffmpeg: &Ffmpeg,
     caps: &Caps,
+    roots: &ProtectedRoots,
     job: &Job,
     temp: &Path,
     cancel: &AtomicBool,
 ) -> Result<(), FsError> {
-    let roots = ProtectedRoots::global();
     roots.check(temp)?;
     let args = ffmpeg_args(job, caps, temp);
     ffmpeg
         .job(&job.source, args)
         .run(cancel, |_| {})
         .map_err(|e| failed(&job.source, e.to_string()))?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(failed(&job.source, "cancelled"));
+    }
     if !job.m4a_tags.is_empty() {
         write_fields(roots, temp, &job.m4a_tags).map_err(|e| failed(&job.source, e.to_string()))?;
     }
@@ -697,6 +711,7 @@ fn run_jobs(
     jobs: &[Job],
     dir: &Path,
     options: &ExportOptions,
+    roots: &ProtectedRoots,
     on_progress: &(dyn Fn(ExportProgress) + Sync),
     skipped: Vec<ExportFailure>,
 ) -> Result<ExportReport, CoreError> {
@@ -710,7 +725,6 @@ fn run_jobs(
         }));
     }
     let caps = Caps::detect(ffmpeg)?;
-    let roots = ProtectedRoots::global();
     let total = u32::try_from(jobs.len()).unwrap_or(u32::MAX);
     let done = std::sync::atomic::AtomicU32::new(0);
     let pool = rayon::ThreadPoolBuilder::new()
@@ -721,21 +735,19 @@ fn run_jobs(
         })
         .build()
         .map_err(|err| CoreError::Worker(err.to_string()))?;
-    let cancelled = || {
-        options
-            .cancel
-            .as_ref()
-            .is_some_and(|c| c.load(Ordering::Relaxed))
-    };
+    let cancel = cancel_flag(options);
     let results: Vec<Option<Result<ExportedFile, ExportFailure>>> = pool.install(|| {
         jobs.par_iter()
             .map(|job| {
-                if cancelled() {
+                if cancel.load(Ordering::Relaxed) {
                     return None;
                 }
                 let outcome = overtone_fs::create_new_via_temp(roots, &job.dest, |temp| {
-                    render(ffmpeg, &caps, job, temp, &AtomicBool::new(false))
+                    render(ffmpeg, &caps, roots, job, temp, cancel)
                 });
+                if cancel.load(Ordering::Relaxed) && outcome.is_err() {
+                    return None;
+                }
                 let n = done.fetch_add(1, Ordering::Relaxed) + 1;
                 on_progress(ExportProgress {
                     done: n,
@@ -839,7 +851,7 @@ mod tests {
             eprintln!("skipping: this ffmpeg has no libmp3lame");
             return;
         }
-        let mut temp = TempLibrary::new();
+        let temp = TempLibrary::new();
         let signal = Signal::cd(16_000.0);
         let wav = temp.add_fixture("Plain", &signal, Fixture::Wav { bits: 16 });
         let bare = temp.dir.path().join("bare.mp3");
@@ -894,6 +906,7 @@ mod tests {
             &temp.dir.path().join("usb"),
             &ExportSettings::cdj(),
             &ExportOptions::default(),
+            &ProtectedRoots::none(),
             &|_| {},
         )
         .expect("export");
@@ -923,6 +936,7 @@ mod tests {
             &out,
             &ExportSettings::cdj(),
             &ExportOptions::default(),
+            &ProtectedRoots::none(),
             &|_| {},
         )
         .expect("export");
@@ -944,6 +958,7 @@ mod tests {
             &out,
             &ExportSettings::cdj(),
             &ExportOptions::default(),
+            &ProtectedRoots::none(),
             &|_| {},
         )
         .expect("export again");
@@ -994,6 +1009,7 @@ mod tests {
             &out,
             &[Player::Cdj2000Nxs],
             &ExportOptions::default(),
+            &ProtectedRoots::none(),
             &|_| {},
         )
         .expect("export");
@@ -1030,6 +1046,7 @@ mod tests {
             &temp.dir.path().join("usb"),
             &[],
             &ExportOptions::default(),
+            &ProtectedRoots::none(),
             &|_| {},
         )
         .expect_err("no players");
@@ -1044,7 +1061,7 @@ mod tests {
             eprintln!("skipping: needs ffmpeg");
             return;
         };
-        let mut temp = TempLibrary::new();
+        let temp = TempLibrary::new();
         for (name, format) in [
             ("opus.ogg", AudioFormat::Opus),
             ("vorbis.ogg", AudioFormat::Vorbis),
@@ -1093,6 +1110,7 @@ mod tests {
                         bit_depth: None,
                     },
                     &ExportOptions::default(),
+                    &ProtectedRoots::none(),
                     &|_| {},
                 )
                 .expect("export");
@@ -1131,6 +1149,7 @@ mod tests {
                     bit_depth: None,
                 },
                 &ExportOptions::default(),
+                &ProtectedRoots::none(),
                 &|_| {},
             )
             .expect("export");
@@ -1179,6 +1198,7 @@ mod tests {
             &temp.dir.path().join("out"),
             &settings,
             &ExportOptions::default(),
+            &ProtectedRoots::none(),
             &|_| {},
         )
         .expect("export");
@@ -1258,6 +1278,7 @@ mod tests {
                     ..ExportSettings::cdj()
                 },
                 &ExportOptions::default(),
+                &ProtectedRoots::none(),
                 &|_| {},
             )
             .expect("export");
@@ -1277,6 +1298,7 @@ mod tests {
             &temp.dir.path().join("stick"),
             &[Player::Cdj3000],
             &ExportOptions::default(),
+            &ProtectedRoots::none(),
             &|_| {},
         )
         .expect("export");
@@ -1287,5 +1309,116 @@ mod tests {
             .tags;
         assert_eq!((tags.genre, tags.label, tags.bpm), (None, None, None));
         assert_eq!(tags.album.as_deref(), Some("Kept"));
+    }
+
+    #[test]
+    fn export_propagates_cancel_flag_into_render_and_stops_batch() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let options = ExportOptions {
+            threads: 1,
+            cancel: Some(Arc::clone(&flag)),
+        };
+        assert!(std::ptr::eq(cancel_flag(&options), Arc::as_ptr(&flag)));
+
+        let Ok(ffmpeg) = Ffmpeg::locate() else {
+            eprintln!("skipping ffmpeg portion: needs ffmpeg");
+            return;
+        };
+        let mut temp = TempLibrary::new();
+        let a = library_with_fixture(&mut temp, 16, 44_100);
+        let b_path = temp.add_fixture(
+            "Second Track",
+            &Signal::cd(16_000.0),
+            Fixture::Flac { bits: 16 },
+        );
+        let (b, _) = temp
+            .library
+            .upsert_scanned(&ScannedTrack {
+                path: b_path.display().to_string(),
+                file_size: std::fs::metadata(&b_path).expect("size").len(),
+                modified_at: 1,
+                audio_hash: None,
+                properties: AudioProperties {
+                    format: Some(AudioFormat::Flac),
+                    sample_rate_hz: Some(44_100),
+                    bit_depth: Some(16),
+                    channels: Some(2),
+                    bitrate_kbps: None,
+                    duration_ms: None,
+                },
+                tags: TrackTags::default(),
+                embedded: overtone_model::EmbeddedKeyBpm::default(),
+            })
+            .expect("insert");
+
+        // Cancelling render directly stops ffmpeg immediately.
+        let caps = Caps::detect(&ffmpeg).expect("caps");
+        let mut taken = HashSet::new();
+        let out = temp.dir.path().join("cancelled");
+        std::fs::create_dir_all(&out).expect("mkdir");
+        let render_job = job(
+            &temp.library,
+            a,
+            &out,
+            Mode::Encode(ExportSettings::cdj()),
+            false,
+            &mut taken,
+        )
+        .expect("job");
+        let temp_file = out.join("partial.aiff");
+        let pre_cancelled = AtomicBool::new(true);
+        let err = render(
+            &ffmpeg,
+            &caps,
+            &ProtectedRoots::none(),
+            &render_job,
+            &temp_file,
+            &pre_cancelled,
+        )
+        .expect_err("cancelled render must fail");
+        assert!(err.to_string().contains("cancelled"), "{err}");
+
+        // Cancelling mid-batch stops before the next track and reports cancelled.
+        let batch_out = temp.dir.path().join("batch");
+        let batch_cancel = Arc::new(AtomicBool::new(false));
+        let cancel_on_progress = Arc::clone(&batch_cancel);
+        let report = export_tracks(
+            &temp.library,
+            &[a, b],
+            &batch_out,
+            &ExportSettings::cdj(),
+            &ExportOptions {
+                threads: 1,
+                cancel: Some(batch_cancel),
+            },
+            &ProtectedRoots::none(),
+            &move |_| {
+                cancel_on_progress.store(true, Ordering::Relaxed);
+            },
+        )
+        .expect("export");
+        assert!(report.cancelled);
+        assert_eq!(report.exported.len(), 1);
+        assert!(report.failures.is_empty(), "{report:?}");
+    }
+
+    #[test]
+    fn export_tracks_refuses_protected_destination() {
+        let mut temp = TempLibrary::new();
+        let id = library_with_fixture(&mut temp, 16, 44_100);
+        let protected_dir = temp.dir.path().join("protected");
+        let roots = ProtectedRoots::new([protected_dir.clone()]);
+        let err = export_tracks(
+            &temp.library,
+            &[id],
+            &protected_dir,
+            &ExportSettings::cdj(),
+            &ExportOptions::default(),
+            &roots,
+            &|_| {},
+        )
+        .expect_err("protected root");
+        assert!(matches!(err, CoreError::Fs(FsError::Protected { .. })));
+        assert!(!protected_dir.exists());
     }
 }

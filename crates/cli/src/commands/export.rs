@@ -129,6 +129,7 @@ pub fn run(library: &Library, args: &ExportArgs, out: &Output) -> Result<(), Cor
             threads: args.threads.max(1),
             cancel: None,
         },
+        overtone_core::fs::ProtectedRoots::global(),
         &|p| bar.set_position(u64::from(p.done)),
     )?;
     bar.finish_and_clear();
@@ -231,6 +232,7 @@ fn run_for_players(
             threads: args.threads.max(1),
             cancel: None,
         },
+        overtone_core::fs::ProtectedRoots::global(),
         &|p| bar.set_position(u64::from(p.done)),
     )?;
     bar.finish_and_clear();

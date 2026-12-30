@@ -447,7 +447,7 @@ fn write_tags(
     let (work, copy) = live.working_copy(path)?;
 
     // 2. Plan on the copy.
-    let db = MasterDb::open(&copy)?;
+    let db = MasterDb::open_guarded(writer.roots, &copy)?;
     let plan = master_db::plan(&db, &desired)?;
     let mut report = RekordboxTagReport {
         db_path: path.to_path_buf(),
@@ -471,10 +471,10 @@ fn write_tags(
     copy_writable(&copy, &folded)?;
 
     // 4. Apply and verify.
-    let mut db = MasterDb::open(&copy)?;
+    let mut db = MasterDb::open_guarded(writer.roots, &copy)?;
     let outcome = master_db::apply(&mut db, &plan)?;
     finish_single_file(db, &copy)?;
-    let reopened = MasterDb::open(&copy)?;
+    let reopened = MasterDb::open_guarded(writer.roots, &copy)?;
     let replan = master_db::plan(&reopened, &desired)?;
     if !replan.is_empty() {
         return Err(RekordboxError::VerifyFailed(
@@ -560,7 +560,7 @@ mod tests {
         )
         .expect("fixture");
         std::fs::write(db.with_file_name(PLAYLISTS_XML), b"<playlists/>").expect("xml");
-        let mut library = Library::open_in_memory().expect("library");
+        let library = Library::open_in_memory().expect("library");
         let mut ids = Vec::new();
         for track in [&a, &unknown] {
             let (id, _) = library
