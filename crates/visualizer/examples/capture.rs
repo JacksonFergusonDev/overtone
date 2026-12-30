@@ -38,7 +38,7 @@ use overtone_audio::analysis::decode::Decoder;
 use overtone_audio::visualizer::VisualizerDsp;
 use overtone_model::{BeatStructure, MusicMap, TrackId};
 use overtone_visualizer::clock::GpuClock;
-use overtone_visualizer::frame::{FRAME_BYTES, Frame};
+use overtone_visualizer::frame::{DECON_BANDS, Frame, PARTIALS, SPECTRUM_BINS, WAVEFORM_SAMPLES};
 use overtone_visualizer::music::Conductor;
 use overtone_visualizer::pace::{Display, Level, NATIVE, Pace};
 use shared::{Choice, Options, Scene};
@@ -246,30 +246,90 @@ fn fail(message: &str) -> ! {
     std::process::exit(1);
 }
 
-/// Produces one packed frame per 1/60 s step, in order.
+/// Legacy binary frame layout used by recorded `.frames` files.
+const RECORDED_VERSION: f32 = 5.0;
+const RECORDED_HEADER_FLOATS: usize = 23;
+const RECORDED_PARTIALS_START: usize =
+    RECORDED_HEADER_FLOATS + SPECTRUM_BINS + WAVEFORM_SAMPLES + DECON_BANDS * WAVEFORM_SAMPLES;
+const RECORDED_FRAME_BYTES: usize = (RECORDED_PARTIALS_START + PARTIALS * 3) * 4;
+
+fn parse_recorded_frame(bytes: &[u8]) -> Option<Frame> {
+    if bytes.len() != RECORDED_FRAME_BYTES {
+        return None;
+    }
+    let at = |i: usize| {
+        let value = f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap_or_default());
+        if value.is_finite() { value } else { 0.0 }
+    };
+    if (at(0) - RECORDED_VERSION).abs() > f32::EPSILON {
+        return None;
+    }
+    Some(Frame {
+        playing: at(1) > 0.5,
+        position: at(2),
+        duration: at(3),
+        sub_bass: at(9),
+        bass: at(10),
+        mids: at(11),
+        highs: at(12),
+        momentary_lufs: at(16),
+        short_term_lufs: at(17),
+        rms: [at(4), at(5)],
+        peak: [at(6), at(7)],
+        correlation: at(8),
+        onset_flux: at(13),
+        centroid: at(14),
+        ended: at(15) > 0.5,
+        kick: at(18),
+        hi_hat: at(19),
+        kick_hit: at(20),
+        snare_hit: at(21),
+        hat_hit: at(22),
+        bass_partial: [at(RECORDED_PARTIALS_START), at(RECORDED_PARTIALS_START + 1)],
+        partials: std::array::from_fn(|p| {
+            std::array::from_fn(|k| at(RECORDED_PARTIALS_START + p * 3 + k))
+        }),
+        spectrum: std::array::from_fn(|i| at(RECORDED_HEADER_FLOATS + i)),
+        waveform: std::array::from_fn(|i| at(RECORDED_HEADER_FLOATS + SPECTRUM_BINS + i)),
+        band_waves: std::array::from_fn(|band| {
+            let start = RECORDED_HEADER_FLOATS + SPECTRUM_BINS + WAVEFORM_SAMPLES * (band + 1);
+            std::array::from_fn(|i| at(start + i))
+        }),
+    })
+}
+
+/// Produces one audio frame per 1/60 s step, in order.
 trait FrameSource {
-    fn next_frame(&mut self, step: u64) -> Result<Vec<u8>, String>;
+    fn next_frame(&mut self, step: u64) -> Result<Frame, String>;
 }
 
 struct Recorded {
     bytes: Vec<u8>,
+    warned: bool,
 }
 
 impl FrameSource for Recorded {
-    fn next_frame(&mut self, step: u64) -> Result<Vec<u8>, String> {
+    fn next_frame(&mut self, step: u64) -> Result<Frame, String> {
         let at = usize::try_from(step)
             .ok()
-            .and_then(|step| step.checked_mul(FRAME_BYTES))
+            .and_then(|step| step.checked_mul(RECORDED_FRAME_BYTES))
             .ok_or("frame index too large")?;
-        self.bytes
-            .get(at..at + FRAME_BYTES)
-            .map(<[u8]>::to_vec)
+        let slice = self
+            .bytes
+            .get(at..at + RECORDED_FRAME_BYTES)
             .ok_or_else(|| {
                 format!(
                     "the recording ends at {:.2} s",
-                    self.bytes.len() as f64 / FRAME_BYTES as f64 / FPS
+                    self.bytes.len() as f64 / RECORDED_FRAME_BYTES as f64 / FPS
                 )
-            })
+            })?;
+        Ok(parse_recorded_frame(slice).unwrap_or_else(|| {
+            if !self.warned {
+                eprintln!("warning: a frame has an unknown layout");
+                self.warned = true;
+            }
+            Frame::default()
+        }))
     }
 }
 
@@ -335,7 +395,7 @@ impl Decoded {
 }
 
 impl FrameSource for Decoded {
-    fn next_frame(&mut self, step: u64) -> Result<Vec<u8>, String> {
+    fn next_frame(&mut self, step: u64) -> Result<Frame, String> {
         // Round the running total so rates that don't divide by 60 stay in step.
         let target = ((step + 1) as f64 * self.rate / FPS).round() as u64;
         let want = target.saturating_sub(self.fed) as usize;
@@ -570,6 +630,7 @@ fn run(args: &Args) -> Result<(), String> {
         )?),
         Source::Recorded { frames, .. } => Box::new(Recorded {
             bytes: std::fs::read(frames).map_err(|err| format!("{}: {err}", frames.display()))?,
+            warned: false,
         }),
     };
 
@@ -587,18 +648,7 @@ fn run(args: &Args) -> Result<(), String> {
     };
     let mut cells = Vec::new();
     let mut next_capture = 0;
-    let mut warned = false;
     let mut step = warm_step;
-    let mut upcoming = |source: &mut dyn FrameSource, step: u64| -> Result<Frame, String> {
-        let bytes = source.next_frame(step)?;
-        Ok(Frame::parse(&bytes).unwrap_or_else(|| {
-            if !warned {
-                eprintln!("warning: a frame has an unknown layout");
-                warned = true;
-            }
-            Frame::default()
-        }))
-    };
 
     let goal_at = |step: u64| {
         let reached = args.steps.iter().rfind(|(_, time)| step_of(*time) <= step);
@@ -610,7 +660,7 @@ fn run(args: &Args) -> Result<(), String> {
     let mut level = goal_at(0);
 
     while next_capture < args.at.len() {
-        let frame = upcoming(source.as_mut(), step)?;
+        let frame = source.next_frame(step)?;
         level.glide(goal_at(step), STEP);
         scene.set_level(&device, level, FPS as f32);
         for &(look, time) in &args.then {
@@ -650,7 +700,7 @@ fn run(args: &Args) -> Result<(), String> {
     }
 
     if let Some(hz) = args.govern {
-        let mut next = |step| upcoming(source.as_mut(), step);
+        let mut next = |step| source.next_frame(step);
         return govern(
             hz,
             (&device, &queue),
@@ -665,7 +715,7 @@ fn run(args: &Args) -> Result<(), String> {
         // The audio analysis stays out of the timing.
         let mut inputs = Vec::new();
         for ahead in 0..BENCH_FRAMES as u64 {
-            match upcoming(source.as_mut(), step + ahead) {
+            match source.next_frame(step + ahead) {
                 Ok(input) => inputs.push(input),
                 Err(err) if inputs.is_empty() => return Err(err),
                 Err(err) => {

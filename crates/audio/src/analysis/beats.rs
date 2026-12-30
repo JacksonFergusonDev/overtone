@@ -10,17 +10,16 @@
 use std::collections::HashMap;
 use std::f32::consts::PI;
 use std::fs;
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use beat_this::{BeatThis, Model, RtenRuntime, Runtime, Tensor};
 use overtone_model::{BeatStructure, SectionKind, TrackSection};
 use realfft::RealFftPlanner;
 
-use super::decode::Decoder;
+use super::model_store;
 use super::source::Source;
 use crate::AudioError;
 
@@ -66,10 +65,6 @@ pub const RTEN_MODEL: &str = "beat_this_small";
 /// so results say which one made them.
 pub const COREML_MODEL: &str = "beat_this_small_coreml";
 
-/// Serializes model checks and downloads, so concurrent analyses never
-/// write the same file at once.
-static MODEL_LOCK: Mutex<()> = Mutex::new(());
-
 /// Whether `structure` came from the `Beat This!` model rather than the DSP
 /// placeholder grid, and so is worth caching.
 pub fn is_model_result(structure: &BeatStructure) -> bool {
@@ -93,131 +88,51 @@ struct CoarseFrame {
     bands: [f32; SPECTRAL_BANDS],
 }
 
-/// The beat network inside the app, if this build ships it. The Intel Mac app
-/// (`app/src-tauri/tauri.intel.conf.json`) and the Linux app
-/// (`app/src-tauri/tauri.linux-bundle.conf.json`) do.
-fn bundled_beat_model() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    beat_models_beside(&exe)
-        .into_iter()
-        .find(|path| has_hash(path, &BEAT_MODEL))
-}
-
-/// Where a build of the app keeps its resources, relative to its executable.
-fn beat_models_beside(exe: &Path) -> Vec<PathBuf> {
-    let Some(dir) = exe.parent() else {
-        return Vec::new();
-    };
-    let mut paths = Vec::new();
-    // A packaged app: `Contents/Resources` on macOS, and `usr/lib/Overtone` in
-    // a Linux package or AppImage.
-    if let Some(root) = dir.parent() {
-        let resources = if cfg!(target_os = "macos") {
-            "Resources/models"
-        } else {
-            "lib/Overtone/models"
-        };
-        paths.push(root.join(resources).join(BEAT_MODEL.name));
+/// Returns a verified `Beat This!` small ONNX beat network from `search_dirs`
+/// (if present), or ensures one exists in `model_dir`, downloading it on first
+/// use. A file whose hash doesn't match the pinned one, such as a partial or
+/// corrupted copy, is downloaded again.
+pub fn ensure_beat_model_in(model_dir: &Path, search_dirs: &[PathBuf]) -> Result<PathBuf, String> {
+    if let Some(found) = search_dirs
+        .iter()
+        .map(|dir| dir.join(BEAT_MODEL.name))
+        .find(|path| model_store::has_hash(path, BEAT_MODEL.blake3))
+    {
+        return Ok(found);
     }
-    // An unpackaged build (`just dev-optimized`): tauri-build copies the
-    // resources beside the binary in `target/release`.
-    paths.push(dir.join("models").join(BEAT_MODEL.name));
-    paths
-}
-
-/// Returns the app's own copy of the MIT-licensed `Beat This!` small ONNX beat
-/// network, or ensures one exists in `model_dir`, downloading it on first use. A file whose hash doesn't match
-/// the pinned one, such as a partial or corrupted copy, is downloaded again.
-pub fn ensure_beat_model(model_dir: &Path) -> Result<PathBuf, String> {
-    if let Some(bundled) = bundled_beat_model() {
-        return Ok(bundled);
-    }
-    let _guard = MODEL_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = model_store::lock();
     fs::create_dir_all(model_dir)
         .map_err(|err| format!("failed to create model cache dir: {err}"))?;
     let path = model_dir.join(BEAT_MODEL.name);
-    if has_hash(&path, &BEAT_MODEL) {
+    if model_store::has_hash(&path, BEAT_MODEL.blake3) {
         return Ok(path);
     }
     let url = format!(
         "https://raw.githubusercontent.com/danigb/beat-this-rs/{MODEL_COMMIT}/models/{}",
         BEAT_MODEL.name
     );
-    download_verified(&url, BEAT_MODEL.blake3, &path)?;
+    model_store::download_verified(&url, BEAT_MODEL.blake3, &path, DOWNLOAD_TIMEOUT, &|_| {})?;
     Ok(path)
+}
+
+/// Ensures the MIT-licensed `Beat This!` small ONNX beat network exists in
+/// `model_dir`, downloading it on first use.
+pub fn ensure_beat_model(model_dir: &Path) -> Result<PathBuf, String> {
+    ensure_beat_model_in(model_dir, &[])
 }
 
 /// Writes the embedded mel front end into `model_dir` unless a copy with the
 /// right hash is already there (an older version downloaded the same file).
 pub fn ensure_mel_model(model_dir: &Path) -> Result<PathBuf, String> {
-    let _guard = MODEL_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = model_store::lock();
     fs::create_dir_all(model_dir)
         .map_err(|err| format!("failed to create model cache dir: {err}"))?;
     let path = model_dir.join(MEL_MODEL.name);
-    if has_hash(&path, &MEL_MODEL) {
+    if model_store::has_hash(&path, MEL_MODEL.blake3) {
         return Ok(path);
     }
-    let tmp = path.with_extension(format!("onnx.{}.part", std::process::id()));
-    let result = fs::write(&tmp, MEL_BYTES)
-        .and_then(|()| fs::rename(&tmp, &path))
-        .map_err(|err| format!("failed to write {}: {err}", path.display()));
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result.map(|()| path)
-}
-
-/// Whether the file at `path` matches `model`'s pinned hash.
-fn has_hash(path: &Path, model: &ModelFile) -> bool {
-    fs::read(path).is_ok_and(|bytes| blake3::hash(&bytes).to_hex().as_str() == model.blake3)
-}
-
-/// Downloads `url` to a temporary file, checks its BLAKE3 hash, and only
-/// then renames it to `dest`.
-fn download_verified(url: &str, blake3_hex: &str, dest: &Path) -> Result<(), String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(DOWNLOAD_TIMEOUT))
-        .build()
-        .into();
-    let response = agent
-        .get(url)
-        .call()
-        .map_err(|err| format!("failed to download {url}: {err}"))?;
-    let mut reader = response.into_body().into_reader();
-    let tmp = dest.with_extension(format!("onnx.{}.part", std::process::id()));
-    let result = (|| {
-        let mut file = fs::File::create(&tmp)
-            .map_err(|err| format!("failed to create {}: {err}", tmp.display()))?;
-        let mut hasher = blake3::Hasher::new();
-        let mut chunk = vec![0_u8; 64 * 1024];
-        loop {
-            let n = reader
-                .read(&mut chunk)
-                .map_err(|err| format!("failed to download {url}: {err}"))?;
-            if n == 0 {
-                break;
-            }
-            hasher.update(&chunk[..n]);
-            file.write_all(&chunk[..n])
-                .map_err(|err| format!("failed to write {}: {err}", tmp.display()))?;
-        }
-        file.sync_all()
-            .map_err(|err| format!("failed to flush {}: {err}", tmp.display()))?;
-        let actual = hasher.finalize().to_hex();
-        if actual.as_str() != blake3_hex {
-            return Err(format!("downloaded {url} doesn't match its pinned hash"));
-        }
-        fs::rename(&tmp, dest)
-            .map_err(|err| format!("failed to move {} into place: {err}", tmp.display()))
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result
+    model_store::write_atomic(&path, MEL_BYTES)?;
+    Ok(path)
 }
 
 type RtenModel = <RtenRuntime as Runtime>::Model;
@@ -239,6 +154,7 @@ enum BeatModel {
 struct CoreMlBeat {
     model: &'static overtone_coreml::Model,
     model_dir: PathBuf,
+    search_dirs: Vec<PathBuf>,
     fallback: Option<Box<RtenModel>>,
     /// Set once any chunk ran on `rten`, so the result isn't labelled Core ML.
     fell_back: Arc<AtomicBool>,
@@ -267,7 +183,8 @@ impl CoreMlBeat {
                 Err(error) => {
                     log::warn!("Core ML Beat This! failed, using rten: {error}");
                     self.fell_back.store(true, Ordering::Relaxed);
-                    let path = ensure_beat_model(&self.model_dir).map_err(anyhow::Error::msg)?;
+                    let path = ensure_beat_model_in(&self.model_dir, &self.search_dirs)
+                        .map_err(anyhow::Error::msg)?;
                     self.fallback = Some(Box::new(RtenRuntime.load_model(&path)?));
                 }
             }
@@ -290,7 +207,7 @@ struct Loaded {
 /// backend: Core ML on Apple silicon, falling back to `rten`, which needs
 /// the beat network downloaded. `None` when neither can load, and the caller
 /// uses the DSP grid.
-fn load_beat_this(model_dir: &Path) -> Option<Loaded> {
+fn load_beat_this(model_dir: &Path, search_dirs: &[PathBuf]) -> Option<Loaded> {
     let mel_path = ensure_mel_model(model_dir).ok()?;
     let mel = BeatModel::Rten(Box::new(RtenRuntime.load_model(&mel_path).ok()?));
 
@@ -300,6 +217,7 @@ fn load_beat_this(model_dir: &Path) -> Option<Loaded> {
         let beat = BeatModel::CoreMl(CoreMlBeat {
             model,
             model_dir: model_dir.to_path_buf(),
+            search_dirs: search_dirs.to_vec(),
             fallback: None,
             fell_back: Arc::clone(&fell_back),
         });
@@ -309,7 +227,7 @@ fn load_beat_this(model_dir: &Path) -> Option<Loaded> {
         });
     }
 
-    let beat_path = ensure_beat_model(model_dir).ok()?;
+    let beat_path = ensure_beat_model_in(model_dir, search_dirs).ok()?;
     let beat = BeatModel::Rten(Box::new(RtenRuntime.load_model(&beat_path).ok()?));
     Some(Loaded {
         beat_this: BeatThis::from_models(mel, beat),
@@ -324,22 +242,22 @@ fn load_beat_this(model_dir: &Path) -> Option<Loaded> {
 /// structural segmentation. If model download/inference fails (e.g. offline
 /// before models are cached), falls back to a pure-Rust DSP beat estimator.
 pub fn analyze_beat_structure(path: &Path, model_dir: &Path) -> Result<BeatStructure, AudioError> {
-    let mut source = match Decoder::open(path) {
-        Ok(d) => Source::Symphonia(d),
-        Err(AudioError::UnsupportedCodec { .. }) => {
-            let ffmpeg = overtone_ffmpeg::Ffmpeg::locate().map_err(|err| AudioError::Decode {
-                path: path.to_path_buf(),
-                message: err.to_string(),
-            })?;
-            Source::ffmpeg(&ffmpeg, path)?
-        }
-        Err(err) => return Err(err),
-    };
+    analyze_beat_structure_with_search_dirs(path, model_dir, &[])
+}
+
+/// Like [`analyze_beat_structure`], checking `search_dirs` for a pre-bundled
+/// beat model before falling back to `model_dir`.
+pub fn analyze_beat_structure_with_search_dirs(
+    path: &Path,
+    model_dir: &Path,
+    search_dirs: &[PathBuf],
+) -> Result<BeatStructure, AudioError> {
+    let mut source = Source::open(path)?;
 
     let sample_rate = source.info().sample_rate_hz.max(1);
 
     // Prepare Beat This! (or fall back to DSP if offline/unavailable).
-    let mut loaded = load_beat_this(model_dir);
+    let mut loaded = load_beat_this(model_dir, search_dirs);
     let fell_back = loaded.as_ref().and_then(|l| l.fell_back.clone());
     let mut beat_stream = loaded
         .as_mut()
@@ -1041,28 +959,6 @@ mod tests {
         ));
         assert!(script.contains(&format!("commit={MODEL_COMMIT}\n")));
         assert!(script.contains(BEAT_MODEL.name));
-        let (exe, model) = if cfg!(target_os = "macos") {
-            (
-                "/Applications/Overtone.app/Contents/MacOS/Overtone",
-                "/Applications/Overtone.app/Contents/Resources/models/beat_this_small.onnx",
-            )
-        } else {
-            (
-                "/usr/bin/Overtone",
-                "/usr/lib/Overtone/models/beat_this_small.onnx",
-            )
-        };
-        assert_eq!(
-            beat_models_beside(Path::new(exe)).first(),
-            Some(&PathBuf::from(model))
-        );
-        // `just dev-optimized` runs the binary from target/release, where
-        // tauri-build copied the resources.
-        assert!(
-            beat_models_beside(Path::new("/repo/target/release/Overtone")).contains(
-                &PathBuf::from("/repo/target/release/models/beat_this_small.onnx")
-            )
-        );
     }
 
     #[test]
@@ -1182,6 +1078,7 @@ mod tests {
         let coreml_beat = BeatModel::CoreMl(CoreMlBeat {
             model: coreml::model().expect("Core ML"),
             model_dir: PathBuf::new(),
+            search_dirs: Vec::new(),
             fallback: None,
             fell_back: Arc::new(AtomicBool::new(false)),
         });
@@ -1231,6 +1128,7 @@ mod tests {
         let mut beat = CoreMlBeat {
             model: coreml::model().expect("Core ML"),
             model_dir: dir,
+            search_dirs: Vec::new(),
             fallback: None,
             fell_back: Arc::clone(&fell_back),
         };

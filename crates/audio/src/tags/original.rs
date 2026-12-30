@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use overtone_fs::{FileStamp, FsError, ProtectedRoots};
+use overtone_fs::{FileStamp, ProtectedRoots};
 use overtone_model::{MetadataField, TrackTags};
 use serde::{Deserialize, Serialize};
 
@@ -24,11 +24,10 @@ use super::raw::mp4::{Item, ItemKey};
 use super::raw::{
     self, Container, Id3v2Layout, Layout, RawError, RawFrame, VorbisComment, id3v2::FRAME_UNSYNC,
 };
-use super::read::{detect, read_as, read_with, scan_options};
-use super::splice::{self, Editor};
-use super::verify::Verifier;
-use super::write::{prepare, scanner_view, writable_container};
-use super::{WriteOutcome, WriteReport, meta};
+use super::splice::Editor;
+use super::verify::VerifyTarget;
+use super::write::{prepare, transact_edit, writable_container};
+use super::{WriteOutcome, WriteReport};
 use crate::AudioError;
 
 /// Shown in a preview for a value that is there but can't be read as text.
@@ -800,83 +799,32 @@ pub fn restore_originals(
             by_value,
         });
     }
-    let properties = read_with(path, scan_options().read_tags(false))?.properties;
-    let file_type = detect(path)?;
-
-    let mut failure: Option<AudioError> = None;
-    let mut report = None;
-    let result = overtone_fs::edit_via_copy(roots, path, &read, |temp| {
-        let verified = (|| {
-            splice::write_edited(path, &layout, temp, &RestoreEditor(&pending))
-                .map_err(|err| refused(path, format!("couldn't write the copy: {}", err.0)))?;
-            meta::carry_over(path, temp)?;
-            let failed = |check: &'static str, detail: String| AudioError::VerificationFailed {
-                path: path.to_path_buf(),
-                check,
-                detail,
-            };
-            let temp_layout = raw::inspect(temp, layout.container).map_err(|err| {
-                failed(
-                    "structure",
-                    format!("the edited copy doesn't walk cleanly: {}", err.0),
-                )
-            })?;
-            let report = Verifier {
-                original_path: path,
-                original: &layout,
-                temp_path: temp,
-                temp: &temp_layout,
-                expected: None,
-                fields: None,
-                restore: Some(&pending),
-            }
-            .run()?;
-            let reread = scanner_view(temp, &temp_layout)
-                .map_err(|err| failed("re-read", err.to_string()))?;
+    let report = transact_edit(
+        roots,
+        path,
+        &read,
+        &layout,
+        &RestoreEditor(&pending),
+        VerifyTarget::Restore(&pending),
+        |reread| {
             let mut expected = tags.clone();
             for restored in &pending {
-                adopt(restored.field, &mut expected, &reread);
+                adopt(restored.field, &mut expected, reread);
             }
-            if reread != expected {
-                return Err(failed(
-                    "re-read",
-                    format!("other tags changed: expected {expected:?}, read back {reread:?}"),
-                ));
-            }
-            let reread_properties = read_as(temp, file_type, scan_options().read_tags(false))
-                .map_err(|err| failed("re-read", err.to_string()))?
-                .properties;
-            if reread_properties != properties {
-                return Err(failed(
-                    "re-read",
-                    format!(
-                        "stream properties changed: {properties:?} became {reread_properties:?}"
-                    ),
-                ));
-            }
-            Ok(report)
-        })();
-        match verified {
-            Ok(r) => {
-                report = Some(r);
+            if reread == &expected {
                 Ok(())
+            } else {
+                Err(format!(
+                    "other tags changed: expected {expected:?}, read back {reread:?}"
+                ))
             }
-            Err(err) => {
-                let message = err.to_string();
-                failure = Some(err);
-                Err(FsError::io(temp, std::io::Error::other(message)))
-            }
-        }
-    });
-    match (result, failure) {
-        (Ok(()), _) => Ok(Restored {
-            outcome: WriteOutcome::Written(report.unwrap_or_default()),
-            kept,
-            by_value,
-        }),
-        (Err(_), Some(err)) => Err(err),
-        (Err(err), None) => Err(err.into()),
-    }
+        },
+    )?;
+    Ok(Restored {
+        outcome: WriteOutcome::Written(report),
+        kept,
+        by_value,
+    })
 }
 
 /// `scanned`, or, when the scanner reads nothing but the file does hold a

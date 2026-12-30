@@ -27,6 +27,41 @@ pub(crate) struct FfmpegSource {
 }
 
 impl Source {
+    /// Opens `path` with Symphonia, falling back to `ffmpeg` when Symphonia
+    /// reports an unsupported codec.
+    pub(crate) fn open(path: &Path) -> Result<Self, AudioError> {
+        Self::open_with_fallback(path, None)
+    }
+
+    /// Like [`Self::open`], optionally seeking to `start_sec` seconds into the
+    /// stream when positive.
+    pub(crate) fn open_with_fallback(
+        path: &Path,
+        start_sec: Option<f64>,
+    ) -> Result<Self, AudioError> {
+        let start_sec = start_sec.filter(|&sec| sec.is_finite() && sec > 0.0);
+        match Decoder::open(path) {
+            Ok(mut decoder) => {
+                if let Some(sec) = start_sec {
+                    let rate = f64::from(decoder.info().sample_rate_hz.max(1));
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    let start_frame = (sec * rate).round() as u64;
+                    decoder.seek_to_frame(start_frame)?;
+                }
+                Ok(Self::Symphonia(decoder))
+            }
+            Err(AudioError::UnsupportedCodec { .. }) => {
+                let ffmpeg = Ffmpeg::locate().map_err(|err| AudioError::Decode {
+                    path: path.to_path_buf(),
+                    message: err.to_string(),
+                })?;
+                let start = start_sec.map(std::time::Duration::from_secs_f64);
+                Self::ffmpeg_from(&ffmpeg, path, start)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
     pub(crate) fn ffmpeg(ffmpeg: &Ffmpeg, path: &Path) -> Result<Self, AudioError> {
         Self::ffmpeg_from(ffmpeg, path, None)
     }

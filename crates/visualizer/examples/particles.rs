@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use overtone_audio::playback::PlaybackEngine;
 use overtone_model::BeatStructure;
-use overtone_visualizer::frame::{BeatState, Frame};
+use overtone_visualizer::frame::BeatState;
 use overtone_visualizer::music::Conductor;
 use shared::{Choice, Options, Scene};
 use winit::application::ApplicationHandler;
@@ -124,7 +124,6 @@ struct App {
     last_frame: Instant,
     fps: f32,
     last_title: Instant,
-    parse_warned: bool,
     /// Rebuilds the scene when a `.wgsl` file changes (`--features hot-reload`).
     #[cfg(feature = "hot-reload")]
     shaders: Option<overtone_visualizer::reload::Watcher>,
@@ -166,7 +165,6 @@ impl App {
             last_frame: now,
             fps: 0.0,
             last_title: now,
-            parse_warned: false,
             #[cfg(feature = "hot-reload")]
             shaders: match overtone_visualizer::reload::watch() {
                 Ok(watcher) => {
@@ -372,14 +370,7 @@ impl App {
             self.fps += (1.0 / elapsed - self.fps) * 0.1;
         }
 
-        let bytes = self.engine.visualizer_frame();
-        let frame = Frame::parse(&bytes).unwrap_or_else(|| {
-            if !self.parse_warned {
-                eprintln!("warning: the audio engine sent a frame in an unknown layout");
-                self.parse_warned = true;
-            }
-            Frame::default()
-        });
+        let frame = self.engine.visualizer_frame();
         let beat = self.conductor.step(dt, &frame);
         self.follow_bars(&beat);
 

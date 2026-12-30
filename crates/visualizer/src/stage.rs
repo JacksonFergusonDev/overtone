@@ -194,11 +194,21 @@ enum Shown {
     Readback,
 }
 
+/// Where the stage draws its frames.
+#[derive(Debug)]
+enum RenderTarget {
+    /// No surface is attached (e.g. Android `SurfaceView` destroyed).
+    Detached,
+    /// A live swapchain surface.
+    Surface(wgpu::Surface<'static>),
+    /// An offscreen texture read back to memory for a [`Sink`].
+    Readback(Readback),
+}
+
 /// A surface, or a sink, and the GPU that draws to it.
 #[derive(Debug)]
 pub struct Stage {
-    surface: Option<wgpu::Surface<'static>>,
-    readback: Option<Readback>,
+    target: RenderTarget,
     config: wgpu::SurfaceConfiguration,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -227,9 +237,6 @@ pub struct Stage {
     lean: glam::Vec2,
     wanted_lean: glam::Vec2,
     transitions: Transitions,
-    /// The time tests see, so a transition's progress is never left to chance.
-    #[cfg(test)]
-    frozen: Option<Instant>,
     /// What tests say about the room on the GPU.
     #[cfg(test)]
     crowded: Option<bool>,
@@ -261,7 +268,7 @@ impl Stage {
             config.format = format;
         }
         config.present_mode = wgpu::PresentMode::Fifo;
-        let mut stage = Self::new(device, queue, config, Some(surface), None);
+        let mut stage = Self::new(device, queue, config, RenderTarget::Surface(surface));
         stage.extended = extended;
         Ok(stage)
     }
@@ -285,15 +292,19 @@ impl Stage {
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
         let readback = Readback::new(&device, sink, 1, 1);
-        Ok(Self::new(device, queue, config, None, Some(readback)))
+        Ok(Self::new(
+            device,
+            queue,
+            config,
+            RenderTarget::Readback(readback),
+        ))
     }
 
     fn new(
         device: wgpu::Device,
         queue: wgpu::Queue,
         config: wgpu::SurfaceConfiguration,
-        surface: Option<wgpu::Surface<'static>>,
-        readback: Option<Readback>,
+        target: RenderTarget,
     ) -> Self {
         let failed = Arc::new(AtomicBool::new(false));
         let on_error = Arc::clone(&failed);
@@ -304,8 +315,7 @@ impl Stage {
             }
         }));
         Self {
-            surface,
-            readback,
+            target,
             clock: GpuClock::new(&device, &queue),
             standard: config.format,
             extended: false,
@@ -325,8 +335,6 @@ impl Stage {
             tinter: None,
             lean: glam::Vec2::ZERO,
             wanted_lean: glam::Vec2::ZERO,
-            #[cfg(test)]
-            frozen: None,
             #[cfg(test)]
             crowded: None,
         }
@@ -349,8 +357,11 @@ impl Stage {
     /// `name`, with a transition. Pass `from` to `draw_with` too, with
     /// `how.live`, so that it keeps moving while the transition lasts.
     pub fn switch(&mut self, from: &mut dyn Visualizer, name: &str, how: Switch) {
+        self.switch_at(from, name, how, Instant::now());
+    }
+
+    fn switch_at(&mut self, from: &mut dyn Visualizer, name: &str, how: Switch, now: Instant) {
         if self.has_surface() && self.transitions.ready() {
-            let now = self.now();
             let size = (self.config.width, self.config.height);
             let plan = Plan::new(how.shuffled, &how.beat, self.crowds(name, size));
             log::info!(
@@ -405,18 +416,30 @@ impl Stage {
     /// The visualizer a transition is leaving, while one runs and is drawn
     /// live. Pass it to `draw_with`.
     pub fn leaving(&self) -> Option<&str> {
-        self.transitions.leaving(self.now()).map(|(name, _)| name)
+        self.leaving_at(Instant::now())
+    }
+
+    fn leaving_at(&self, now: Instant) -> Option<&str> {
+        self.transitions.leaving(now).map(|(name, _)| name)
     }
 
     /// Whether a transition is running.
     pub fn switching(&self) -> bool {
-        self.transitions.active(self.now())
+        self.switching_at(Instant::now())
+    }
+
+    fn switching_at(&self, now: Instant) -> bool {
+        self.transitions.active(now)
     }
 
     /// Goes on with the pace that suits the visualizer `name`, with no
     /// transition. Call this when another one takes the stage.
     pub fn follow(&mut self, name: &str) {
-        if self.current == name && self.switching() {
+        self.follow_at(name, Instant::now());
+    }
+
+    fn follow_at(&mut self, name: &str, now: Instant) {
+        if self.current == name && self.switching_at(now) {
             // The visualizer is already arriving.
             return;
         }
@@ -438,15 +461,6 @@ impl Stage {
         if let Some(tinter) = &mut self.tinter {
             tinter.rest();
         }
-    }
-
-    #[cfg_attr(not(test), allow(clippy::unused_self))]
-    fn now(&self) -> Instant {
-        #[cfg(test)]
-        if let Some(frozen) = self.frozen {
-            return frozen;
-        }
-        Instant::now()
     }
 
     /// The most the display can show. Call this whenever that may have
@@ -476,7 +490,7 @@ impl Stage {
         } else {
             (self.standard, wgpu::SurfaceColorSpace::Auto)
         };
-        let Some(surface) = &self.surface else {
+        let RenderTarget::Surface(surface) = &self.target else {
             return false;
         };
         if format == self.config.format {
@@ -548,21 +562,23 @@ impl Stage {
     /// `SurfaceView` is hidden or backgrounded) while keeping the GPU device
     /// and compiled visualizer pipelines alive.
     pub fn detach_surface(&mut self) {
-        self.surface = None;
+        if matches!(self.target, RenderTarget::Surface(_)) {
+            self.target = RenderTarget::Detached;
+        }
         self.rest();
     }
 
     /// Attaches a fresh swapchain surface and configures it at the current size.
     pub fn attach_surface(&mut self, surface: wgpu::Surface<'static>) {
         surface.configure(&self.device, &self.config);
-        self.surface = Some(surface);
+        self.target = RenderTarget::Surface(surface);
         self.held = None;
         self.disturb();
     }
 
     /// Whether there is somewhere to draw: a live surface, or a sink.
     pub fn has_surface(&self) -> bool {
-        self.surface.is_some() || self.readback.is_some()
+        !matches!(self.target, RenderTarget::Detached)
     }
 
     /// Matches the surface to its size in pixels. Resize the visualizers too.
@@ -570,11 +586,12 @@ impl Stage {
         let largest = self.device.limits().max_texture_dimension_2d;
         self.config.width = width.clamp(1, largest);
         self.config.height = height.clamp(1, largest);
-        if let Some(surface) = &self.surface {
-            surface.configure(&self.device, &self.config);
-        }
-        if let Some(readback) = &mut self.readback {
-            readback.resize(&self.device, self.config.width, self.config.height);
+        match &mut self.target {
+            RenderTarget::Detached => {}
+            RenderTarget::Surface(surface) => surface.configure(&self.device, &self.config),
+            RenderTarget::Readback(readback) => {
+                readback.resize(&self.device, self.config.width, self.config.height);
+            }
         }
         self.rest();
         self.disturb();
@@ -623,6 +640,28 @@ impl Stage {
         dt: f32,
         moment: &Moment,
     ) -> Drawn {
+        self.draw_with_at(visualizer, leaving, dt, moment, Instant::now())
+    }
+
+    #[cfg(test)]
+    fn draw_at(
+        &mut self,
+        visualizer: &mut dyn Visualizer,
+        dt: f32,
+        moment: &Moment,
+        now: Instant,
+    ) -> Drawn {
+        self.draw_with_at(visualizer, None, dt, moment, now)
+    }
+
+    fn draw_with_at(
+        &mut self,
+        visualizer: &mut dyn Visualizer,
+        leaving: Option<&mut dyn Visualizer>,
+        dt: f32,
+        moment: &Moment,
+        now: Instant,
+    ) -> Drawn {
         if self.failed.load(Ordering::Acquire) {
             return Drawn::Lost;
         }
@@ -632,7 +671,7 @@ impl Stage {
             self.paces.insert(self.current.clone(), pace);
         }
         visualizer.update(dt, moment);
-        self.keep_pace();
+        self.keep_pace(now);
         let (shown, view) = match self.acquire() {
             Ok(acquired) => acquired,
             Err(why) => return why,
@@ -667,7 +706,6 @@ impl Stage {
         }
         let target = aside.as_ref().unwrap_or(shown_in);
         // While a switch lasts, the new picture goes to the transition first.
-        let now = self.now();
         let arriving = self.transitions.target(now);
         if let (Some(leaving), Some((name, picture))) = (leaving, self.transitions.leaving(now)) {
             leaving.update(dt, moment);
@@ -719,7 +757,7 @@ impl Stage {
     }
 
     /// Tells the governor about the last frame.
-    fn keep_pace(&mut self) {
+    fn keep_pace(&mut self, transition_now: Instant) {
         let now = Instant::now();
         let interval = now.duration_since(self.drawn_at).as_secs_f32();
         self.drawn_at = now;
@@ -728,7 +766,7 @@ impl Stage {
             .as_mut()
             .and_then(|clock| clock.read(&self.device));
         self.pace().note(work);
-        if self.transitions.active(self.now()) {
+        if self.transitions.active(transition_now) {
             // Two visualizers take longer than one, which says nothing about
             // whether either is too slow.
             self.pace().disturb();
@@ -774,37 +812,39 @@ impl Stage {
     /// Where the next frame goes, and a view of the texture to draw it in.
     fn acquire(&mut self) -> Result<(Shown, wgpu::TextureView), Drawn> {
         use wgpu::CurrentSurfaceTexture as Texture;
-        if let Some(readback) = &self.readback {
-            if readback.sink.ready() {
-                return Ok((Shown::Readback, view_of(&readback.texture)));
-            }
-            // Not the GPU running late either.
-            self.disturb();
-            return Err(Drawn::Occluded);
-        }
-        let Some(surface) = &self.surface else {
-            return Err(Drawn::Occluded);
-        };
-        let (texture, stale) = match surface.get_current_texture() {
-            Texture::Success(texture) => (texture, false),
-            Texture::Suboptimal(texture) => (texture, true),
-            other => {
-                let outcome = match other {
-                    Texture::Occluded => Drawn::Occluded,
-                    Texture::Outdated => {
-                        surface.configure(&self.device, &self.config);
-                        Drawn::Retry
-                    }
-                    Texture::Lost | Texture::Validation => Drawn::Lost,
-                    _ => Drawn::Retry,
-                };
-                // Whatever this was, it wasn't the GPU running late.
+        match &self.target {
+            RenderTarget::Detached => Err(Drawn::Occluded),
+            RenderTarget::Readback(readback) => {
+                if readback.sink.ready() {
+                    return Ok((Shown::Readback, view_of(&readback.texture)));
+                }
+                // Not the GPU running late either.
                 self.disturb();
-                return Err(outcome);
+                Err(Drawn::Occluded)
             }
-        };
-        let view = view_of(&texture.texture);
-        Ok((Shown::Surface(texture, stale), view))
+            RenderTarget::Surface(surface) => {
+                let (texture, stale) = match surface.get_current_texture() {
+                    Texture::Success(texture) => (texture, false),
+                    Texture::Suboptimal(texture) => (texture, true),
+                    other => {
+                        let outcome = match other {
+                            Texture::Occluded => Drawn::Occluded,
+                            Texture::Outdated => {
+                                surface.configure(&self.device, &self.config);
+                                Drawn::Retry
+                            }
+                            Texture::Lost | Texture::Validation => Drawn::Lost,
+                            _ => Drawn::Retry,
+                        };
+                        // Whatever this was, it wasn't the GPU running late.
+                        self.disturb();
+                        return Err(outcome);
+                    }
+                };
+                let view = view_of(&texture.texture);
+                Ok((Shown::Surface(texture, stale), view))
+            }
+        }
     }
 
     fn encoder(&self) -> wgpu::CommandEncoder {
@@ -817,13 +857,13 @@ impl Stage {
             Shown::Surface(texture, stale) => {
                 self.queue.submit([encoder.finish()]);
                 self.queue.present(texture);
-                if stale && let Some(surface) = &self.surface {
+                if stale && let RenderTarget::Surface(surface) = &self.target {
                     surface.configure(&self.device, &self.config);
                 }
                 Drawn::Presented
             }
             Shown::Readback => {
-                let Some(readback) = &self.readback else {
+                let RenderTarget::Readback(readback) = &self.target else {
                     return Drawn::Lost;
                 };
                 readback.copy(&mut encoder);
@@ -1138,40 +1178,42 @@ mod tests {
         stage.crowded = Some(false);
         for shuffled in [false, true] {
             let start = Instant::now();
-            stage.frozen = Some(start);
-            stage.draw(&mut red, 0.016, &moment);
+            stage.draw_at(&mut red, 0.016, &moment, start);
             let red_frame = last_frame(&shared);
-            stage.switch(
+            stage.switch_at(
                 &mut red,
                 "blue",
                 Switch {
                     shuffled,
                     ..click()
                 },
+                start,
             );
             let duration = stage.transitions.duration().expect("a transition");
 
-            stage.draw(&mut blue, 0.016, &moment);
+            stage.draw_at(&mut blue, 0.016, &moment, start);
             assert!(
                 close(&last_frame(&shared), &red_frame, 2),
                 "it starts from the old picture"
             );
 
             // Both are there in between.
-            stage.frozen = Some(start + stage.transitions.halfway().unwrap());
-            assert_eq!(stage.draw(&mut blue, 0.016, &moment), Drawn::Presented);
+            let mid = start + stage.transitions.halfway().unwrap();
+            assert_eq!(
+                stage.draw_at(&mut blue, 0.016, &moment, mid),
+                Drawn::Presented
+            );
             let middle = first_pixel(&shared);
             assert!(middle[0] > 100 && middle[2] > 100, "{middle:?}");
 
             // Just before the end it is the new picture, or nearly.
-            stage.frozen = Some(start + duration.saturating_sub(Duration::from_millis(1)));
-            stage.draw(&mut blue, 0.016, &moment);
+            let almost = start + duration.saturating_sub(Duration::from_millis(1));
+            stage.draw_at(&mut blue, 0.016, &moment, almost);
             let blue_frame: Vec<u8> = [255, 0, 0, 255].repeat(48 * 48);
             assert!(close(&last_frame(&shared), &blue_frame, 8));
 
             // Then it is gone, and the new picture is the whole of it.
-            stage.frozen = Some(start + duration);
-            stage.draw(&mut blue, 0.016, &moment);
+            stage.draw_at(&mut blue, 0.016, &moment, start + duration);
             assert!(!stage.transitions.running());
             assert_eq!(first_pixel(&shared), [255, 0, 0, 255]);
             stage.follow("red");
@@ -1202,18 +1244,17 @@ mod tests {
             let mut old = lamp(&stage, side, 0.3, 0.2);
             let mut new = lamp(&stage, side, 0.6, 0.1);
             let start = Instant::now();
-            stage.frozen = Some(start);
-            stage.follow("old");
-            stage.draw(&mut old, 0.016, &moment);
+            stage.follow_at("old", start);
+            stage.draw_at(&mut old, 0.016, &moment, start);
             let before = last_frame(&shared);
-            stage.draw(&mut new, 0.016, &moment);
+            stage.draw_at(&mut new, 0.016, &moment, start);
             let after = last_frame(&shared);
-            stage.switch(&mut old, "new", click());
-            stage.draw(&mut new, 0.016, &moment);
+            stage.switch_at(&mut old, "new", click(), start);
+            stage.draw_at(&mut new, 0.016, &moment, start);
             assert!(close(&last_frame(&shared), &before, 2), "{width}x{height}");
             let last = stage.transitions.duration().unwrap();
-            stage.frozen = Some(start + last.saturating_sub(Duration::from_micros(10)));
-            stage.draw(&mut new, 0.016, &moment);
+            let almost = start + last.saturating_sub(Duration::from_micros(10));
+            stage.draw_at(&mut new, 0.016, &moment, almost);
             assert!(close(&last_frame(&shared), &after, 3), "{width}x{height}");
         }
     }
@@ -1244,13 +1285,11 @@ mod tests {
         let mut middles = Vec::new();
         for reduced in [false, true] {
             stage.set_reduced_motion(reduced);
-            stage.frozen = Some(start);
-            stage.follow("old");
-            stage.switch(&mut old, "new", click());
+            stage.follow_at("old", start);
+            stage.switch_at(&mut old, "new", click(), start);
             let halfway = stage.transitions.halfway().unwrap();
-            stage.draw(&mut new, 0.016, &moment);
-            stage.frozen = Some(start + halfway);
-            stage.draw(&mut new, 0.016, &moment);
+            stage.draw_at(&mut new, 0.016, &moment, start);
+            stage.draw_at(&mut new, 0.016, &moment, start + halfway);
             middles.push(last_frame(&shared));
         }
         let lit = |frame: &[u8], x: usize| frame[(64 * 128 + x) * 4 + 1];
@@ -1282,17 +1321,15 @@ mod tests {
                 let mut old = lamp(&stage, 128, from.0, from.1);
                 let mut new = lamp(&stage, 128, to.0, to.1);
                 let start = Instant::now();
-                stage.frozen = Some(start);
-                stage.follow("old");
-                stage.draw(&mut old, 0.016, &moment);
+                stage.follow_at("old", start);
+                stage.draw_at(&mut old, 0.016, &moment, start);
                 let (before, _) = weigh(&last_frame(&shared), 128);
-                stage.draw(&mut new, 0.016, &moment);
+                stage.draw_at(&mut new, 0.016, &moment, start);
                 let (after, _) = weigh(&last_frame(&shared), 128);
-                stage.switch(&mut old, "new", click());
+                stage.switch_at(&mut old, "new", click(), start);
                 let duration = stage.transitions.duration().unwrap();
                 for step in 0..30_u32 {
-                    stage.frozen = Some(start + duration * step / 30);
-                    stage.draw(&mut new, 0.016, &moment);
+                    stage.draw_at(&mut new, 0.016, &moment, start + duration * step / 30);
                     let (now, _) = weigh(&last_frame(&shared), 128);
                     assert!(
                         now < before.max(after) * 1.1 && now > before.min(after) * 0.6,
@@ -1316,18 +1353,17 @@ mod tests {
         stage.crowded = Some(false);
         for part in [0.2, 0.5, 0.8] {
             let start = Instant::now();
-            stage.frozen = Some(start);
-            stage.draw(&mut red, 0.016, &moment);
-            stage.switch(&mut red, "blue", click());
+            stage.draw_at(&mut red, 0.016, &moment, start);
+            stage.switch_at(&mut red, "blue", click(), start);
             let duration = stage.transitions.duration().unwrap();
-            stage.draw(&mut blue, 0.016, &moment);
-            stage.frozen = Some(start + duration.mul_f64(part));
-            stage.draw(&mut blue, 0.016, &moment);
+            stage.draw_at(&mut blue, 0.016, &moment, start);
+            let at = start + duration.mul_f64(part);
+            stage.draw_at(&mut blue, 0.016, &moment, at);
             let halfway = last_frame(&shared);
 
             // Part red and part blue is on screen, so the next one starts there.
-            stage.switch(&mut blue, "green", click());
-            stage.draw_with(&mut green, None, 0.016, &moment);
+            stage.switch_at(&mut blue, "green", click(), at);
+            stage.draw_with_at(&mut green, None, 0.016, &moment, at);
             assert!(
                 close(&last_frame(&shared), &halfway, 2),
                 "no jump at a second switch {part} of the way"
@@ -1336,15 +1372,15 @@ mod tests {
         }
 
         // Following, resting, and resizing drop the transition and its pictures.
-        stage.frozen = Some(Instant::now());
-        stage.switch(&mut green, "red", click());
+        let now = Instant::now();
+        stage.switch_at(&mut green, "red", click(), now);
         assert!(stage.transitions.running());
-        stage.follow("green");
+        stage.follow_at("green", now);
         assert!(!stage.transitions.running());
-        stage.switch(&mut green, "red", click());
+        stage.switch_at(&mut green, "red", click(), now);
         stage.rest();
         assert!(!stage.transitions.running());
-        stage.switch(&mut red, "blue", click());
+        stage.switch_at(&mut red, "blue", click(), now);
         stage.resize(6, 6);
         assert!(!stage.transitions.running(), "a resize ends a transition");
     }
@@ -1391,21 +1427,20 @@ mod tests {
         let moment = quiet.moment();
         stage.crowded = Some(false);
         let start = Instant::now();
-        stage.frozen = Some(start);
-        stage.switch(&mut old, "blue", live());
+        stage.switch_at(&mut old, "blue", live(), start);
         // The switch itself draws nothing of the old one, so its simulation
         // takes no extra step.
         assert_eq!((old.updates, old.renders), (0, 0));
-        assert_eq!(stage.leaving(), Some("red"));
+        assert_eq!(stage.leaving_at(start), Some("red"));
         for frames in 1..=5 {
-            stage.draw_with(&mut new, Some(&mut old), 0.016, &moment);
+            stage.draw_with_at(&mut new, Some(&mut old), 0.016, &moment, start);
             assert_eq!((old.updates, old.renders), (frames, frames));
         }
         // At full size, since there is room.
         assert!(old.levels.iter().all(|level| level.pixels > 0.99));
-        stage.frozen = Some(start + stage.transitions.duration().unwrap());
-        stage.draw_with(&mut new, Some(&mut old), 0.016, &moment);
-        assert_eq!(stage.leaving(), None);
+        let end = start + stage.transitions.duration().unwrap();
+        stage.draw_with_at(&mut new, Some(&mut old), 0.016, &moment, end);
+        assert_eq!(stage.leaving_at(end), None);
         assert_eq!(old.updates, 5, "the old visualizer rests once it is over");
     }
 
@@ -1419,10 +1454,10 @@ mod tests {
         let quiet = Quiet::default();
         let moment = quiet.moment();
         stage.crowded = Some(true);
-        stage.frozen = Some(Instant::now());
-        stage.switch(&mut old, "blue", live());
+        let start = Instant::now();
+        stage.switch_at(&mut old, "blue", live(), start);
         for _ in 0..3 {
-            stage.draw_with(&mut new, Some(&mut old), 0.016, &moment);
+            stage.draw_with_at(&mut new, Some(&mut old), 0.016, &moment, start);
         }
         assert_eq!(old.updates, 3, "it keeps moving");
         assert_eq!(old.levels.len(), 3);
@@ -1471,18 +1506,21 @@ mod tests {
         let moment = quiet.moment();
         stage.crowded = Some(false);
         let start = Instant::now();
-        stage.frozen = Some(start);
-        stage.switch(&mut red, "blue", live());
-        stage.draw_with(&mut blue, Some(&mut red), 0.016, &moment);
-        stage.frozen = Some(start + stage.transitions.duration().unwrap() / 2);
-        stage.draw_with(&mut blue, Some(&mut red), 0.016, &moment);
+        stage.switch_at(&mut red, "blue", live(), start);
+        stage.draw_with_at(&mut blue, Some(&mut red), 0.016, &moment, start);
+        let mid = start + stage.transitions.duration().unwrap() / 2;
+        stage.draw_with_at(&mut blue, Some(&mut red), 0.016, &moment, mid);
         let halfway = last_frame(&shared);
         let renders = blue.renders;
         // Blue is arriving; leave it for green.
-        stage.switch(&mut blue, "green", live());
-        assert_eq!(stage.leaving(), None, "the old picture is a frozen one now");
+        stage.switch_at(&mut blue, "green", live(), mid);
+        assert_eq!(
+            stage.leaving_at(mid),
+            None,
+            "the old picture is a frozen one now"
+        );
         // The renderer passes `blue` all the same, as it cannot know.
-        stage.draw_with(&mut green, Some(&mut blue), 0.016, &moment);
+        stage.draw_with_at(&mut green, Some(&mut blue), 0.016, &moment, mid);
         assert!(
             close(&last_frame(&shared), &halfway, 2),
             "no jump at the second switch"
@@ -1500,16 +1538,16 @@ mod tests {
         };
         let mut red = Fill(wgpu::Color::RED);
         stage.crowded = Some(false);
-        stage.frozen = Some(Instant::now());
-        stage.switch(&mut red, "blue", click());
-        assert!(stage.switching());
-        stage.follow("blue");
+        let now = Instant::now();
+        stage.switch_at(&mut red, "blue", click(), now);
+        assert!(stage.switching_at(now));
+        stage.follow_at("blue", now);
         assert!(
-            stage.switching(),
+            stage.switching_at(now),
             "the same visualizer again changes nothing"
         );
-        stage.follow("green");
-        assert!(!stage.switching(), "another one ends it");
+        stage.follow_at("green", now);
+        assert!(!stage.switching_at(now), "another one ends it");
     }
 
     #[test]
@@ -1523,11 +1561,9 @@ mod tests {
         let moment = quiet.moment();
         stage.crowded = Some(false);
         let start = Instant::now();
-        stage.frozen = Some(start);
-        stage.switch(&mut red, "blue", click());
+        stage.switch_at(&mut red, "blue", click(), start);
         let duration = stage.transitions.duration().unwrap();
-        stage.frozen = Some(start + duration);
-        stage.draw(&mut blue, 0.016, &moment);
+        stage.draw_at(&mut blue, 0.016, &moment, start + duration);
         assert!(!stage.transitions.running());
         assert!(stage.transitions.keeps_pictures());
         stage.rest();
@@ -1717,39 +1753,10 @@ mod tests {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         Transitions::new(device, format).build_now();
         let _ = Tinter::new(device, format);
-        let visualizers: [Box<dyn Visualizer>; 6] = [
-            Box::new(crate::particles::Particles::new(
-                device,
-                queue,
-                format,
-                crate::particles::Quality::default(),
-            )),
-            Box::new(crate::black_hole::BlackHole::new(
-                device,
-                queue,
-                format,
-                crate::black_hole::Quality::default(),
-            )),
-            Box::new(crate::ink::Ink::new(
-                device,
-                queue,
-                format,
-                crate::ink::Quality::default(),
-            )),
-            Box::new(crate::oscilloscope::Oscilloscope::new(
-                device,
-                queue,
-                format,
-                crate::oscilloscope::Quality::default(),
-            )),
-            Box::new(crate::fractal::Fractal::new(device, queue, format)),
-            Box::new(crate::pulsar::Pulsar::new(
-                device,
-                queue,
-                format,
-                crate::pulsar::Quality::default(),
-            )),
-        ];
+        let visualizers: Vec<Box<dyn Visualizer>> = crate::VisualizerKind::ALL
+            .into_iter()
+            .map(|kind| kind.build(device, queue, format))
+            .collect();
         let target = view_of(&device.create_texture(&wgpu::TextureDescriptor {
             label: Some("extended"),
             size: wgpu::Extent3d {
@@ -1795,16 +1802,21 @@ mod tests {
         let mut new = Fill(wgpu::Color::BLUE);
         let quiet = Quiet::default();
         let moment = quiet.moment();
-        let measure = |stage: &mut Stage, new: &mut Fill, old: Option<&mut Fill>, label: &str| {
+        let measure = |stage: &mut Stage,
+                       new: &mut Fill,
+                       old: Option<&mut Fill>,
+                       now: Instant,
+                       label: &str| {
             let mut times = Vec::new();
             let mut old = old;
             for _ in 0..16 {
-                stage.draw_with(
+                stage.draw_with_at(
                     new,
                     old.as_mut()
                         .map(|old| -> &mut dyn Visualizer { &mut **old }),
                     0.016,
                     &moment,
+                    now,
                 );
                 if let Some(work) = stage.pace().work() {
                     times.push(work);
@@ -1815,15 +1827,15 @@ mod tests {
             println!("{label}: {:.2} ms", middle * 1000.0);
         };
         stage.follow("blue");
-        measure(&mut stage, &mut new, None, "plain");
+        measure(&mut stage, &mut new, None, Instant::now(), "plain");
         // The first frame finds the light's way from nothing, so switch anew
         // for each one.
         let mut firsts = Vec::new();
         for _ in 0..16 {
-            stage.frozen = Some(Instant::now());
-            stage.follow("red");
-            stage.switch(&mut old, "blue", click());
-            stage.draw(&mut new, 0.016, &moment);
+            let now = Instant::now();
+            stage.follow_at("red", now);
+            stage.switch_at(&mut old, "blue", click(), now);
+            stage.draw_at(&mut new, 0.016, &moment, now);
             firsts.extend(stage.pace().work());
         }
         firsts.sort_by(f32::total_cmp);
@@ -1831,16 +1843,20 @@ mod tests {
         for progress in [0.0_f32, 0.25, 0.5, 0.75] {
             for crowded in [false, true] {
                 let start = Instant::now();
-                stage.frozen = Some(start);
-                stage.follow("red");
+                stage.follow_at("red", start);
                 stage.crowded = Some(crowded);
-                stage.switch(&mut old, "blue", if crowded { live() } else { click() });
+                stage.switch_at(
+                    &mut old,
+                    "blue",
+                    if crowded { live() } else { click() },
+                    start,
+                );
                 let duration = stage.transitions.duration().unwrap();
-                stage.frozen = Some(start + duration.mul_f32(progress));
                 measure(
                     &mut stage,
                     &mut new,
                     crowded.then_some(&mut old),
+                    start + duration.mul_f32(progress),
                     &format!("at {progress}, both live and the old one small: {crowded}"),
                 );
             }

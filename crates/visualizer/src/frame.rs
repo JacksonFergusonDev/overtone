@@ -1,154 +1,11 @@
-//! The audio frame `overtone_audio::visualizer` packs, and the beat grid.
+//! The audio frame `overtone_audio::visualizer` produces, and the beat grid.
 
 use crate::music::MusicState;
 use overtone_model::{BeatStructure, SectionKind};
 
-const VERSION: f32 = 5.0;
-const HEADER_FLOATS: usize = 23;
-pub const SPECTRUM_BINS: usize = 128;
-pub const WAVEFORM_SAMPLES: usize = 128;
-/// Bands the audio is split into, from sub-bass to treble, with crossovers at
-/// 140 Hz, 550 Hz, and 2.2 kHz.
-pub const DECON_BANDS: usize = 4;
-/// Sine partials the audio engine reports, one per frequency zone.
-pub const PARTIALS: usize = 5;
-const PARTIALS_START: usize =
-    HEADER_FLOATS + SPECTRUM_BINS + WAVEFORM_SAMPLES + DECON_BANDS * WAVEFORM_SAMPLES;
-/// Length of one packed frame.
-pub const FRAME_BYTES: usize = (PARTIALS_START + PARTIALS * 3) * 4;
-
-/// Loudness reported for silence, pauses, and the meter's first 400 ms.
-const SILENT_LUFS: f32 = -70.0;
-
-/// What the visualizers read from one packed frame.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Frame {
-    pub playing: bool,
-    pub position: f32,
-    pub duration: f32,
-    pub sub_bass: f32,
-    pub bass: f32,
-    pub mids: f32,
-    pub highs: f32,
-    /// Strongest attack of each drum since the last frame, 0 to 1 against
-    /// that voice's own recent peak.
-    pub kick_hit: f32,
-    pub snare_hit: f32,
-    pub hat_hit: f32,
-    pub momentary_lufs: f32,
-    /// Short-term (3 s) loudness in LUFS, with the same floor.
-    pub short_term_lufs: f32,
-    /// Smoothed level of the left and right channels, 0 to 1.
-    pub rms: [f32; 2],
-    /// Peak of the left and right channels, 0 to 1.
-    pub peak: [f32; 2],
-    /// Stereo correlation: 1 is mono, 0 wide, and -1 out of phase.
-    pub correlation: f32,
-    /// Smoothed spectral flux: how much new sound just arrived.
-    pub onset_flux: f32,
-    /// Spectral centroid, smoothed: how bright the sound is.
-    pub centroid: f32,
-    /// Low-end and treble attack estimates of the mix, which `kick_hit` and
-    /// `hat_hit` refine per voice.
-    pub kick: f32,
-    pub hi_hat: f32,
-    /// The playback reached the end of the track.
-    pub ended: bool,
-    /// The lowest strong partial: cycles in the 1,024-sample window, then
-    /// amplitude.
-    pub bass_partial: [f32; 2],
-    /// The strongest sine in each of five frequency zones, lowest zone first
-    /// (25 to 120, 120 to 280, 280 to 650, 650 to 1,500, and 1,500 to
-    /// 3,400 Hz): cycles, amplitude, and phase in radians of each.
-    pub partials: [[f32; 3]; PARTIALS],
-    /// Level of each band from low to high, 0 to 1.
-    pub spectrum: [f32; SPECTRUM_BINS],
-    /// The latest stretch of the signal, about -1 to 1.
-    pub waveform: [f32; WAVEFORM_SAMPLES],
-    /// The same stretch split into `DECON_BANDS` bands that add up to it.
-    pub band_waves: [[f32; WAVEFORM_SAMPLES]; DECON_BANDS],
-}
-
-impl Default for Frame {
-    fn default() -> Self {
-        Self {
-            playing: false,
-            position: 0.0,
-            duration: 0.0,
-            sub_bass: 0.0,
-            bass: 0.0,
-            mids: 0.0,
-            highs: 0.0,
-            kick_hit: 0.0,
-            snare_hit: 0.0,
-            hat_hit: 0.0,
-            momentary_lufs: SILENT_LUFS,
-            short_term_lufs: SILENT_LUFS,
-            rms: [0.0; 2],
-            peak: [0.0; 2],
-            correlation: 1.0,
-            onset_flux: 0.0,
-            centroid: 0.0,
-            kick: 0.0,
-            hi_hat: 0.0,
-            ended: false,
-            bass_partial: [0.0; 2],
-            partials: [[0.0; 3]; PARTIALS],
-            spectrum: [0.0; SPECTRUM_BINS],
-            waveform: [0.0; WAVEFORM_SAMPLES],
-            band_waves: [[0.0; WAVEFORM_SAMPLES]; DECON_BANDS],
-        }
-    }
-}
-
-impl Frame {
-    /// Reads a packed frame, or `None` if it has another layout.
-    pub fn parse(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() != FRAME_BYTES {
-            return None;
-        }
-        let at = |i: usize| {
-            let value = f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap_or_default());
-            if value.is_finite() { value } else { 0.0 }
-        };
-        // Versions are small whole numbers, so this comparison is exact.
-        if (at(0) - VERSION).abs() > f32::EPSILON {
-            return None;
-        }
-        Some(Self {
-            playing: at(1) > 0.5,
-            position: at(2),
-            duration: at(3),
-            sub_bass: at(9),
-            bass: at(10),
-            mids: at(11),
-            highs: at(12),
-            momentary_lufs: at(16),
-            short_term_lufs: at(17),
-            rms: [at(4), at(5)],
-            peak: [at(6), at(7)],
-            correlation: at(8),
-            onset_flux: at(13),
-            centroid: at(14),
-            ended: at(15) > 0.5,
-            kick: at(18),
-            hi_hat: at(19),
-            kick_hit: at(20),
-            snare_hit: at(21),
-            hat_hit: at(22),
-            bass_partial: [at(PARTIALS_START), at(PARTIALS_START + 1)],
-            partials: std::array::from_fn(|p| {
-                std::array::from_fn(|k| at(PARTIALS_START + p * 3 + k))
-            }),
-            spectrum: std::array::from_fn(|i| at(HEADER_FLOATS + i)),
-            waveform: std::array::from_fn(|i| at(HEADER_FLOATS + SPECTRUM_BINS + i)),
-            band_waves: std::array::from_fn(|band| {
-                let start = HEADER_FLOATS + SPECTRUM_BINS + WAVEFORM_SAMPLES * (band + 1);
-                std::array::from_fn(|i| at(start + i))
-            }),
-        })
-    }
-}
+pub use overtone_model::{
+    DECON_BANDS, PARTIALS, SPECTRUM_BINS, VisualizerFrame as Frame, WAVEFORM_SAMPLES,
+};
 
 /// Where the playhead sits in the track's structure, and what the track's
 /// music map says about the moment (`music`).
@@ -307,21 +164,7 @@ mod tests {
     use overtone_audio::visualizer as dsp;
 
     #[test]
-    fn values_that_are_not_finite_read_as_zero() {
-        let mut bytes = dsp::VisualizerDsp::new(48_000).compute_frame(true, 1.0, 180.0, false);
-        for (index, value) in [(9, f32::NAN), (16, f32::NEG_INFINITY), (3, f32::INFINITY)] {
-            bytes[index * 4..index * 4 + 4].copy_from_slice(&value.to_le_bytes());
-        }
-        let frame = Frame::parse(&bytes).unwrap();
-        assert_eq!(
-            [frame.sub_bass, frame.momentary_lufs, frame.duration],
-            [0.0; 3]
-        );
-    }
-
-    #[test]
-    fn reads_the_frames_the_audio_engine_packs() {
-        assert_eq!(FRAME_BYTES, dsp::FRAME_BYTES);
+    fn consumes_the_frames_the_audio_engine_produces() {
         let mut analyzer = dsp::VisualizerDsp::new(48_000);
         let tone: Vec<f32> = (0..48_000)
             .flat_map(|i| {
@@ -330,7 +173,7 @@ mod tests {
             })
             .collect();
         analyzer.push_interleaved_stereo(&tone);
-        let frame = Frame::parse(&analyzer.compute_frame(true, 12.5, 180.0, false)).unwrap();
+        let frame: Frame = analyzer.compute_frame(true, 12.5, 180.0, false);
         assert!(frame.playing);
         assert!((frame.position - 12.5).abs() < 1e-3);
         assert!((frame.duration - 180.0).abs() < 1e-3);
@@ -349,30 +192,6 @@ mod tests {
             let sum: f32 = frame.band_waves.iter().map(|band| band[i]).sum();
             assert!((sum - sample).abs() < 1e-3);
         }
-    }
-
-    #[test]
-    fn reads_every_partial_from_a_packed_frame() {
-        let mut floats = vec![0.0_f32; FRAME_BYTES / 4];
-        floats[0] = VERSION;
-        for p in 0..PARTIALS {
-            for k in 0..3 {
-                floats[PARTIALS_START + p * 3 + k] = (p * 10 + k + 1) as f32;
-            }
-        }
-        let bytes: Vec<u8> = floats.iter().flat_map(|f| f.to_le_bytes()).collect();
-        let frame = Frame::parse(&bytes).unwrap();
-        for (p, partial) in frame.partials.iter().enumerate() {
-            let at = (p * 10) as f32;
-            assert_eq!(*partial, [at + 1.0, at + 2.0, at + 3.0]);
-        }
-        assert_eq!(frame.bass_partial, [1.0, 2.0]);
-    }
-
-    #[test]
-    fn refuses_other_layouts() {
-        assert_eq!(Frame::parse(&[0; 12]), None);
-        assert_eq!(Frame::parse(&vec![0; FRAME_BYTES]), None);
     }
 
     #[test]
@@ -486,37 +305,6 @@ mod tests {
         assert!(at(1.2).beat_pulse < 0.2 && at(1.2).beat_pulse > 0.0);
         assert!(at(1.6).downbeat_pulse > 0.0);
         assert!(at(1.95).downbeat_pulse.abs() < 1e-6);
-    }
-
-    #[test]
-    fn reads_every_header_slot_where_the_audio_engine_puts_it() {
-        // Every float is its own index, so a field read from the wrong slot
-        // shows as the wrong number. The version is the one exception.
-        let mut bytes = Vec::with_capacity(FRAME_BYTES);
-        for i in 0..FRAME_BYTES / 4 {
-            let value = if i == 0 { VERSION } else { i as f32 };
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        let frame = Frame::parse(&bytes).expect("a frame");
-        assert!(frame.playing);
-        assert_eq!((frame.position, frame.duration), (2.0, 3.0));
-        assert_eq!(frame.rms, [4.0, 5.0]);
-        assert_eq!(frame.peak, [6.0, 7.0]);
-        assert_eq!(frame.correlation, 8.0);
-        assert_eq!(
-            (frame.sub_bass, frame.bass, frame.mids, frame.highs),
-            (9.0, 10.0, 11.0, 12.0)
-        );
-        assert_eq!((frame.onset_flux, frame.centroid), (13.0, 14.0));
-        assert!(frame.ended);
-        assert_eq!((frame.momentary_lufs, frame.short_term_lufs), (16.0, 17.0));
-        assert_eq!((frame.kick, frame.hi_hat), (18.0, 19.0));
-        assert_eq!(
-            (frame.kick_hit, frame.snare_hit, frame.hat_hit),
-            (20.0, 21.0, 22.0)
-        );
-        assert_eq!(frame.spectrum[0], HEADER_FLOATS as f32);
-        assert_eq!(frame.partials[1][0], (PARTIALS_START + 3) as f32);
     }
 
     #[test]
