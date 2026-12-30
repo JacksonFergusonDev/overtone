@@ -78,6 +78,9 @@ const FEATURE_FFT_SIZE: usize = 2048;
 /// self-similarity (`engineering/spikes/music-analysis-alternatives/results.md`).
 const SPECTRAL_BANDS: usize = 8;
 
+/// Held while the beat models are checked, downloaded, or written.
+static BEAT_MODELS: model_store::FamilyLock = model_store::FamilyLock::new();
+
 /// Coarse spectral/energy frame collected during the single decode pass.
 #[derive(Debug, Clone, Copy)]
 struct CoarseFrame {
@@ -100,7 +103,7 @@ pub fn ensure_beat_model_in(model_dir: &Path, search_dirs: &[PathBuf]) -> Result
     {
         return Ok(found);
     }
-    let _guard = model_store::lock();
+    let _guard = BEAT_MODELS.lock();
     fs::create_dir_all(model_dir)
         .map_err(|err| format!("failed to create model cache dir: {err}"))?;
     let path = model_dir.join(BEAT_MODEL.name);
@@ -124,7 +127,7 @@ pub fn ensure_beat_model(model_dir: &Path) -> Result<PathBuf, String> {
 /// Writes the embedded mel front end into `model_dir` unless a copy with the
 /// right hash is already there (an older version downloaded the same file).
 pub fn ensure_mel_model(model_dir: &Path) -> Result<PathBuf, String> {
-    let _guard = model_store::lock();
+    let _guard = BEAT_MODELS.lock();
     fs::create_dir_all(model_dir)
         .map_err(|err| format!("failed to create model cache dir: {err}"))?;
     let path = model_dir.join(MEL_MODEL.name);
@@ -959,6 +962,25 @@ mod tests {
         ));
         assert!(script.contains(&format!("commit={MODEL_COMMIT}\n")));
         assert!(script.contains(BEAT_MODEL.name));
+    }
+
+    /// The activity models take minutes to download, and the next track's beats
+    /// can't wait for them.
+    #[test]
+    fn beat_models_do_not_wait_for_an_activity_model_download() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let model_dir = dir.path().to_path_buf();
+        let (done, finished) = std::sync::mpsc::channel();
+        let downloading = super::super::activity::ACTIVITY_MODELS.lock();
+        let worker = std::thread::spawn(move || {
+            let _ = done.send(ensure_mel_model(&model_dir));
+        });
+        let result = finished.recv_timeout(Duration::from_mins(1));
+        drop(downloading);
+        worker.join().expect("worker");
+        result
+            .expect("waited for the activity models' lock")
+            .expect("write");
     }
 
     #[test]
