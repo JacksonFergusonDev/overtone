@@ -10,7 +10,11 @@ import {
   openAndroidSetsFolder,
   requestStorageAccess,
 } from "../lib/platform";
-import { playSet, usePlayer } from "../store/player";
+import {
+  playingSet as selectPlayingSet,
+  playSet,
+  usePlayer,
+} from "../store/player";
 import {
   changeSetsFolder,
   chaptersOf,
@@ -125,7 +129,7 @@ function FolderSettings({
 export function SetsView() {
   const phone = useMediaQuery(PHONE_LAYOUT);
   const { catalog, selected, notes, error } = useSets();
-  const playingSet = usePlayer((state) => state.currentSet);
+  const playingSet = usePlayer(selectPlayingSet);
   const playing = usePlayer((state) => state.playing);
   const [query, setQuery] = useState("");
   const [chosenFolder, setFolder] = useState("");

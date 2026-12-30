@@ -235,7 +235,7 @@ pub async fn audit_tracks(
     track_ids: Option<Vec<TrackId>>,
     on_progress: Channel<AuditProgress>,
 ) -> Result<AuditReport, CommandError> {
-    let slot = state.start_audit()?;
+    let slot = state.start_job("an audit")?;
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let cancel = slot.cancel_flag();
@@ -399,7 +399,7 @@ mod tests {
     fn cancelled_audit_reports_skipped_tracks() {
         let dir = TempDir::new().expect("tempdir");
         let state = scanned_state(&dir, 3);
-        let slot = state.start_audit().expect("slot");
+        let slot = state.start_job("an audit").expect("slot");
         state.cancel_audit();
         let report =
             run_audit(state.library_path(), None, slot.cancel_flag(), &|_| {}).expect("audit");

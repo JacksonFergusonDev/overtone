@@ -8,6 +8,7 @@ import { useLibrary } from "./library";
 import {
   playCheckedItem,
   playFromSource,
+  playingTrackId,
   playQueued,
   playTrack,
   seek,
@@ -53,7 +54,7 @@ function setTracks(list = LIST): void {
   });
 }
 
-const current = () => usePlayer.getState().currentId;
+const current = () => playingTrackId(usePlayer.getState());
 const queued = (): TrackId[] =>
   useQueue.getState().entries.map((entry) => entry.trackId);
 const keyOf = (id: TrackId): number =>

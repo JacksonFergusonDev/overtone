@@ -77,7 +77,7 @@ pub async fn write_tags(
     track_ids: Option<Vec<TrackId>>,
     on_progress: Channel<TagWriteProgress>,
 ) -> Result<MirrorReport, CommandError> {
-    let slot = state.start_audit()?;
+    let slot = state.start_job("a tag write")?;
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let mut library = Library::open(&library_path).map_err(CoreError::from)?;
@@ -105,7 +105,7 @@ pub async fn restore_original_tags(
     state: State<'_, AppState>,
     track_ids: Option<Vec<TrackId>>,
 ) -> Result<MirrorReport, CommandError> {
-    let slot = state.start_audit()?;
+    let slot = state.start_job("a tag restore")?;
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let _slot = slot;
@@ -313,7 +313,7 @@ pub async fn lookup_tracks(
     track_ids: Option<Vec<TrackId>>,
     on_progress: Channel<LookupProgress>,
 ) -> Result<LookupReport, CommandError> {
-    let slot = state.start_audit()?;
+    let slot = state.start_job("a metadata lookup")?;
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let cancel = slot.cancel_flag();

@@ -294,7 +294,9 @@ describe("available and checked items", () => {
   it("names Play and the steps after what is playing", async () => {
     await renderApp();
     expect(item("playback.toggle")).toEqual({ enabled: true });
-    act(() => usePlayer.setState({ playing: true, currentId: 1 }));
+    act(() =>
+      usePlayer.setState({ playing: true, source: { kind: "track", id: 1 } }),
+    );
     expect(item("playback.toggle").title).toBe("Pause");
     expect(canRun("playback.forward")).toBe(true);
     act(() => setView("double"));
@@ -619,7 +621,7 @@ describe("who runs a shortcut", () => {
   it("leaves a Mac browser its own shortcuts", async () => {
     onMac();
     await renderApp();
-    act(() => usePlayer.setState({ currentId: 1 }));
+    act(() => usePlayer.setState({ source: { kind: "track", id: 1 } }));
     expect(canRun("playback.inspect")).toBe(true);
     expect(press("Cmd+L", "metaKey")).toBe(false);
     expect(press("Cmd+O", "metaKey")).toBe(false);
