@@ -22,7 +22,7 @@ pub fn enqueue(library: &Library, host_id: &str, op: &CompanionOp) -> Result<(),
         value: err.to_string(),
     })?;
     let op_id = Uuid::new_v4().to_string();
-    library.enqueue_companion_op(
+    library.companion_client().enqueue_companion_op(
         &op_id,
         host_id,
         op.kind_str(),
@@ -45,6 +45,7 @@ fn remote_vibe_id(
     vibe: VibeId,
 ) -> Result<Option<i64>, LibraryError> {
     Ok(library
+        .companion_client()
         .companion_vibe_map(host_id)?
         .into_iter()
         .find_map(|(remote, local)| (local == vibe).then_some(remote)))
@@ -57,7 +58,7 @@ pub fn remote_vibe_ids(
     vibe: VibeId,
 ) -> Result<HashMap<String, i64>, LibraryError> {
     let mut ids = HashMap::new();
-    for host in library.list_companion_hosts()? {
+    for host in library.companion_client().list_companion_hosts()? {
         if let Some(remote) = remote_vibe_id(library, &host.host_id, vibe)? {
             ids.insert(host.host_id, remote);
         }
@@ -82,7 +83,7 @@ pub fn record_global_vibe_op<S: BuildHasher>(
             .collect(),
         _ => BTreeSet::new(),
     };
-    for host in library.list_companion_hosts()? {
+    for host in library.companion_client().list_companion_hosts()? {
         if mirrored.contains(&host.host_id) {
             continue;
         }
@@ -111,7 +112,10 @@ where
 /// phone's placeholder), or a track here that is a mirrored copy of a home
 /// server's.
 fn track_on_host(library: &Library, track: TrackId) -> Result<Option<(String, i64)>, LibraryError> {
-    if let Some(ct) = library.companion_track_by_local_id(track)? {
+    if let Some(ct) = library
+        .companion_client()
+        .companion_track_by_local_id(track)?
+    {
         return Ok(Some((ct.host_id, ct.remote_track_id)));
     }
     Ok(library

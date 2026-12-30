@@ -162,10 +162,22 @@ fn entry_from(row: &Row<'_>, at: usize) -> rusqlite::Result<NewEntry> {
     })
 }
 
-impl Library {
+/// Borrowed repository view for play-history sessions, entries, labels, and
+/// track-matching decisions.
+#[derive(Clone, Copy)]
+pub struct PlayHistoryRepo<'a> {
+    library: &'a Library,
+}
+
+impl<'a> PlayHistoryRepo<'a> {
+    pub(crate) fn new(library: &'a Library) -> Self {
+        Self { library }
+    }
+
     /// Explicit decisions, indexed by the imported source identity and library track.
     pub fn play_history_decisions(&self) -> Result<HistoryDecisions, LibraryError> {
         let mut stmt = self
+            .library
             .conn
             .prepare("SELECT source, track_id, accepted FROM play_history_decisions")?;
         let mut decisions = HistoryDecisions::new();
@@ -186,7 +198,7 @@ impl Library {
         track: TrackId,
         accepted: Option<bool>,
     ) -> Result<(), LibraryError> {
-        self.transaction(|library| {
+        self.library.transaction(|library| {
             if accepted == Some(true) {
                 library.conn.execute(
                     "DELETE FROM play_history_decisions WHERE source = ?1 AND accepted = 1",
@@ -227,7 +239,7 @@ impl Library {
         imported_at: UnixMillis,
         sessions: &[NewSession],
     ) -> Result<HistoryChanges, LibraryError> {
-        self.transaction(|library| {
+        self.library.transaction(|library| {
             let mut changes = HistoryChanges::default();
             for session in sessions {
                 library.import_session(app, imported_at, session, &mut changes)?;
@@ -249,6 +261,143 @@ impl Library {
             }
             Ok(changes)
         })
+    }
+
+    pub fn play_history_sources(&self, app: &str) -> Result<Vec<HistorySource>, LibraryError> {
+        let mut stmt = self.library.conn.prepare(
+            "SELECT path, fingerprint, reader_version, imported_at, problem \
+             FROM play_history_sources \
+             WHERE app = ?1 ORDER BY path",
+        )?;
+        let rows = stmt.query_map([app], |row| {
+            Ok(HistorySource {
+                path: row.get(0)?,
+                fingerprint: row.get(1)?,
+                reader_version: row.get(2)?,
+                imported_at: row.get(3)?,
+                problem: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Every session, oldest first.
+    pub fn play_history_sessions(&self) -> Result<Vec<StoredSession>, LibraryError> {
+        let mut stmt = self.library.conn.prepare(
+            "SELECT id, started_at, ended_at, utc_offset, device, last_seen_at \
+             FROM play_history_sessions ORDER BY started_at, id",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(StoredSession {
+                id: row.get(0)?,
+                started_at: row.get(1)?,
+                ended_at: row.get(2)?,
+                utc_offset: row.get(3)?,
+                device: row.get(4)?,
+                last_seen_at: row.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Every entry, in the order they were loaded.
+    pub fn play_history_entries(&self) -> Result<Vec<StoredEntry>, LibraryError> {
+        let mut stmt = self.library.conn.prepare(&format!(
+            "SELECT id, session_id, decision_source, {ENTRY_COLUMNS} FROM play_history_entries \
+             ORDER BY loaded_at, session_id, id"
+        ))?;
+        let rows = stmt.query_map([], |row| {
+            Ok(StoredEntry {
+                id: row.get(0)?,
+                session_id: row.get(1)?,
+                decision_source: row.get(2)?,
+                entry: entry_from(row, 3)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn play_history_labels(&self) -> Result<HashMap<i64, SetLabel>, LibraryError> {
+        let mut stmt = self
+            .library
+            .conn
+            .prepare("SELECT entry_id, label FROM play_history_labels")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?;
+        rows.map(|row| {
+            let (entry, label) = row?;
+            let parsed = SetLabel::parse(&label).ok_or(LibraryError::Corrupt {
+                column: "label",
+                value: label,
+            })?;
+            Ok((entry, parsed))
+        })
+        .collect()
+    }
+
+    /// Labels `entries`, or clears their labels.
+    pub fn label_play_history_entries(
+        &self,
+        entries: &[i64],
+        label: Option<SetLabel>,
+    ) -> Result<(), LibraryError> {
+        self.library.transaction(|library| {
+            let now = now_millis();
+            for entry in entries {
+                match label {
+                    Some(label) => library
+                        .conn
+                        .prepare_cached(
+                            "INSERT OR REPLACE INTO play_history_labels \
+                             (entry_id, label, labeled_at) VALUES (?1, ?2, ?3)",
+                        )?
+                        .execute(params![entry, label.as_str(), now])?,
+                    None => library
+                        .conn
+                        .prepare_cached("DELETE FROM play_history_labels WHERE entry_id = ?1")?
+                        .execute([entry])?,
+                };
+            }
+            Ok(())
+        })
+    }
+}
+
+impl Library {
+    /// Returns a borrowed repository view for play-history persistence.
+    pub fn play_history(&self) -> PlayHistoryRepo<'_> {
+        PlayHistoryRepo::new(self)
+    }
+
+    /// Explicit decisions, indexed by the imported source identity and library track.
+    pub fn play_history_decisions(&self) -> Result<HistoryDecisions, LibraryError> {
+        self.play_history().play_history_decisions()
+    }
+
+    /// Accepts, rejects or forgets a decision for one source and library track.
+    pub fn set_play_history_decision(
+        &self,
+        source: &str,
+        entries: &[i64],
+        track: TrackId,
+        accepted: Option<bool>,
+    ) -> Result<(), LibraryError> {
+        self.play_history()
+            .set_play_history_decision(source, entries, track, accepted)
+    }
+
+    /// Adds what `sessions` holds that isn't stored yet and updates entries
+    /// that changed, such as one that was still on a deck last time. An empty
+    /// value never replaces a stored one, so a poorer source can follow a
+    /// richer one.
+    pub fn import_play_history(
+        &self,
+        app: &str,
+        sources: &[HistorySource],
+        imported_at: UnixMillis,
+        sessions: &[NewSession],
+    ) -> Result<HistoryChanges, LibraryError> {
+        self.play_history()
+            .import_play_history(app, sources, imported_at, sessions)
     }
 
     fn import_session(
@@ -460,73 +609,21 @@ impl Library {
     }
 
     pub fn play_history_sources(&self, app: &str) -> Result<Vec<HistorySource>, LibraryError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT path, fingerprint, reader_version, imported_at, problem \
-             FROM play_history_sources \
-             WHERE app = ?1 ORDER BY path",
-        )?;
-        let rows = stmt.query_map([app], |row| {
-            Ok(HistorySource {
-                path: row.get(0)?,
-                fingerprint: row.get(1)?,
-                reader_version: row.get(2)?,
-                imported_at: row.get(3)?,
-                problem: row.get(4)?,
-            })
-        })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        self.play_history().play_history_sources(app)
     }
 
     /// Every session, oldest first.
     pub fn play_history_sessions(&self) -> Result<Vec<StoredSession>, LibraryError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, started_at, ended_at, utc_offset, device, last_seen_at \
-             FROM play_history_sessions ORDER BY started_at, id",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok(StoredSession {
-                id: row.get(0)?,
-                started_at: row.get(1)?,
-                ended_at: row.get(2)?,
-                utc_offset: row.get(3)?,
-                device: row.get(4)?,
-                last_seen_at: row.get(5)?,
-            })
-        })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        self.play_history().play_history_sessions()
     }
 
     /// Every entry, in the order they were loaded.
     pub fn play_history_entries(&self) -> Result<Vec<StoredEntry>, LibraryError> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT id, session_id, decision_source, {ENTRY_COLUMNS} FROM play_history_entries \
-             ORDER BY loaded_at, session_id, id"
-        ))?;
-        let rows = stmt.query_map([], |row| {
-            Ok(StoredEntry {
-                id: row.get(0)?,
-                session_id: row.get(1)?,
-                decision_source: row.get(2)?,
-                entry: entry_from(row, 3)?,
-            })
-        })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        self.play_history().play_history_entries()
     }
 
     pub fn play_history_labels(&self) -> Result<HashMap<i64, SetLabel>, LibraryError> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT entry_id, label FROM play_history_labels")?;
-        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?;
-        rows.map(|row| {
-            let (entry, label) = row?;
-            let parsed = SetLabel::parse(&label).ok_or(LibraryError::Corrupt {
-                column: "label",
-                value: label,
-            })?;
-            Ok((entry, parsed))
-        })
-        .collect()
+        self.play_history().play_history_labels()
     }
 
     /// Labels `entries`, or clears their labels.
@@ -535,25 +632,8 @@ impl Library {
         entries: &[i64],
         label: Option<SetLabel>,
     ) -> Result<(), LibraryError> {
-        self.transaction(|library| {
-            let now = now_millis();
-            for entry in entries {
-                match label {
-                    Some(label) => library
-                        .conn
-                        .prepare_cached(
-                            "INSERT OR REPLACE INTO play_history_labels \
-                             (entry_id, label, labeled_at) VALUES (?1, ?2, ?3)",
-                        )?
-                        .execute(params![entry, label.as_str(), now])?,
-                    None => library
-                        .conn
-                        .prepare_cached("DELETE FROM play_history_labels WHERE entry_id = ?1")?
-                        .execute([entry])?,
-                };
-            }
-            Ok(())
-        })
+        self.play_history()
+            .label_play_history_entries(entries, label)
     }
 }
 

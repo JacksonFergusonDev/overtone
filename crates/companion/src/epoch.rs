@@ -77,14 +77,15 @@ fn write(path: &Path, epoch: &str, highest_rev: u64) -> Result<(), CompanionErro
 pub fn check_on_start(lib: &Library, path: &Path) -> Result<(String, bool), CompanionError> {
     let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     let current = read(path);
-    let epoch = lib.companion_catalog_epoch()?;
-    let rev = lib.companion_server_rev()?;
+    let server = lib.companion_server();
+    let epoch = server.companion_catalog_epoch()?;
+    let rev = server.companion_server_rev()?;
     let went_back = current
         .as_ref()
         .is_some_and(|m| m.epoch != epoch || rev < m.highest_rev);
     let epoch = if went_back {
-        lib.skip_reused_ids()?;
-        lib.rotate_companion_catalog_epoch()?
+        server.skip_reused_ids()?;
+        server.rotate_companion_catalog_epoch()?
     } else {
         epoch
     };
@@ -146,7 +147,7 @@ pub fn check_client(
     marker: Option<&Path>,
     seen: Option<Seen<'_>>,
 ) -> Result<String, CompanionError> {
-    let epoch = lib.companion_catalog_epoch()?;
+    let epoch = lib.companion_server().companion_catalog_epoch()?;
     let Some(seen) = seen else {
         return Ok(epoch);
     };
@@ -154,17 +155,18 @@ pub fn check_client(
     // from taking the write lock. Revisions only grow, so a client that is not
     // ahead now will not be later, and one that looks ahead is checked again
     // under the lock.
-    if seen.epoch != epoch || seen.rev <= lib.companion_server_rev()? {
+    if seen.epoch != epoch || seen.rev <= lib.companion_server().companion_server_rev()? {
         return Ok(epoch);
     }
     let (epoch, rotated_at) = lib.transaction(|lib| {
-        let epoch = lib.companion_catalog_epoch()?;
-        let rev = lib.companion_server_rev()?;
+        let server = lib.companion_server();
+        let epoch = server.companion_catalog_epoch()?;
+        let rev = server.companion_server_rev()?;
         if seen.epoch != epoch || seen.rev <= rev {
             return Ok::<_, CompanionError>((epoch, None));
         }
-        lib.skip_reused_ids()?;
-        Ok((lib.rotate_companion_catalog_epoch()?, Some(rev)))
+        server.skip_reused_ids()?;
+        Ok((server.rotate_companion_catalog_epoch()?, Some(rev)))
     })?;
     if let (Some(marker), Some(rev)) = (marker, rotated_at) {
         let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);

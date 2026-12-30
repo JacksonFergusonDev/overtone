@@ -5075,6 +5075,7 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "log",
+ "overtone-fs",
  "overtone-model",
  "proptest",
  "rusqlite",

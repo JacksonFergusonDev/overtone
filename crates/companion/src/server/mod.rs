@@ -149,7 +149,8 @@ pub fn start_pairing(
 ) -> Result<PairingPayload, CompanionError> {
     let code = generate_pairing_code();
     let expires_at = pairing_expires_at();
-    lib.start_companion_pairing(&code, expires_at)?;
+    lib.companion_server()
+        .start_companion_pairing(&code, expires_at)?;
     Ok(PairingPayload {
         protocol_version: PROTOCOL_VERSION,
         host_id: host_id.to_owned(),
@@ -176,9 +177,13 @@ pub async fn start_server(
     // A code shown before the host stopped must not work once it is back. Only
     // after binding: a second host that can't start leaves the first one's code.
     let pairing_library = library_path.clone();
-    tokio::task::spawn_blocking(move || Library::open(&pairing_library)?.end_companion_pairing())
-        .await
-        .map_err(|err| CompanionError::Server(err.to_string()))??;
+    tokio::task::spawn_blocking(move || {
+        Library::open(&pairing_library)?
+            .companion_server()
+            .end_companion_pairing()
+    })
+    .await
+    .map_err(|err| CompanionError::Server(err.to_string()))??;
     let host_id = config.host_id.clone();
     let host_name = config.host_name.clone();
     let transcode_permits = Arc::new(Semaphore::new(config.max_concurrent_transcodes.max(1)));
