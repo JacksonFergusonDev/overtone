@@ -123,7 +123,7 @@ Use a scratch library (`OVERTONE_LIBRARY=/tmp/lookup.sqlite`) over a few clones 
 - [ ] **B** Add an AcoustID key (`ot meta config --acoustid-key`), then look up a track with deliberately wrong tags: AcoustID still identifies it.
 - [ ] **B** Add a Discogs token and look up a few electronic releases: labels, catalog numbers, and `store_genre` styles are right.
 - [ ] **A** A wrong key or token reports that the provider refused it and the run carries on with the others.
-- [ ] **A** Accept and reject a few suggestions; `ot meta show` shows accepted values as "lookup: <provider>", and rejected ones don't come back on the next lookup. Partial check December 29, 2026 (macOS 27.2.1 arm64, bundled debug build fc1cb21): the scratch remix returned four MusicBrainz suggestions; accepting EXP042 showed MusicBrainz as its source, and rejecting Experimedia removed that suggestion. CLI display and repeat lookup remain open.
+- [x] Accept and reject a few suggestions; `ot meta show` shows accepted values as "lookup: <provider>", and rejected ones don't come back on the next lookup. Checked December 29, 2026 (macOS 27.2.1 arm64, bundled debug build fc1cb21 and cache-seeded CLI): a scratch remix returned four MusicBrainz suggestions. Accepted catalog number and release date displayed `lookup: musicbrainz` in `meta show`; rejected album and label stayed rejected after another MusicBrainz lookup added no suggestions.
 
 ## Lossless conversion
 
