@@ -1,0 +1,379 @@
+/* Full-window states */
+
+.fatal {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+}
+
+.fatal h1 {
+  font-size: 24px;
+}
+
+.fatal p {
+  margin: 0;
+  max-width: 560px;
+}
+
+/* Shell */
+
+.app {
+  height: 100%;
+  display: grid;
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  grid-template-areas:
+    "sidebar main"
+    "player player"
+    "status status";
+  position: relative;
+  /* Phones draw the page under the status bar, camera, and gesture bar. */
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+
+.app.with-inspector {
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr) var(--inspector-w);
+  grid-template-areas:
+    "sidebar main inspector"
+    "player player player"
+    "status status status";
+}
+
+/* Fullscreen Visualizer: only the visualizer view fills the window. */
+.app.immersive {
+  padding: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "main";
+}
+
+.app.immersive > .sidebar,
+.app.immersive > .player,
+.app.immersive > .status-bar {
+  display: none;
+}
+
+/* Quick Double shows its own transport instead of the library player. */
+.app.player-hidden > .player {
+  display: none;
+}
+
+.main {
+  grid-area: main;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.view-slot {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.scroll-view {
+  overflow-y: auto;
+  padding: 0 20px 24px;
+  gap: 16px;
+}
+
+.scroll-view .view-header {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.view-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px 8px;
+  min-width: 0;
+}
+
+.view-title {
+  font-size: 18px;
+}
+
+.view-count {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.lead {
+  margin: 0;
+}
+
+.empty {
+  margin: 0;
+  padding: 32px 16px;
+  color: var(--muted);
+  text-align: center;
+}
+
+div.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+div.empty p {
+  margin: 0;
+  max-width: 460px;
+}
+
+/* Sidebar */
+
+.sidebar {
+  grid-area: sidebar;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 10px 8px;
+  gap: 2px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  padding: 4px 10px 10px;
+}
+
+.brand img {
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+
+.nav-item,
+.vibe-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.nav-item:hover,
+.vibe-button:hover {
+  background: var(--raised);
+}
+
+.nav-item[aria-current="page"],
+.vibe-button[aria-current="page"] {
+  background: var(--selected-strong);
+}
+
+.icon-harmonic {
+  opacity: 0.5;
+}
+
+.nav-item .icon-node {
+  fill: var(--accent);
+}
+
+.nav-item.drop-target-reject .icon-node {
+  fill: currentColor;
+}
+
+.nav-label {
+  flex: 1;
+}
+
+.nav-count {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.nav-count.attention {
+  color: var(--bg);
+  background: var(--warn);
+  border-radius: 10px;
+  padding: 0 7px;
+  font-weight: 600;
+}
+
+.sidebar-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 6px 4px 10px;
+}
+
+.sidebar-heading {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.sidebar .sidebar-vibes .sidebar-section {
+  gap: 4px;
+  padding: 0;
+}
+
+.sidebar .vibes-all-tracks {
+  margin-left: 14px;
+}
+
+/* A box of its own only in the phone layout. */
+.sidebar-vibes {
+  display: contents;
+}
+
+.vibe-tree {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+.vibe-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius);
+}
+
+.vibe-row.drop-target {
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+}
+
+.vibe-button {
+  padding-right: 8px;
+}
+
+.vibe-actions {
+  position: absolute;
+  right: 4px;
+  display: none;
+  gap: 2px;
+  background: var(--raised);
+  border-radius: var(--radius);
+}
+
+.vibe-row:hover .vibe-actions,
+.vibe-row:focus-within .vibe-actions {
+  display: flex;
+}
+
+.vibe-input {
+  padding: 2px 4px;
+}
+
+.vibe-input input {
+  width: 100%;
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  border: 1px solid var(--accent);
+  background: var(--bg);
+}
+
+/* The tree fills the space between these two, so its end needs a line. */
+@media (min-width: 721px) {
+  .vibe-tree {
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 6px;
+    margin-bottom: 6px;
+  }
+}
+
+/* A short window: closer rows leave the vibes room to scroll. */
+@media (min-width: 721px) and (min-height: 501px) and (max-height: 700px) {
+  .sidebar {
+    gap: 0;
+  }
+
+  .sidebar .brand {
+    padding-bottom: 6px;
+  }
+
+  .sidebar .nav-item,
+  .sidebar .vibe-button {
+    min-height: 26px;
+    padding-block: 2px;
+  }
+
+  .sidebar-section {
+    padding-top: 6px;
+  }
+}
+
+.sidebar-empty {
+  padding: 4px 10px;
+}
+
+.sidebar-bottom {
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  margin-top: 6px;
+}
+
+.vibe-toggle {
+  flex: 0 0 20px;
+  width: 20px;
+}
+
+.vibe-move-picker {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  padding: 6px 8px;
+}
+
+.vibe-move-picker input {
+  min-width: 0;
+}
+
+.vibe-move-options {
+  display: grid;
+  max-height: 120px;
+  overflow-y: auto;
+  gap: 3px;
+}
+
+.vibe-move-options button {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+
+.vibe-root-drop {
+  margin: 4px 8px;
+  padding: 6px;
+  border: 1px dashed var(--accent);
+  border-radius: var(--radius);
+}

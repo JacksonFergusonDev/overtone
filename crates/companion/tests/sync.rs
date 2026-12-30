@@ -115,7 +115,7 @@ impl Pair {
         let id = format!("op-{}", uuid::Uuid::new_v4());
         let payload = serde_json::to_string(op).expect("json");
         self.phone
-            .enqueue_companion_op(&id, HOST, op.kind_str(), &payload)
+            .enqueue_companion_op(&id, HOST, op.kind_str(), op.remote_track_id(), &payload)
             .expect("queue");
     }
 
@@ -123,7 +123,14 @@ impl Pair {
         let id = format!("op-{}", uuid::Uuid::new_v4());
         let payload = serde_json::to_string(op).expect("json");
         self.phone
-            .enqueue_companion_op_at(&id, HOST, op.kind_str(), &payload, created_at)
+            .enqueue_companion_op_at(
+                &id,
+                HOST,
+                op.kind_str(),
+                op.remote_track_id(),
+                &payload,
+                created_at,
+            )
             .expect("queue");
     }
 
@@ -1346,10 +1353,11 @@ fn an_edit_made_while_a_catalog_is_being_imported_is_not_undone() {
          BEGIN
              INSERT INTO track_field_overrides (track_id, field, value, source, set_at)
              VALUES ({local}, 'label', 'Mine', 'user', 1);
-             INSERT INTO companion_outbox (op_id, host_id, kind, payload, created_at)
-             VALUES ('mid-import', '{HOST}', 'set_field_override', '{payload}', 1);
+             INSERT INTO companion_outbox (op_id, host_id, kind, remote_track_id, payload, created_at)
+             VALUES ('mid-import', '{HOST}', 'set_field_override', {second}, '{payload}', 1);
          END;",
         first = first.0,
+        second = second.0,
         local = local.0,
     ))
     .expect("trigger");
@@ -1379,10 +1387,11 @@ fn queue_a_no_op_edit_during_the_next_import(pair: &Pair, track: TrackId, during
         "CREATE TRIGGER user_edits AFTER UPDATE ON companion_tracks
          WHEN NEW.remote_track_id = {during}
          BEGIN
-             INSERT INTO companion_outbox (op_id, host_id, kind, payload, created_at)
-             VALUES ('mid-import', '{HOST}', 'clear_field_override', '{payload}', 1);
+             INSERT INTO companion_outbox (op_id, host_id, kind, remote_track_id, payload, created_at)
+             VALUES ('mid-import', '{HOST}', 'clear_field_override', {track}, '{payload}', 1);
          END;",
         during = during.0,
+        track = track.0,
     ))
     .expect("trigger");
 }

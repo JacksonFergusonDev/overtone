@@ -1,41 +1,17 @@
 //! Mirroring vibes into file Comment tags, and restoring original Comments.
 
-use overtone_core::CoreError;
 use overtone_core::fs::ProtectedRoots;
-use overtone_core::library::{COMMENT_FIELD, Library, LibraryError};
-use overtone_core::model::TrackId;
+use overtone_core::library::COMMENT_FIELD;
 use overtone_core::tags::{self, CommentChange, MirrorReport};
 use tauri::{AppHandle, Manager, Runtime, State};
 
-use super::{join_error, parse_vibe_core};
+use super::join_error;
 use crate::error::CommandError;
 use crate::state::AppState;
 
-/// Present tracks, optionally only those in `vibe`.
-fn mirror_selection(library: &Library, vibe: Option<&str>) -> Result<Vec<TrackId>, CoreError> {
-    let mut ids: Vec<TrackId> = library
-        .tracks()?
-        .into_iter()
-        .filter(|track| track.missing_since.is_none())
-        .map(|track| track.id)
-        .collect();
-    if let Some(name) = vibe {
-        let path = parse_vibe_core(name)?;
-        let found = library.vibe_by_path(&path)?.ok_or_else(|| {
-            CoreError::Library(LibraryError::NotFoundByName {
-                kind: "vibe",
-                name: path.to_string(),
-            })
-        })?;
-        let members = library.tracks_in_vibe(found.id)?;
-        ids.retain(|id| members.contains(id));
-    }
-    Ok(ids)
-}
-
 pub fn plan(state: &AppState, vibe: Option<&str>) -> Result<Vec<CommentChange>, CommandError> {
     state.with_own_library(|library| {
-        let ids = mirror_selection(library, vibe)?;
+        let ids = tags::tracks_for_vibe(library, vibe)?;
         tags::plan_vibe_mirroring(library, &ids)
     })
 }
@@ -48,9 +24,9 @@ pub fn apply(
     vibe: Option<&str>,
     roots: &ProtectedRoots,
 ) -> Result<MirrorReport, CommandError> {
-    let _slot = state.start_audit()?;
+    let _slot = state.start_job("a comment mirror")?;
     state.with_own_library(|library| {
-        let ids = mirror_selection(library, vibe)?;
+        let ids = tags::tracks_for_vibe(library, vibe)?;
         let changes = tags::plan_vibe_mirroring(library, &ids)?;
         Ok(tags::apply_vibe_mirroring(library, &changes, roots))
     })
@@ -58,7 +34,7 @@ pub fn apply(
 
 /// Puts the original Comments back, in the background job slot like [`apply`].
 pub fn restore(state: &AppState, roots: &ProtectedRoots) -> Result<MirrorReport, CommandError> {
-    let _slot = state.start_audit()?;
+    let _slot = state.start_job("a comment restore")?;
     state.with_own_library(|library| {
         let ids = library.tracks_with_tag_snapshot(COMMENT_FIELD)?;
         Ok(tags::restore_original_comments(library, &ids, roots))
@@ -100,6 +76,7 @@ pub async fn restore_comments<R: Runtime>(app: AppHandle<R>) -> Result<MirrorRep
 
 #[cfg(test)]
 mod tests {
+    use overtone_core::model::TrackId;
     use tempfile::TempDir;
 
     use super::*;
@@ -142,7 +119,7 @@ mod tests {
         // Another job may be rewriting the same files.
         let file = tracks(&state).expect("tracks")[0].path.clone();
         let before = std::fs::read(&file).expect("read");
-        let job = state.start_audit().expect("slot");
+        let job = state.start_job("an audit").expect("slot");
         assert_eq!(apply(&state, None, &none).expect_err("busy").code, "busy");
         assert_eq!(restore(&state, &none).expect_err("busy").code, "busy");
         assert_eq!(std::fs::read(&file).expect("read"), before);

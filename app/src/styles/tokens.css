@@ -1,0 +1,51 @@
+:root {
+  color-scheme: dark;
+  --bg: #0b1120;
+  /* The same colors as channels, for translucent fills. */
+  --bg-rgb: 11, 17, 32;
+  --raised-rgb: 30, 41, 59;
+  --line-rgb: 36, 48, 69;
+  --panel: #111827;
+  --panel-2: #172033;
+  --raised: #1e293b;
+  --line: #243045;
+  --line-strong: #334155;
+  --text: #e5e7eb;
+  --muted: #9aa8bc;
+  --accent: #f472b6;
+  --accent-strong: #f472b6;
+  --accent-soft: rgba(244, 114, 182, 0.16);
+  --focus: #f9a8d4;
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.16);
+  --warn: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, 0.14);
+  --ok: #4ade80;
+  --ok-soft: rgba(74, 222, 128, 0.14);
+  --info: #a5b4fc;
+  --selected: rgba(244, 114, 182, 0.18);
+  --selected-strong: rgba(244, 114, 182, 0.28);
+  --wave: #475569;
+  --wave-played: #f472b6;
+  --deck-b: #38bdf8;
+  /* The color canvases draw hairlines and labels in, as channels. */
+  --ink-rgb: 248, 250, 252;
+  --sidebar-w: 220px;
+  --inspector-w: 380px;
+  --row-h: 30px;
+  --radius: 6px;
+  --font:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+  /* Semantic typography tokens overridden by themes. */
+  --font-heading: var(--font);
+  --heading-weight: 600;
+  --heading-tracking: 0;
+  --font-label: var(--font);
+  --label-transform: none;
+  --label-tracking: 0;
+  /* Short labels drawn on canvases, such as Quick Double's transition. */
+  --label-font: var(--font);
+  --cols: 28px minmax(140px, 2fr) minmax(100px, 1.3fr) 56px 48px 96px 56px 132px
+    minmax(100px, 1.2fr);
+}

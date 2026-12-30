@@ -3,7 +3,7 @@ import { useMemo, useRef } from "react";
 import { useDialogFocus } from "../hooks/useDialogFocus";
 import { keyLabel } from "../lib/platform";
 import { SHORTCUT_GROUPS } from "../lib/shortcuts";
-import { backgroundLabel, cancelBackground } from "../store/details";
+import { backgroundLabel, cancelBackground } from "../store/jobRunners";
 import { cancelAudit, scanFraction, scanLabel, useJobs } from "../store/jobs";
 import { settleChoice, settleConfirm, useConfirm } from "../store/confirm";
 import { useLibrary } from "../store/library";

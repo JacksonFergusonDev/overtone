@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use overtone_companion::mirror::{
-    FREE_SPACE_MARGIN_BYTES, FreeSpace, MirrorPlan, MirrorProgress, ServerMirrorReport,
-    fetch_and_plan, plan_mirror, prepare_pass, run_mirror,
+    FREE_SPACE_MARGIN_BYTES, FreeSpace, MirrorPlan, MirrorProgress, MirrorRunContext,
+    ServerMirrorReport, fetch_and_plan, plan_mirror, prepare_pass, run_mirror,
 };
 use overtone_companion::server::{CompanionServerHandle, start_server};
 use overtone_companion::{
@@ -18,6 +18,7 @@ use overtone_companion::{
     export_catalog,
 };
 use overtone_core::scan::import_paths;
+use overtone_fs::ProtectedRoots;
 use overtone_library::{Library, MirrorConfig, MirrorState};
 use overtone_model::TrackId;
 use overtone_testkit::{Fixture, Signal, write_fixture};
@@ -166,17 +167,19 @@ impl World {
         on_progress: &dyn Fn(&MirrorProgress),
         cancel: &AtomicBool,
     ) -> Result<ServerMirrorReport, CompanionError> {
-        run_mirror(
-            &self.mac,
-            &self.client,
+        let roots = ProtectedRoots::none();
+        let plan = self.plan_for(config, catalog);
+        let ctx = MirrorRunContext {
+            lib: &self.mac,
+            client: &self.client,
             catalog,
             config,
-            &self.plan_for(config, catalog),
-            free,
-            ingest,
+            roots: &roots,
+            free_space: free,
             on_progress,
             cancel,
-        )
+        };
+        run_mirror(&ctx, &plan, ingest)
     }
 
     /// A pass over the catalog as it is now, counting the files it tries.
@@ -989,6 +992,7 @@ fn a_vibe_renamed_on_this_mac_is_followed_because_the_edit_goes_first() {
             "rename-1",
             HOST,
             "vibe_rename",
+            rename.remote_track_id(),
             &serde_json::to_string(&rename).expect("json"),
         )
         .expect("queue");

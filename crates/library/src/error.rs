@@ -14,6 +14,8 @@ pub enum LibraryError {
         #[source]
         source: std::io::Error,
     },
+    #[error(transparent)]
+    Fs(#[from] overtone_fs::FsError),
     #[error(
         "this library was created by a newer version of Overtone (schema {found}, this build supports {supported})"
     )]
@@ -53,7 +55,7 @@ impl LibraryError {
     pub fn is_transient(&self) -> bool {
         use rusqlite::ErrorCode;
         match self {
-            Self::Io { .. } => true,
+            Self::Io { .. } | Self::Fs(overtone_fs::FsError::Io { .. }) => true,
             Self::Sqlite(err) => matches!(
                 err.sqlite_error_code(),
                 Some(

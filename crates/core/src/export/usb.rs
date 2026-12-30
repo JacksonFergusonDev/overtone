@@ -55,11 +55,12 @@ pub fn export(
     profile: &UsbProfile,
     selection: &UsbSelection,
     token: Option<&str>,
+    roots: &ProtectedRoots,
     cancel: &AtomicBool,
     on_progress: &dyn Fn(ExportProgress),
 ) -> Result<UsbReport, CoreError> {
-    let root = manifest::destination_root(library, profile)?;
-    let (_lock, root_id) = manifest::lock(&root)?;
+    let root = manifest::destination_root(library, profile, roots)?;
+    let (_lock, root_id) = manifest::lock(&root, roots)?;
     let Prepared {
         view,
         changes,
@@ -78,7 +79,7 @@ pub fn export(
     if !view.problems.is_empty() {
         return Err(refusal(view.problems.join(" ")));
     }
-    manifest.reconcile(&root)?;
+    manifest.reconcile(&root, roots)?;
     let skipped = view
         .entries
         .iter()
@@ -129,7 +130,7 @@ pub fn export(
                 break;
             }
             let track_id = change.job.track;
-            let result = write_track(&root, &mut manifest, &change, &ffmpeg, &caps, cancel);
+            let result = write_track(&root, &mut manifest, roots, &change, &ffmpeg, &caps, cancel);
             if cancel.load(Ordering::Relaxed) && result.is_err() {
                 break;
             }
@@ -165,6 +166,7 @@ pub fn export(
         let result = install(
             &root,
             &mut manifest,
+            roots,
             playlist.record,
             playlist.expected.as_deref(),
             |path| fs::write(path, playlist.contents).map_err(|err| FsError::io(path, err).into()),
@@ -178,8 +180,14 @@ pub fn export(
         && report.tracks.failures.is_empty()
         && let Some(dl_plan) = device_library
     {
-        let outcome =
-            device_library::write_device_library(library, &root, &mut manifest, &dl_plan, cancel);
+        let outcome = device_library::write_device_library(
+            library,
+            &root,
+            &mut manifest,
+            &dl_plan,
+            roots,
+            cancel,
+        );
         report.anlz_written = outcome.anlz_written;
         report.device_library_written = outcome.pdb_written;
         if let Some(err) = outcome.error {
@@ -193,6 +201,7 @@ pub fn export(
 fn write_track(
     root: &Path,
     manifest: &mut Manifest,
+    roots: &ProtectedRoots,
     change: &Change,
     ffmpeg: &Ffmpeg,
     caps: &Caps,
@@ -202,10 +211,11 @@ fn write_track(
     install(
         root,
         manifest,
+        roots,
         change.record.clone(),
         change.expected.as_deref(),
         |temp| {
-            super::render(ffmpeg, caps, job, temp, cancel)?;
+            super::render(ffmpeg, caps, roots, job, temp, cancel)?;
             if cancel.load(Ordering::Relaxed) {
                 return Err(refusal("Export cancelled."));
             }
@@ -226,16 +236,16 @@ fn write_track(
 fn install(
     root: &Path,
     manifest: &mut Manifest,
+    roots: &ProtectedRoots,
     mut record: Record,
     expected: Option<&str>,
     fill: impl FnOnce(&Path) -> Result<(), CoreError>,
 ) -> Result<(), CoreError> {
     manifest.check_root(root)?;
-    let roots = ProtectedRoots::global();
     let dest = root.join(&record.path);
     roots.check(&dest)?;
     let parent = dest.parent().expect("relative file has a parent");
-    ensure_directory(root, parent, true)?;
+    ensure_directory(root, parent, Some(roots))?;
     if observe(root, &record.path)?.as_deref() != expected {
         return Err(FsError::Changed { path: dest }.into());
     }
@@ -262,7 +272,7 @@ fn install(
         fs::set_permissions(temp.path(), permissions)
             .map_err(|err| FsError::io(temp.path(), err))?;
         write(temp.path(), &mut record)?;
-        manifest.begin(root, record.clone(), expected)?;
+        manifest.begin(root, roots, record.clone(), expected)?;
         if observe(root, &record.path)?.as_deref() != expected {
             return Err(FsError::Changed { path: dest }.into());
         }
@@ -275,7 +285,7 @@ fn install(
         let mut error = None;
         guarded_fs::create_new_via_temp(roots, &dest, |temp| {
             write(temp, &mut record)
-                .and_then(|()| manifest.begin(root, record.clone(), expected))
+                .and_then(|()| manifest.begin(root, roots, record.clone(), expected))
                 .map_err(|err| {
                     error = Some(err);
                     FsError::Changed { path: dest.clone() }
@@ -289,7 +299,7 @@ fn install(
             dest.display()
         )));
     }
-    manifest.finish(root)
+    manifest.finish(root, roots)
 }
 
 #[cfg(test)]

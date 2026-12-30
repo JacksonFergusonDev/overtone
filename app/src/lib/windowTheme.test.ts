@@ -5,7 +5,8 @@ import { WINDOW_COLORS } from "./windowTheme";
 
 const read = (path: string): string =>
   readFileSync(new URL(path, import.meta.url), "utf8");
-const base = read("../styles.css");
+const manifest = read("../styles.css");
+const base = read("../styles/tokens.css");
 const instrument = read("../themes/instrument.css");
 const sleeve = read("../themes/sleeve.css");
 
@@ -24,4 +25,30 @@ it("gives the light theme a light window", () => {
   expect(sleeve).toMatch(/color-scheme:\s*light/);
   expect(WINDOW_COLORS.sleeve.scheme).toBe("light");
   expect(WINDOW_COLORS.instrument.scheme).toBe("dark");
+});
+
+it("defines semantic typography and deck-b tokens across themes", () => {
+  for (const token of [
+    "--deck-b",
+    "--font-heading",
+    "--heading-weight",
+    "--heading-tracking",
+    "--font-label",
+    "--label-transform",
+    "--label-tracking",
+  ]) {
+    expect(base).toContain(`${token}:`);
+  }
+  expect(instrument).toContain("--font-label:");
+  expect(sleeve).toContain("--font-heading:");
+  expect(sleeve).toContain("--deck-b:");
+});
+
+it("imports base tokens first and phone overrides last in styles.css", () => {
+  const imports = [...manifest.matchAll(/@import\s+"([^"]+)";/g)].map(
+    (m) => m[1],
+  );
+  expect(imports[0]).toBe("./styles/tokens.css");
+  expect(imports).toContain("./styles/history.css");
+  expect(imports[imports.length - 1]).toBe("./styles/phone.css");
 });

@@ -1,4 +1,5 @@
 use clap::Subcommand;
+use overtone_companion::{CompanionOp, outbox};
 use overtone_core::CoreError;
 use overtone_core::library::{Library, LibraryError};
 use overtone_core::model::{
@@ -107,9 +108,7 @@ fn select_files(
             .collect::<Result<Vec<_>, _>>()?
     };
     if let Some(name) = &selection.vibe {
-        let vibe = super::find_vibe(library, &super::parse_vibe(name)?)?;
-        let members = library.tracks_in_vibe(vibe.id)?;
-        ids.retain(|id| members.contains(id));
+        overtone_core::tags::filter_by_vibe(library, &mut ids, name)?;
     }
     Ok(ids)
 }
@@ -251,7 +250,18 @@ pub fn run(library: &mut Library, command: &MetaCommand, out: &Output) -> Result
                     name: format!("{field} (pass a value or --clear)"),
                 }));
             }
-            let set = library.set_user_field(track.id, field, value.as_deref())?;
+            let set = library.transaction(|library| {
+                let set = library.set_user_field(track.id, field, value.as_deref())?;
+                let op_value = set.value.clone();
+                outbox::record_track_op(library, track.id, |remote_track_id| {
+                    CompanionOp::SetFieldOverride {
+                        remote_track_id,
+                        field,
+                        value: op_value,
+                    }
+                })?;
+                Ok::<_, CoreError>(set)
+            })?;
             out.emit(&set, || match &set.value {
                 Some(v) => println!("{field} is now {v:?} (your value)"),
                 None => println!("{field} is now blank (your choice)"),
@@ -260,8 +270,16 @@ pub fn run(library: &mut Library, command: &MetaCommand, out: &Output) -> Result
         MetaCommand::Reset { track, field } => {
             let track = resolve_track(library, track)?;
             let field = parse_field(field)?;
-            library.clear_field_override(track.id, field)?;
-            let value = library.field_value(track.id, field)?;
+            let value = library.transaction(|library| {
+                library.clear_field_override(track.id, field)?;
+                outbox::record_track_op(library, track.id, |remote_track_id| {
+                    CompanionOp::ClearFieldOverride {
+                        remote_track_id,
+                        field,
+                    }
+                })?;
+                Ok::<_, CoreError>(library.field_value(track.id, field)?)
+            })?;
             out.emit(&value, || {
                 println!(
                     "{field} shows the file's value again: {:?}",
@@ -279,7 +297,19 @@ pub fn run(library: &mut Library, command: &MetaCommand, out: &Output) -> Result
             out.emit(&list, || print_suggestions(&list));
         }
         MetaCommand::Accept { id, replace } => {
-            let value = library.accept_suggestion(SuggestionId(*id), *replace)?;
+            let value = library.transaction(|library| {
+                let suggestion = library.suggestion(SuggestionId(*id))?;
+                let value = library.accept_suggestion(SuggestionId(*id), *replace)?;
+                let op_value = value.value.clone();
+                outbox::record_track_op(library, suggestion.track_id, |remote_track_id| {
+                    CompanionOp::SetFieldOverride {
+                        remote_track_id,
+                        field: suggestion.field,
+                        value: op_value,
+                    }
+                })?;
+                Ok::<_, CoreError>(value)
+            })?;
             out.emit(&value, || {
                 println!(
                     "{} is now {:?} ({})",
@@ -295,19 +325,12 @@ pub fn run(library: &mut Library, command: &MetaCommand, out: &Output) -> Result
             discogs_token,
             contact,
         } => {
-            use overtone_core::lookup::{
-                LookupConfig, SETTING_ACOUSTID_KEY, SETTING_CONTACT, SETTING_DISCOGS_TOKEN,
-            };
-            for (key, value) in [
-                (SETTING_ACOUSTID_KEY, acoustid_key),
-                (SETTING_DISCOGS_TOKEN, discogs_token),
-                (SETTING_CONTACT, contact),
-            ] {
-                if let Some(value) = value {
-                    library.set_setting(key, &value.trim().to_string())?;
-                }
-            }
-            let config = LookupConfig::load(library)?;
+            let config = overtone_core::lookup::save_settings(
+                library,
+                acoustid_key.as_deref(),
+                discogs_token.as_deref(),
+                contact.as_deref(),
+            )?;
             let available: Vec<&str> = config.available().iter().map(|p| p.as_str()).collect();
             out.emit(&available, || {
                 println!("Lookups will use: {}", available.join(", "));

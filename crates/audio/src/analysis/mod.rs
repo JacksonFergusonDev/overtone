@@ -24,6 +24,7 @@ pub mod fingerprint;
 pub mod frame_grid;
 pub mod key;
 pub mod lame_header;
+mod model_store;
 #[cfg(feature = "bench-records")]
 #[doc(hidden)]
 pub mod record;
@@ -212,24 +213,7 @@ fn forensics_from_source(
             check.push(block.samples);
         }
         mono.clear();
-        match channels {
-            1 => mono.extend_from_slice(block.samples),
-            2 => {
-                let (pairs, _) = block.samples.as_chunks::<2>();
-                mono.reserve(pairs.len());
-                for &[l, r] in pairs {
-                    mono.push(f32::midpoint(l, r));
-                }
-            }
-            n if n > 2 => {
-                let scale = 1.0 / n as f32;
-                mono.reserve(block.samples.len() / n);
-                for frame in block.samples.chunks_exact(n) {
-                    mono.push(frame.iter().sum::<f32>() * scale);
-                }
-            }
-            _ => {}
-        }
+        crate::resample::downmix_to_mono(block.samples, channels, &mut mono);
         if let Some(capture) = grid.as_mut() {
             capture.push(&mono);
         }
@@ -386,25 +370,7 @@ fn decode_mono_source(path: &Path, mut decoder: Source) -> Result<(Vec<f32>, u32
         if sample_rate == 0 {
             sample_rate = block.sample_rate;
         }
-        let channels = block.channels;
-        match channels {
-            1 => mono.extend_from_slice(block.samples),
-            2 => {
-                let (pairs, _) = block.samples.as_chunks::<2>();
-                mono.reserve(pairs.len());
-                for &[l, r] in pairs {
-                    mono.push(f32::midpoint(l, r));
-                }
-            }
-            n if n > 2 => {
-                let scale = 1.0 / n as f32;
-                mono.reserve(block.samples.len() / n);
-                for frame in block.samples.chunks_exact(n) {
-                    mono.push(frame.iter().sum::<f32>() * scale);
-                }
-            }
-            _ => {}
-        }
+        crate::resample::downmix_to_mono(block.samples, block.channels, &mut mono);
     }
 
     let frames = decoder.decoded_frames();

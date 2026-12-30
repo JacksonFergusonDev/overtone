@@ -14,7 +14,7 @@ use overtone_core::fs::ProtectedRoots;
 use overtone_core::import_check::{self, RepairReport};
 use overtone_core::integrity::{self, IntegrityOptions, IntegrityProgress, IntegrityRunReport};
 use overtone_core::library::Library;
-use overtone_core::model::{AudioFormat, ImportCheck, TrackId};
+use overtone_core::model::{ImportCheck, TrackId};
 use overtone_core::players::{self, Player, PlayerExportPlan, PlayerProfile};
 use tauri::State;
 use tauri::ipc::Channel;
@@ -48,22 +48,6 @@ pub fn run_integrity(
     )?)
 }
 
-/// WAV and AIFF tracks that are present, for "convert everything".
-fn convertible_tracks(library: &Library) -> Result<Vec<TrackId>, CommandError> {
-    Ok(library
-        .tracks()?
-        .into_iter()
-        .filter(|t| {
-            t.missing_since.is_none()
-                && matches!(
-                    t.properties.format,
-                    Some(AudioFormat::Wav | AudioFormat::Aiff)
-                )
-        })
-        .map(|t| t.id)
-        .collect())
-}
-
 pub fn run_convert(
     library_path: &Path,
     track_ids: Option<Vec<TrackId>>,
@@ -74,7 +58,7 @@ pub fn run_convert(
     let library = Library::open(library_path).map_err(CoreError::from)?;
     let ids = match track_ids {
         Some(ids) => ids,
-        None => convertible_tracks(&library)?,
+        None => convert::convertible_track_ids(&library, None)?,
     };
     Ok(convert::convert_tracks(
         &library,
@@ -84,6 +68,7 @@ pub fn run_convert(
             threads: 0,
             cancel,
         },
+        ProtectedRoots::global(),
         on_progress,
     )?)
 }
@@ -94,7 +79,7 @@ pub async fn check_integrity(
     track_ids: Option<Vec<TrackId>>,
     on_progress: Channel<IntegrityProgress>,
 ) -> Result<IntegrityRunReport, CommandError> {
-    let slot = state.start_audit()?;
+    let slot = state.start_job("an integrity check")?;
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let cancel = slot.cancel_flag();
@@ -114,7 +99,7 @@ pub async fn export_tracks(
     settings: ExportSettings,
     on_progress: Channel<ExportProgress>,
 ) -> Result<ExportReport, CommandError> {
-    let slot = state.start_audit()?;
+    let slot = state.start_job("a track export")?;
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let library = Library::open(&library_path).map_err(CoreError::from)?;
@@ -128,6 +113,7 @@ pub async fn export_tracks(
             &PathBuf::from(folder),
             &settings,
             &options,
+            ProtectedRoots::global(),
             &|progress| {
                 let _ = on_progress.send(progress);
             },
@@ -166,7 +152,7 @@ pub async fn export_for_players(
     players: Vec<Player>,
     on_progress: Channel<ExportProgress>,
 ) -> Result<ExportReport, CommandError> {
-    let slot = state.start_audit()?;
+    let slot = state.start_job("a player export")?;
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let library = Library::open(&library_path).map_err(CoreError::from)?;
@@ -180,6 +166,7 @@ pub async fn export_for_players(
             &PathBuf::from(folder),
             &players,
             &options,
+            ProtectedRoots::global(),
             &|progress| {
                 let _ = on_progress.send(progress);
             },
@@ -216,7 +203,12 @@ pub async fn preview_usb_export(
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let library = Library::open(&library_path).map_err(CoreError::from)?;
-        Ok(usb::preview(&library, &profile, &selection)?)
+        Ok(usb::preview(
+            &library,
+            &profile,
+            &selection,
+            ProtectedRoots::global(),
+        )?)
     })
     .await
     .map_err(|err| join_error(&err))?
@@ -230,7 +222,7 @@ pub async fn run_usb_export(
     token: String,
     on_progress: Channel<ExportProgress>,
 ) -> Result<UsbReport, CommandError> {
-    let slot = state.start_audit()?;
+    let slot = state.start_job("a USB export")?;
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let library = Library::open(&library_path).map_err(CoreError::from)?;
@@ -239,6 +231,7 @@ pub async fn run_usb_export(
             &profile,
             &selection,
             Some(&token),
+            ProtectedRoots::global(),
             &slot.cancel_flag(),
             &|progress| {
                 let _ = on_progress.send(progress);
@@ -279,7 +272,7 @@ pub async fn convert_tracks(
     track_ids: Option<Vec<TrackId>>,
     on_progress: Channel<ConvertProgress>,
 ) -> Result<ConvertReport, CommandError> {
-    let slot = state.start_audit()?;
+    let slot = state.start_job("a FLAC conversion")?;
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let cancel = slot.cancel_flag();
@@ -296,7 +289,9 @@ pub fn discard_conversion(
     state: State<'_, AppState>,
     track_id: TrackId,
 ) -> Result<bool, CommandError> {
-    state.with_library(|library| convert::discard_conversion(library, track_id))
+    state.with_library(|library| {
+        convert::discard_conversion(library, track_id, ProtectedRoots::global())
+    })
 }
 
 /// Tracks whose latest import check found something DJ apps are likely to
@@ -360,7 +355,7 @@ pub async fn repair_tracks(
     state: State<'_, AppState>,
     track_ids: Option<Vec<TrackId>>,
 ) -> Result<RepairReport, CommandError> {
-    let _slot = state.start_audit()?;
+    let _slot = state.start_job("a file repair")?;
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let mut library = Library::open(&library_path).map_err(CoreError::from)?;

@@ -16,7 +16,6 @@ pub mod analysis;
 pub mod convert;
 pub mod double;
 mod error;
-pub mod hash;
 pub mod import_check;
 #[cfg(feature = "playback")]
 pub mod playback;
@@ -26,6 +25,7 @@ pub mod tags;
 pub mod visualizer;
 
 pub use error::AudioError;
+pub use overtone_audio_format::{FormatError, hash};
 pub use overtone_model::{
     BeatStructure, OutputDevice, PlaybackState, QualityReport, QualityVerdict,
 };

@@ -48,7 +48,7 @@ impl Library {
     where
         T: DeserializeOwned + Default + Serialize,
     {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         let json: Option<String> = tx
             .query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
                 row.get(0)

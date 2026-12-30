@@ -14,7 +14,7 @@ import {
   parsePairingLink,
   type PairingLink,
 } from "../lib/companion";
-import { formatDateTime } from "../lib/format";
+import { formatDateTime, plural } from "../lib/format";
 import { isAndroid } from "../lib/platform";
 import { vibeSlug } from "../lib/vibes";
 import type {
@@ -27,7 +27,7 @@ import type {
   SyncSummary,
 } from "../lib/types";
 import { confirmAction } from "../store/confirm";
-import { reloadTracks, useLibrary } from "../store/library";
+import { clearWaveforms, reloadTracks, useLibrary } from "../store/library";
 import { refreshChangedMusicMaps } from "../store/musicMaps";
 import { notify, notifyError } from "../store/toasts";
 import { closeModal, openModal, useUi } from "../store/ui";
@@ -52,14 +52,10 @@ function defaultPhoneName(): string {
 /** How often the Mac checks whether a phone has used the pairing code. */
 const PAIRING_POLL_MS = 2000;
 
-function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`;
-}
-
 /** Shows what a sync changed. Waveforms may have been recomputed, and the
  * desktop may have mapped tracks already shown. */
 async function reloadAfterSync(): Promise<void> {
-  useLibrary.setState({ waveforms: new Map() });
+  clearWaveforms();
   await reloadTracks();
   void refreshChangedMusicMaps();
 }

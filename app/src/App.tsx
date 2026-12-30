@@ -38,9 +38,10 @@ import {
 } from "./hooks/useAppHotkeys";
 import { connectMenuBar, hasMenuBar } from "./menu/bridge";
 import { loadAppleFeatures } from "./store/apple";
+import { subscribePlayedOnSelection } from "./store/history";
 import { loadLibrary, useLibrary } from "./store/library";
 import { restoreVolume, subscribeMediaCommands } from "./store/player";
-import { refreshSets, useSets } from "./store/sets";
+import { refreshSets, subscribeSetsPolling } from "./store/sets";
 import { notifyError } from "./store/toasts";
 import { recoverSyncsAtStart } from "./store/syncRecovery";
 import { setView, useUi, VIEW_NAMES, type View } from "./store/ui";
@@ -96,24 +97,10 @@ function Shell() {
         .catch(fail);
     }, fail);
   }, []);
-  useEffect(() => {
-    const refresh = () => {
-      if (!document.hidden) void refreshSets();
-    };
-    refresh();
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
-    const timer = window.setInterval(() => {
-      if (useSets.getState().catalog?.folders.length) refresh();
-    }, 15_000);
-    return () => {
-      window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", refresh);
-      window.clearInterval(timer);
-    };
-  }, []);
+  useEffect(() => subscribeSetsPolling(), []);
   useGlobalHotkeys();
   useEffect(() => (hasMenuBar() ? connectMenuBar() : undefined), []);
+  useEffect(() => subscribePlayedOnSelection(), []);
   useEffect(() => openStageAfterLaunch(), []);
   const view = useUi((s) => s.view);
   const phone = useMediaQuery(PHONE_LAYOUT);
@@ -183,8 +170,9 @@ export default function App() {
     void loadLibrary();
     void loadAppleFeatures();
     if (!isAndroid()) void recoverSyncsAtStart();
-    subscribeMediaCommands();
+    const unsubscribeMedia = subscribeMediaCommands();
     restoreVolume();
+    return unsubscribeMedia;
   }, []);
 
   if (load === "error") {

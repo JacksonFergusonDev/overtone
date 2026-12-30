@@ -10,7 +10,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { backend, errorMessage } from "../lib/backend";
 import { parsePairingLink } from "../lib/companion";
-import { formatBytes } from "../lib/format";
+import { formatBytes, plural } from "../lib/format";
 import { isAndroid } from "../lib/platform";
 import type {
   MirrorPreview,
@@ -26,10 +26,6 @@ import { useUi } from "../store/ui";
 import { RejectedEdits } from "./RejectedEdits";
 
 const DEVICE_NAME = "Mac mirror";
-
-function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`;
-}
 
 function missingVibeSentence(name: string): string {
   const sentence = name.charAt(0).toUpperCase() + name.slice(1);

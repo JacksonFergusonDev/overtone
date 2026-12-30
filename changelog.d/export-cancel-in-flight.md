@@ -1,0 +1,1 @@
+- Cancelling a track export now stops an in-flight conversion right away instead of waiting for the current file to finish.

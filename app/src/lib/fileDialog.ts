@@ -1,6 +1,11 @@
 import * as dialog from "@tauri-apps/plugin-dialog";
 import { create } from "zustand";
 
+export type {
+  OpenDialogOptions,
+  SaveDialogOptions,
+} from "@tauri-apps/plugin-dialog";
+
 /** How many system file dialogs are open. The menu bar waits for them. */
 export const useFileDialog = create<{ open: number }>(() => ({ open: 0 }));
 

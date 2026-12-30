@@ -232,7 +232,7 @@ mod tests {
 
     #[test]
     fn spectral_verdict_and_model_opinion_roundtrip() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (id, _) = lib.upsert_scanned(&scanned("/m/a.flac")).expect("track");
         let mut saved = report(QualityVerdict::Warning, 6);
         saved.spectral_verdict = Some(QualityVerdict::Pass);
@@ -254,7 +254,7 @@ mod tests {
 
     #[test]
     fn reanalysis_keeps_human_review() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (id, _) = lib.upsert_scanned(&scanned("/m/a.flac")).expect("track");
         lib.save_quality_report(id, &report(QualityVerdict::Suspect, 1))
             .expect("save");
@@ -274,7 +274,7 @@ mod tests {
 
     #[test]
     fn finds_tracks_needing_analysis() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (a, _) = lib.upsert_scanned(&scanned("/m/a.flac")).expect("a");
         let (b, _) = lib.upsert_scanned(&scanned("/m/b.flac")).expect("b");
         lib.save_quality_report(a, &report(QualityVerdict::Pass, 1))
@@ -285,7 +285,7 @@ mod tests {
 
     #[test]
     fn reviewing_an_unanalyzed_track_fails() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (id, _) = lib.upsert_scanned(&scanned("/m/a.flac")).expect("track");
         assert!(matches!(
             lib.set_review(id, ReviewStatus::VerifiedOk),

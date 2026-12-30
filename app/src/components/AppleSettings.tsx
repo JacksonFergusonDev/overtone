@@ -6,7 +6,7 @@ import {
 } from "../store/apple";
 import { useMusicMapsReady } from "../store/musicMaps";
 import type { AppleFeature, AppleFeatures } from "../lib/types";
-import { runMusicMap } from "../store/details";
+import { runMusicMap } from "../store/jobRunners";
 import { useJobs } from "../store/jobs";
 import { useLibrary } from "../store/library";
 import { BackgroundProgress } from "./FilesSettings";

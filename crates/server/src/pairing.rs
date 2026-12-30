@@ -121,6 +121,7 @@ pub struct DeviceRow {
 pub fn list_devices(state_dir: &Path) -> Result<Vec<DeviceRow>, ServerError> {
     let library = open_existing(state_dir)?;
     Ok(library
+        .companion_server()
         .list_companion_devices()?
         .into_iter()
         .map(|device| DeviceRow {
@@ -139,6 +140,7 @@ pub fn list_devices(state_dir: &Path) -> Result<Vec<DeviceRow>, ServerError> {
 pub fn revoke_device(state_dir: &Path, selector: &str) -> Result<DeviceRow, ServerError> {
     let library = open_existing(state_dir)?;
     let active: Vec<_> = library
+        .companion_server()
         .list_companion_devices()?
         .into_iter()
         .filter(|device| device.revoked_at.is_none())
@@ -159,7 +161,9 @@ pub fn revoke_device(state_dir: &Path, selector: &str) -> Result<DeviceRow, Serv
             });
         }
     };
-    library.revoke_companion_device(&chosen.device_id)?;
+    library
+        .companion_server()
+        .revoke_companion_device(&chosen.device_id)?;
     Ok(DeviceRow {
         device_id: chosen.device_id.clone(),
         name: chosen.name.clone(),

@@ -3,7 +3,7 @@ use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use overtone_core::CoreError;
 use overtone_core::convert::{self, ConvertOptions};
 use overtone_core::library::{Library, LibraryError};
-use overtone_core::model::{AudioFormat, ConversionStatus, TrackId};
+use overtone_core::model::{ConversionStatus, TrackId};
 
 use super::{find_vibe, parse_vibe, resolve_track};
 use crate::output::Output;
@@ -33,8 +33,6 @@ pub struct ConvertArgs {
 }
 
 fn selected(library: &Library, args: &ConvertArgs) -> Result<Vec<TrackId>, CoreError> {
-    let lossless_pcm =
-        |format: Option<AudioFormat>| matches!(format, Some(AudioFormat::Wav | AudioFormat::Aiff));
     let mut ids: Vec<TrackId> = args
         .tracks
         .iter()
@@ -46,14 +44,9 @@ fn selected(library: &Library, args: &ConvertArgs) -> Result<Vec<TrackId>, CoreE
             .as_deref()
             .map(|v| find_vibe(library, &parse_vibe(v)?))
             .transpose()?;
-        for track in library.tracks()? {
-            let in_scope = vibe.as_ref().is_none_or(|v| track.vibes.contains(&v.id));
-            if in_scope
-                && track.missing_since.is_none()
-                && lossless_pcm(track.properties.format)
-                && !ids.contains(&track.id)
-            {
-                ids.push(track.id);
+        for id in convert::convertible_track_ids(library, vibe.map(|v| v.id))? {
+            if !ids.contains(&id) {
+                ids.push(id);
             }
         }
     }
@@ -83,7 +76,11 @@ pub fn run(library: &Library, args: &ConvertArgs, out: &Output) -> Result<(), Co
     if args.discard {
         let mut removed = Vec::new();
         for id in &ids {
-            if convert::discard_conversion(library, *id)? {
+            if convert::discard_conversion(
+                library,
+                *id,
+                overtone_core::fs::ProtectedRoots::global(),
+            )? {
                 removed.push(*id);
             }
         }
@@ -113,6 +110,7 @@ pub fn run(library: &Library, args: &ConvertArgs, out: &Output) -> Result<(), Co
             threads: args.threads.max(1),
             cancel: None,
         },
+        overtone_core::fs::ProtectedRoots::global(),
         &|p| bar.set_position(u64::from(p.done)),
     )?;
     bar.finish_and_clear();

@@ -25,6 +25,7 @@ import {
 import { SetDescription, SetWebLink } from "./SetWebLink";
 import { dropDraft, setDraft, useDraft } from "../store/drafts";
 import {
+  playingSet,
   playSet,
   playbackClock,
   seek,
@@ -184,11 +185,12 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
   const report = useSets((state) => state.analyses.get(set.path));
   const notes =
     useSets((state) => state.notes.get(set.path)) ?? notesFor(set.path);
-  const active = usePlayer(
-    (state) =>
-      state.currentSet?.path === set.path &&
-      state.currentSet.revision === set.revision,
-  );
+  const active = usePlayer((state) => {
+    const currentSet = playingSet(state);
+    return (
+      currentSet?.path === set.path && currentSet.revision === set.revision
+    );
+  });
   const playing = usePlayer((state) => active && state.playing);
   const playbackError = usePlayer((state) => (active ? state.error : null));
   const playbackPosition = usePlayer((state) => (active ? state.position : 0));

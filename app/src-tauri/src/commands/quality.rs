@@ -4,12 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use overtone_audio::analysis::{ANALYZER_VERSION, SpectrogramOptions, Waveform};
-use overtone_core::audit::{self, AuditOptions, AuditProgress, AuditReport};
+use overtone_audio::analysis::{SpectrogramOptions, Waveform};
+use overtone_core::audit::{self, ANALYZER_VERSION, AuditOptions, AuditProgress, AuditReport};
 use overtone_core::library::Library;
-use overtone_core::model::{
-    QualityReport, QualityVerdict, ReviewStatus, Track, TrackForensics, TrackId,
-};
+use overtone_core::model::{QualityReport, ReviewStatus, Track, TrackForensics, TrackId};
 use overtone_core::{CoreError, tags};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime, State};
@@ -27,7 +25,7 @@ pub fn mark_review(
     state.with_library(|library| {
         library.transaction(|library| {
             library.set_review(track_id, review)?;
-            super::companion::record_track_op(library, track_id, |remote_track_id| {
+            overtone_companion::outbox::record_track_op(library, track_id, |remote_track_id| {
                 overtone_companion::CompanionOp::SetReview {
                     remote_track_id,
                     review,
@@ -186,9 +184,7 @@ pub fn spectrogram(
         options.log_frequency = log;
         let report = match track.quality {
             Some(report)
-                if from_desktop.is_some()
-                    || (report.verdict != QualityVerdict::Unchecked
-                        && report.analyzer_version == ANALYZER_VERSION) =>
+                if from_desktop.is_some() || audit::report_is_current_verdict(Some(&report)) =>
             {
                 // Track already has a current verdict: render the spectrogram
                 // directly in parallel without re-running forensics, loudness, or ML.
@@ -235,7 +231,7 @@ pub async fn audit_tracks(
     track_ids: Option<Vec<TrackId>>,
     on_progress: Channel<AuditProgress>,
 ) -> Result<AuditReport, CommandError> {
-    let slot = state.start_audit()?;
+    let slot = state.start_job("an audit")?;
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let cancel = slot.cancel_flag();
@@ -313,6 +309,7 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::Ordering;
 
+    use overtone_core::model::QualityVerdict;
     use tempfile::TempDir;
 
     use super::*;
@@ -399,7 +396,7 @@ mod tests {
     fn cancelled_audit_reports_skipped_tracks() {
         let dir = TempDir::new().expect("tempdir");
         let state = scanned_state(&dir, 3);
-        let slot = state.start_audit().expect("slot");
+        let slot = state.start_job("an audit").expect("slot");
         state.cancel_audit();
         let report =
             run_audit(state.library_path(), None, slot.cancel_flag(), &|_| {}).expect("audit");

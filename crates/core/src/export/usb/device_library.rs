@@ -14,11 +14,13 @@ use overtone_fs::{FsError, ProtectedRoots};
 use overtone_library::Library;
 use overtone_model::{AudioFormat, MetadataField, Track, TrackId, Vibe, VibeId};
 
-use super::manifest::{Manifest, Record, ensure_directory, folded, observe, refusal};
-use super::plan::{UsbAction, UsbEntry};
+use super::manifest::{Manifest, Record, ensure_directory, folded, observe};
+use super::plan::{UsbAction, UsbEntry, input_hash};
 use super::{UsbLayout, UsbProfile, UsbSelection, install};
 use crate::CoreError;
 use crate::players::{PlannedTrack, PlayerAction};
+#[cfg(feature = "dj-sync")]
+use crate::vibe_tree::{VibeTree, VibeTreeNode};
 
 #[cfg(feature = "dj-sync")]
 use overtone_sync_rekordbox::{
@@ -91,11 +93,6 @@ pub(super) struct DeviceLibraryOutcome {
     pub anlz_written: usize,
     pub pdb_written: bool,
     pub error: Option<String>,
-}
-
-fn input_hash(value: &impl serde::Serialize) -> Result<String, CoreError> {
-    let bytes = serde_json::to_vec(value).map_err(|err| refusal(err.to_string()))?;
-    Ok(blake3::hash(&bytes).to_hex().to_string())
 }
 
 /// Checks conflict/update status for a fixed destination path that cannot be
@@ -458,7 +455,7 @@ pub(super) fn plan_device_library(
     _copies: &[ExportedCopySpec],
     _selected_owners: &mut std::collections::HashSet<String>,
 ) -> Result<DeviceLibraryPlan, CoreError> {
-    Err(refusal(
+    Err(super::manifest::refusal(
         "CDJ device library export is not available on this platform.",
     ))
 }
@@ -471,6 +468,7 @@ pub(super) fn write_device_library(
     root: &Path,
     manifest: &mut Manifest,
     plan: &DeviceLibraryPlan,
+    roots: &ProtectedRoots,
     cancel: &AtomicBool,
 ) -> DeviceLibraryOutcome {
     let mut outcome = DeviceLibraryOutcome::default();
@@ -504,14 +502,21 @@ pub(super) fn write_device_library(
                 return outcome;
             }
         };
-        let cues = read_serato_cues(Path::new(&track.path));
+        let serato_tags = overtone_sync_serato::read_serato_tags(Path::new(&track.path)).ok();
+        let cues = extract_serato_cues(serato_tags.as_ref());
         let has_hotcues = cues.iter().any(|c| c.hot_cue_slot.is_some());
         track_has_hotcues.push(has_hotcues);
 
         let need_dat = matches!(item.dat.action, UsbAction::Add | UsbAction::Update);
         let need_ext = matches!(item.ext.action, UsbAction::Add | UsbAction::Update);
         if need_dat || need_ext {
-            let beats = resolve_beatgrid(library, &track, fields.bpm, item.copy.duration_ms);
+            let beats = resolve_beatgrid(
+                library,
+                &track,
+                fields.bpm,
+                item.copy.duration_ms,
+                serato_tags.as_ref(),
+            );
             let waveform_buckets = load_waveform_buckets(library, &track);
             let anlz_input = AnlzTrackInput {
                 file_path: item.usb_file_path.clone(),
@@ -541,6 +546,7 @@ pub(super) fn write_device_library(
                 if let Err(err) = install(
                     root,
                     manifest,
+                    roots,
                     item.dat.record.clone(),
                     item.dat.expected.as_deref(),
                     |path| fs::write(path, &files.dat).map_err(|e| FsError::io(path, e).into()),
@@ -554,6 +560,7 @@ pub(super) fn write_device_library(
                 if let Err(err) = install(
                     root,
                     manifest,
+                    roots,
                     item.ext.record.clone(),
                     item.ext.expected.as_deref(),
                     |path| fs::write(path, &files.ext).map_err(|e| FsError::io(path, e).into()),
@@ -656,6 +663,7 @@ pub(super) fn write_device_library(
     if let Err(err) = install_pdb_with_backup(
         root,
         manifest,
+        roots,
         &plan.pdb_record,
         plan.pdb_expected.as_deref(),
         &pdb_bytes,
@@ -674,6 +682,7 @@ pub(super) fn write_device_library(
     _root: &Path,
     _manifest: &mut Manifest,
     _plan: &DeviceLibraryPlan,
+    _roots: &ProtectedRoots,
     _cancel: &AtomicBool,
 ) -> DeviceLibraryOutcome {
     DeviceLibraryOutcome {
@@ -691,6 +700,7 @@ pub(super) fn write_device_library(
 pub(super) fn install_pdb_with_backup(
     root: &Path,
     manifest: &mut Manifest,
+    roots: &ProtectedRoots,
     record: &Record,
     expected: Option<&str>,
     bytes: &[u8],
@@ -700,8 +710,8 @@ pub(super) fn install_pdb_with_backup(
     manifest.check_root(root)?;
     let dest = root.join(&record.path);
     let parent = dest.parent().expect("export.pdb has parent");
-    ensure_directory(root, parent, true)?;
-    ProtectedRoots::global().check(&dest)?;
+    ensure_directory(root, parent, Some(roots))?;
+    roots.check(&dest)?;
 
     // Verify expected digest (and regular-file status, rejecting symlinks)
     // BEFORE reading or staging any backup.
@@ -725,7 +735,7 @@ pub(super) fn install_pdb_with_backup(
     };
 
     let new_digest = blake3::hash(bytes).to_hex().to_string();
-    let result = install(root, manifest, record.clone(), expected, |temp| {
+    let result = install(root, manifest, roots, record.clone(), expected, |temp| {
         fs::write(temp, bytes).map_err(|err| FsError::io(temp, err).into())
     });
 
@@ -900,6 +910,7 @@ fn resolve_beatgrid(
     track: &Track,
     resolved_bpm: Option<f64>,
     duration_ms: u64,
+    serato_tags: Option<&overtone_sync_serato::SeratoTags>,
 ) -> Vec<BeatGridEntry> {
     // 1. Prefer cached/fused Overtone beatgrid when available on disk.
     let map = crate::music_map::load_any(library, track.id, track.audio_hash.as_deref())
@@ -943,8 +954,8 @@ fn resolve_beatgrid(
     }
 
     // 2. Fall back to Serato BeatGrid embedded in the source file.
-    if let Ok(serato) = overtone_sync_serato::read_serato_tags(Path::new(&track.path))
-        && let Some(bg) = serato.beatgrid
+    if let Some(serato) = serato_tags
+        && let Some(bg) = &serato.beatgrid
         && let Some(bpm) = bg.first_bpm().map(f64::from)
     {
         let start_s = bg
@@ -1018,31 +1029,31 @@ fn load_waveform_buckets(library: &Library, track: &Track) -> Vec<[f32; 2]> {
 }
 
 #[cfg(feature = "dj-sync")]
-fn read_serato_cues(source: &Path) -> Vec<CueEntry> {
-    let Ok(tags) = overtone_sync_serato::read_serato_tags(source) else {
+fn extract_serato_cues(tags: Option<&overtone_sync_serato::SeratoTags>) -> Vec<CueEntry> {
+    let Some(tags) = tags else {
         return Vec::new();
     };
     let mut cues = Vec::new();
-    if let Some(m2) = tags.markers2 {
-        for cue in m2.cues {
+    if let Some(m2) = &tags.markers2 {
+        for cue in &m2.cues {
             if cue.index < 8 {
                 cues.push(CueEntry {
                     hot_cue_slot: Some(cue.index + 1),
                     position_ms: cue.position_ms,
                     kind: CueKind::Single,
                     color_rgb: Some([cue.color.0, cue.color.1, cue.color.2]),
-                    comment: cue.name,
+                    comment: cue.name.clone(),
                 });
             }
         }
-        for lp in m2.loops {
+        for lp in &m2.loops {
             if lp.end_ms > lp.start_ms {
                 cues.push(CueEntry {
                     hot_cue_slot: None,
                     position_ms: lp.start_ms,
                     kind: CueKind::Loop { end_ms: lp.end_ms },
                     color_rgb: Some([lp.color.0, lp.color.1, lp.color.2]),
-                    comment: lp.name,
+                    comment: lp.name.clone(),
                 });
             }
         }
@@ -1050,8 +1061,8 @@ fn read_serato_cues(source: &Path) -> Vec<CueEntry> {
             return cues;
         }
     }
-    if let Some(legacy) = tags.legacy_markers {
-        for cue in legacy.cues {
+    if let Some(legacy) = &tags.legacy_markers {
+        for cue in &legacy.cues {
             if cue.index < 8 {
                 cues.push(CueEntry {
                     hot_cue_slot: Some(cue.index + 1),
@@ -1062,7 +1073,7 @@ fn read_serato_cues(source: &Path) -> Vec<CueEntry> {
                 });
             }
         }
-        for lp in legacy.loops {
+        for lp in &legacy.loops {
             if lp.end_ms > lp.start_ms {
                 cues.push(CueEntry {
                     hot_cue_slot: None,
@@ -1119,6 +1130,20 @@ fn playlist_tree_fingerprint(
 }
 
 #[cfg(feature = "dj-sync")]
+fn to_pdb_playlist_node(node: VibeTreeNode<usize>) -> PdbPlaylistNode {
+    match node {
+        VibeTreeNode::Folder { name, children } => PdbPlaylistNode::Folder {
+            name,
+            children: children.into_iter().map(to_pdb_playlist_node).collect(),
+        },
+        VibeTreeNode::Playlist { name, tracks } => PdbPlaylistNode::Playlist {
+            name,
+            track_indices: tracks,
+        },
+    }
+}
+
+#[cfg(feature = "dj-sync")]
 fn build_playlists(
     library: &Library,
     plan: &DeviceLibraryPlan,
@@ -1133,23 +1158,28 @@ fn build_playlists(
 
     let mut nodes = Vec::new();
     if let Some(vibe_id) = plan.vibe_id {
-        let root = library.vibe(vibe_id)?;
-        let all_vibes: Vec<Vibe> = library
-            .vibes()?
-            .into_iter()
-            .filter(|v| v.id == root.id || (plan.recursive && root.path.is_ancestor_of(&v.path)))
-            .collect();
-        if let Some(node) = build_vibe_node(
-            library,
-            &root,
-            &all_vibes,
-            root.path.depth(),
-            plan.layout,
-            &by_track_and_folder,
-            &by_track,
-        )? {
-            nodes.push(node);
-        }
+        let root_depth = library.vibe(vibe_id)?.path.depth();
+        let tree = VibeTree::from_vibe_subtree(library, vibe_id, plan.recursive)?;
+        let projected = tree.project_playlists(|vibe_path, track_ids| {
+            let folder_key = if plan.layout == UsbLayout::VibeFolders {
+                vibe_path.map(|path| folded(&super::plan::track_folder(path, root_depth)))
+            } else {
+                None
+            };
+            let mut indices: Vec<usize> = track_ids
+                .iter()
+                .filter_map(|track_id| {
+                    folder_key
+                        .as_ref()
+                        .and_then(|f| by_track_and_folder.get(&(*track_id, f.clone())).copied())
+                        .or_else(|| by_track.get(track_id).copied())
+                })
+                .collect();
+            indices.sort_unstable();
+            indices.dedup();
+            indices
+        });
+        nodes.extend(projected.into_iter().map(to_pdb_playlist_node));
     }
 
     if !plan.direct_track_ids.is_empty() {
@@ -1169,79 +1199,4 @@ fn build_playlists(
     }
 
     Ok(nodes)
-}
-
-#[cfg(feature = "dj-sync")]
-fn build_vibe_node(
-    library: &Library,
-    vibe: &Vibe,
-    all_vibes: &[Vibe],
-    root_depth: usize,
-    layout: UsbLayout,
-    by_track_and_folder: &BTreeMap<(TrackId, String), usize>,
-    by_track: &BTreeMap<TrackId, usize>,
-) -> Result<Option<PdbPlaylistNode>, CoreError> {
-    let mut direct_children: Vec<&Vibe> = all_vibes
-        .iter()
-        .filter(|candidate| {
-            candidate.path.depth() == vibe.path.depth() + 1
-                && vibe.path.is_ancestor_of(&candidate.path)
-        })
-        .collect();
-    direct_children.sort_by_key(|a| a.path.name().to_lowercase());
-
-    let folder_key = if layout == UsbLayout::VibeFolders {
-        let folder = super::plan::track_folder(&vibe.path, root_depth);
-        Some(folded(&folder))
-    } else {
-        None
-    };
-
-    let mut own_indices: Vec<usize> = library
-        .tracks_in_vibe(vibe.id)?
-        .into_iter()
-        .filter_map(|track_id| {
-            folder_key
-                .as_ref()
-                .and_then(|f| by_track_and_folder.get(&(track_id, f.clone())).copied())
-                .or_else(|| by_track.get(&track_id).copied())
-        })
-        .collect();
-    own_indices.sort_unstable();
-    own_indices.dedup();
-
-    let mut child_nodes = Vec::new();
-    for child in direct_children {
-        if let Some(node) = build_vibe_node(
-            library,
-            child,
-            all_vibes,
-            root_depth,
-            layout,
-            by_track_and_folder,
-            by_track,
-        )? {
-            child_nodes.push(node);
-        }
-    }
-
-    if child_nodes.is_empty() {
-        return Ok(Some(PdbPlaylistNode::Playlist {
-            name: vibe.path.name().to_owned(),
-            track_indices: own_indices,
-        }));
-    }
-
-    let mut folder_children = Vec::with_capacity(child_nodes.len() + 1);
-    if !own_indices.is_empty() {
-        folder_children.push(PdbPlaylistNode::Playlist {
-            name: vibe.path.name().to_owned(),
-            track_indices: own_indices,
-        });
-    }
-    folder_children.extend(child_nodes);
-    Ok(Some(PdbPlaylistNode::Folder {
-        name: vibe.path.name().to_owned(),
-        children: folder_children,
-    }))
 }

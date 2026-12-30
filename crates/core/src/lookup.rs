@@ -97,6 +97,27 @@ impl LookupConfig {
     }
 }
 
+/// Saves the given lookup credentials and contact in the library settings.
+/// `None` leaves a value unchanged; an empty or whitespace-only string clears it.
+/// Returns the reloaded effective [`LookupConfig`].
+pub fn save_settings(
+    library: &Library,
+    acoustid_key: Option<&str>,
+    discogs_token: Option<&str>,
+    contact: Option<&str>,
+) -> Result<LookupConfig, CoreError> {
+    for (key, value) in [
+        (SETTING_ACOUSTID_KEY, acoustid_key),
+        (SETTING_DISCOGS_TOKEN, discogs_token),
+        (SETTING_CONTACT, contact),
+    ] {
+        if let Some(value) = value {
+            library.set_setting(key, &value.trim().to_string())?;
+        }
+    }
+    LookupConfig::load(library)
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct LookupOptions {
     /// Providers to use; empty means every configured one.
@@ -362,7 +383,7 @@ mod tests {
     }
 
     fn library_with(title: &str, artist: &str, secs: u64) -> (Library, TrackId) {
-        let mut library = Library::open_in_memory().expect("open");
+        let library = Library::open_in_memory().expect("open");
         let (id, _) = library
             .upsert_scanned(&ScannedTrack {
                 path: "/music/one-more-time.flac".into(),
@@ -469,5 +490,42 @@ mod tests {
             contact: None,
         };
         assert_eq!(config.available(), Provider::ALL);
+    }
+
+    #[test]
+    fn save_settings_trims_clears_and_preserves_unspecified_keys() {
+        let library = Library::open_in_memory().expect("open");
+        let saved = save_settings(
+            &library,
+            Some(" key-1 "),
+            Some("tok-1"),
+            Some("me@example.com"),
+        )
+        .expect("save");
+        assert_eq!(saved.acoustid_key.as_deref(), Some("key-1"));
+        assert_eq!(saved.discogs_token.as_deref(), Some("tok-1"));
+        assert_eq!(
+            library.setting::<String>(SETTING_CONTACT).expect("setting"),
+            Some("me@example.com".to_owned())
+        );
+
+        // `None` keeps existing values; whitespace clears them.
+        save_settings(&library, None, Some("  "), Some("")).expect("update");
+        assert_eq!(
+            library
+                .setting::<String>(SETTING_ACOUSTID_KEY)
+                .expect("acoustid"),
+            Some("key-1".to_owned())
+        );
+        assert_eq!(
+            library
+                .setting::<String>(SETTING_DISCOGS_TOKEN)
+                .expect("discogs"),
+            Some(String::new())
+        );
+        assert_eq!(
+            library.setting::<String>(SETTING_CONTACT).expect("contact"),
+            Some(String::new())
+        );
     }
 }

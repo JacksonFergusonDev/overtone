@@ -14,17 +14,23 @@ use super::raw::{
 use super::{WriteReport, mp4};
 use crate::AudioError;
 
+/// What an edit is expected to have changed in the copy.
+#[derive(Clone, Copy)]
+pub(crate) enum VerifyTarget<'a> {
+    /// Only the Comment field changed (`None` means cleared).
+    Comment(Option<&'a str>),
+    /// A batch of planned metadata field edits.
+    Fields(&'a FieldPlan),
+    /// Byte-for-byte restore of saved original frames/entries/items.
+    Restore(&'a [Pending<'a>]),
+}
+
 pub(crate) struct Verifier<'a> {
     pub original_path: &'a Path,
     pub original: &'a Layout,
     pub temp_path: &'a Path,
     pub temp: &'a Layout,
-    /// The Comment the edited copy must hold (`None`: no Comment).
-    pub expected: Option<&'a str>,
-    /// For a field write: the planned edits, checked instead of the Comment.
-    pub fields: Option<&'a FieldPlan>,
-    /// For a restore: the saved originals, checked instead of either.
-    pub restore: Option<&'a [Pending<'a>]>,
+    pub target: VerifyTarget<'a>,
 }
 
 type Check = Result<(), (&'static str, String)>;
@@ -110,21 +116,23 @@ impl Verifier<'_> {
                     }
                 }
             }
-            match (self.fields, self.restore) {
-                (_, Some(originals)) => {
+            match self.target {
+                VerifyTarget::Restore(originals) => {
                     original::check_id3(originals, which, original, temp, report)?;
                 }
-                (Some(plan), None) => {
+                VerifyTarget::Fields(plan) => {
                     fields::check_id3(plan.id3_ops(which), original, temp, report)?;
                 }
-                (None, None) => self.check_id3(original, temp, report)?,
+                VerifyTarget::Comment(expected) => {
+                    Self::check_id3(expected, original, temp, report)?;
+                }
             }
         }
         Ok(())
     }
 
     fn check_id3(
-        &self,
+        expected: Option<&str>,
         original: Option<&Id3v2Layout>,
         temp: Option<&Id3v2Layout>,
         report: &mut WriteReport,
@@ -153,7 +161,7 @@ impl Verifier<'_> {
         }
 
         let Some(temp) = temp else {
-            if original_rest.is_empty() && self.expected.is_none() {
+            if original_rest.is_empty() && expected.is_none() {
                 return Ok(());
             }
             return Err(("id3 frames", "the edited copy lost its ID3v2 tag".into()));
@@ -186,10 +194,10 @@ impl Verifier<'_> {
                 ));
             }
         };
-        if found != self.expected {
+        if found != expected {
             return Err((
                 "comment value",
-                format!("expected {:?}, found {:?}", self.expected, found),
+                format!("expected {expected:?}, found {found:?}"),
             ));
         }
 
@@ -203,13 +211,13 @@ impl Verifier<'_> {
         report.tag_bytes_before = original.moov.len() as u64;
         report.tag_bytes_after = temp.moov.len() as u64;
         let comment;
-        let expected = if let Some(originals) = self.restore {
-            mp4::Expected::Originals(originals)
-        } else if let Some(plan) = self.fields {
-            mp4::Expected::Ops(&plan.mp4)
-        } else {
-            comment = [mp4::comment_op(self.expected)];
-            mp4::Expected::Ops(&comment)
+        let expected = match self.target {
+            VerifyTarget::Restore(originals) => mp4::Expected::Originals(originals),
+            VerifyTarget::Fields(plan) => mp4::Expected::Ops(&plan.mp4),
+            VerifyTarget::Comment(expected) => {
+                comment = [mp4::comment_op(expected)];
+                mp4::Expected::Ops(&comment)
+            }
         };
         mp4::check(
             self.original_path,
@@ -314,16 +322,19 @@ impl Verifier<'_> {
 
         let vc = |layout: &FlacLayout| layout.vorbis_comment().map_err(|e| ("vorbis comment", e.0));
         let (before, after) = (vc(original)?, vc(temp)?);
-        if let Some(originals) = self.restore {
-            return original::check_vorbis(originals, before.as_ref(), after.as_ref());
-        }
-        if let Some(plan) = self.fields {
-            let vorbis = plan
-                .vorbis
-                .as_ref()
-                .ok_or(("vorbis comment", "missing Vorbis plan".to_string()))?;
-            return fields::check_vorbis(vorbis, before.as_ref(), after.as_ref());
-        }
+        let expected_comment = match self.target {
+            VerifyTarget::Restore(originals) => {
+                return original::check_vorbis(originals, before.as_ref(), after.as_ref());
+            }
+            VerifyTarget::Fields(plan) => {
+                let vorbis = plan
+                    .vorbis
+                    .as_ref()
+                    .ok_or(("vorbis comment", "missing Vorbis plan".to_string()))?;
+                return fields::check_vorbis(vorbis, before.as_ref(), after.as_ref());
+            }
+            VerifyTarget::Comment(expected) => expected,
+        };
         let empty = VorbisComment {
             vendor: Vec::new(),
             entries: Vec::new(),
@@ -333,7 +344,7 @@ impl Verifier<'_> {
             None if before
                 .as_ref()
                 .is_none_or(|b| b.entries.iter().all(|e| VorbisComment::is_comment_entry(e)))
-                && self.expected.is_none() =>
+                && expected_comment.is_none() =>
             {
                 return Ok(());
             }
@@ -380,7 +391,7 @@ impl Verifier<'_> {
                 .collect::<Vec<_>>()
         };
         let mut expected = comments(&before);
-        match (expected.is_empty(), self.expected) {
+        match (expected.is_empty(), expected_comment) {
             (false, Some(text)) => expected[0] = text.as_bytes().to_vec(),
             (false, None) => {
                 expected.remove(0);
@@ -597,9 +608,7 @@ mod tests {
             original: &a,
             temp_path: temp,
             temp: &b,
-            expected,
-            fields: None,
-            restore: None,
+            target: VerifyTarget::Comment(expected),
         }
         .run()
     }
@@ -740,14 +749,16 @@ mod tests {
         let a = raw::inspect(&original, container).expect("walk original");
         let b = raw::inspect(&temp, container).expect("walk temp");
         let pending = restore.map(|originals| super::super::original::pending(&a, originals));
+        let target = match pending.as_deref() {
+            Some(pending) => VerifyTarget::Restore(pending),
+            None => VerifyTarget::Comment(comment),
+        };
         let result = Verifier {
             original_path: &original,
             original: &a,
             temp_path: &temp,
             temp: &b,
-            expected: comment,
-            fields: None,
-            restore: pending.as_deref(),
+            target,
         }
         .run();
         match result {

@@ -5,6 +5,7 @@ import { boundaries, nextBoundary, type Boundary } from "../lib/arrangement";
 import { trackTitle } from "../lib/format";
 import type { MediaCommand } from "../bindings/MediaCommand";
 import { isDesktopTrack } from "../lib/companion";
+import { PlaybackClock, TransportPoller } from "../lib/playbackClock";
 import type { CheckedFile, PlaybackState, Track, TrackId } from "../lib/types";
 import { clampTime } from "../lib/waveform";
 import { useCheck } from "./check";
@@ -14,6 +15,8 @@ import {
   isPlayable,
   nextQueued,
   removeQueued,
+  setPlaySource,
+  setPlaySourceIndex,
   sourceFor,
   stepInSource,
   tableSource,
@@ -25,14 +28,21 @@ import { chaptersOf, notesFor, updateSetNotes, useSets } from "./sets";
 import { notifyError } from "./toasts";
 import { activeTable, useUi, type TableKey } from "./ui";
 
+export type PlaybackSource =
+  | { kind: "track"; id: TrackId }
+  | { kind: "set"; set: DjSet }
+  | {
+      kind: "check";
+      id: number;
+      title: string;
+      subtitle: string;
+      /** Set when the check session that owned this file was cleared or replaced. */
+      expired?: boolean;
+    };
+
 export interface PlayerState {
-  currentId: TrackId | null;
-  currentSet: DjSet | null;
+  source: PlaybackSource | null;
   artwork: string | null;
-  /** Active ad-hoc checked item when playing a file from Check view. */
-  currentCheckId: number | null;
-  currentCheckTitle: string | null;
-  currentCheckSubtitle: string | null;
   playing: boolean;
   /** Seconds; synced from the native Rust audio engine. */
   position: number;
@@ -44,8 +54,33 @@ export interface PlayerState {
   error: string | null;
 }
 
-/** `currentCheckId` of a file whose check was cleared or replaced. */
-const PAST_CHECK_ID = -1;
+/** Pure selector: playing library track id, or null. */
+export function playingTrackId(
+  state: Pick<PlayerState, "source">,
+): TrackId | null {
+  return state.source?.kind === "track" ? state.source.id : null;
+}
+
+/** Pure selector: playing DJ set, or null. */
+export function playingSet(state: Pick<PlayerState, "source">): DjSet | null {
+  return state.source?.kind === "set" ? state.source.set : null;
+}
+
+/** Pure selector: playing Check item (including expired ones), or null. */
+export function playingCheck(
+  state: Pick<PlayerState, "source">,
+): Extract<PlaybackSource, { kind: "check" }> | null {
+  return state.source?.kind === "check" ? state.source : null;
+}
+
+/** Pure selector: active (non-expired) Check item id, or null. */
+export function activeCheckId(
+  state: Pick<PlayerState, "source">,
+): number | null {
+  return state.source?.kind === "check" && !state.source.expired
+    ? state.source.id
+    : null;
+}
 
 const DEFAULT_VOLUME = 0.8;
 const VOLUME_KEY = "overtone.volume";
@@ -78,12 +113,8 @@ function saveVolume(key: string, volume: number): void {
 let unmutedVolume = savedVolume(UNMUTED_VOLUME_KEY, DEFAULT_VOLUME);
 
 const initialState: PlayerState = {
-  currentId: null,
-  currentSet: null,
+  source: null,
   artwork: null,
-  currentCheckId: null,
-  currentCheckTitle: null,
-  currentCheckSubtitle: null,
   playing: false,
   position: 0,
   duration: 0,
@@ -94,16 +125,7 @@ const initialState: PlayerState = {
 
 export const usePlayer = create<PlayerState>(() => initialState);
 
-/**
- * High-resolution clock anchor synced from Rust so the waveform scrubber and
- * 3D visualizer can read sub-frame playback time inside `requestAnimationFrame`
- * without triggering React or Zustand re-renders.
- */
-let anchorPosition = 0;
-let anchorTimeMs = 0;
-let anchorDuration = 0;
-let anchorPlaying = false;
-let pollTimer: ReturnType<typeof setInterval> | null = null;
+const clock = new PlaybackClock();
 let transport = Promise.resolve();
 let transportRevision = 0;
 let transportPending = false;
@@ -118,7 +140,7 @@ let loadRevision = 0;
  */
 let needsLoad = false;
 /**
- * The set the engine holds, or null while `currentSet` is still loading or
+ * The set the engine holds, or null while a set is still loading or
  * failed to load. Until then the engine reports the previous source, whose
  * position must not be saved as the set's.
  */
@@ -154,54 +176,44 @@ export function isCurrentPlaybackRead(revision: number | null): boolean {
   return revision !== null && revision === playbackReadRevision();
 }
 
-function nowMs(): number {
-  return typeof performance !== "undefined" ? performance.now() : Date.now();
-}
-
-function setClockAnchor(
-  position: number,
-  duration: number,
-  playing: boolean,
-): void {
-  anchorPosition = position;
-  anchorDuration = duration;
-  anchorPlaying = playing;
-  anchorTimeMs = nowMs();
-}
-
 /** Current interpolated playback position and duration (for `rAF` loops). */
 export function playbackClock(): { position: number; duration: number } {
   const { position, duration, playing, downloading } = usePlayer.getState();
-  const dur = anchorDuration > 0 ? anchorDuration : duration;
-  if ((!playing && !anchorPlaying) || downloading) {
-    return { position, duration: dur };
-  }
-  const elapsed = Math.max(0, (nowMs() - anchorTimeMs) / 1000);
-  const interpolated = anchorPosition + elapsed;
-  return {
-    position: dur > 0 ? Math.min(dur, interpolated) : interpolated,
-    duration: dur,
-  };
+  return clock.read({ position, duration, playing, paused: downloading });
 }
+
+const poller = new TransportPoller(150, () => {
+  if (!usePlayer.getState().playing) {
+    poller.stop();
+    return;
+  }
+  const revision = playbackReadRevision();
+  if (revision === null) return;
+  void backend
+    .playerState()
+    .then((native) => {
+      if (native && isCurrentPlaybackRead(revision)) applyNativeState(native);
+    })
+    .catch(() => {
+      // Ignore transient poll errors.
+    });
+});
 
 function applyNativeState(native: PlaybackState): void {
   const prev = usePlayer.getState();
   const duration =
     native.duration_sec > 0 ? native.duration_sec : prev.duration;
   const playing = native.ended ? false : native.playing;
-  setClockAnchor(native.position_sec, duration, playing);
+  clock.sync(native.position_sec, duration, playing);
   usePlayer.setState({
     playing,
     position: native.position_sec,
     duration,
     error: native.error,
   });
-  if (
-    prev.currentSet &&
-    loadedSet?.path === prev.currentSet.path &&
-    !native.error
-  ) {
-    const path = prev.currentSet.path;
+  const set = playingSet(prev);
+  if (set && loadedSet?.path === set.path && !native.error) {
+    const path = set.path;
     loadedSet.ended = native.ended;
     const last = notesFor(path).position;
     if (native.ended || !playing || Math.abs(last - native.position_sec) >= 5) {
@@ -210,9 +222,9 @@ function applyNativeState(native: PlaybackState): void {
       });
     }
   }
-  if (playing) startPolling();
-  else stopPolling();
-  if (prev.playing && native.ended && prev.currentId !== null) {
+  if (playing) poller.start();
+  else poller.stop();
+  if (prev.playing && native.ended && prev.source?.kind === "track") {
     advance();
   }
 }
@@ -221,8 +233,8 @@ function applyNativeState(native: PlaybackState): void {
 function stopUnloaded(error: unknown): void {
   const { position, duration } = usePlayer.getState();
   needsLoad = true;
-  stopPolling();
-  setClockAnchor(position, duration, false);
+  poller.stop();
+  clock.sync(position, duration, false);
   usePlayer.setState({
     downloading: false,
     playing: false,
@@ -296,7 +308,7 @@ function loadCurrentTrack(track: Track): void {
       const loaded = await backend.playerLoad(track.id, playing);
       if (
         revision === loadRevision &&
-        usePlayer.getState().currentId === track.id
+        playingTrackId(usePlayer.getState()) === track.id
       ) {
         usePlayer.setState({ artwork: loaded.artwork ?? null });
       }
@@ -318,7 +330,7 @@ function loadCurrentTrack(track: Track): void {
       if (revision !== loadRevision) return;
       usePlayer.setState({ downloading: false });
       const { playing, position, duration } = usePlayer.getState();
-      setClockAnchor(position, duration, playing);
+      clock.sync(position, duration, playing);
       load();
     },
     (error: unknown) => {
@@ -327,41 +339,14 @@ function loadCurrentTrack(track: Track): void {
   );
 }
 
-function startPolling(): void {
-  if (pollTimer !== null) return;
-  pollTimer = setInterval(() => {
-    if (!usePlayer.getState().playing) {
-      stopPolling();
-      return;
-    }
-    const revision = playbackReadRevision();
-    if (revision === null) return;
-    void backend
-      .playerState()
-      .then((native) => {
-        if (native && isCurrentPlaybackRead(revision)) applyNativeState(native);
-      })
-      .catch(() => {
-        // Ignore transient poll errors.
-      });
-  }, 150);
-}
-
-function stopPolling(): void {
-  if (pollTimer !== null) {
-    clearInterval(pollTimer);
-    pollTimer = null;
-  }
-}
-
 export function resetPlayer(): void {
   needsLoad = false;
   loadedSet = null;
   loadRevision += 1;
   transportRevision += 1;
   transportPending = false;
-  stopPolling();
-  setClockAnchor(0, 0, false);
+  poller.stop();
+  clock.reset();
   usePlayer.setState(
     { ...initialState, volume: usePlayer.getState().volume },
     true,
@@ -381,8 +366,8 @@ export function pauseForQuickDouble(): Promise<void> {
   saveCurrentSetPosition();
   transportRevision += 1;
   transportPending = false;
-  stopPolling();
-  setClockAnchor(pos, duration, false);
+  poller.stop();
+  clock.sync(pos, duration, false);
   if (playing) {
     usePlayer.setState({ playing: false, position: pos });
     queueTransport(async () => {
@@ -405,16 +390,17 @@ export function unplayableReason(trackId: TrackId): string | null {
 
 function saveCurrentSetPosition(): void {
   const player = usePlayer.getState();
+  const set = playingSet(player);
   if (
-    !player.currentSet ||
+    !set ||
     player.error ||
     // Loading again or finished: the saved position is already right.
-    loadedSet?.path !== player.currentSet.path ||
+    loadedSet?.path !== set.path ||
     loadedSet.ended ||
     (player.position >= player.duration && player.duration > 0)
   )
     return;
-  updateSetNotes(player.currentSet.path, {
+  updateSetNotes(set.path, {
     position: playbackClock().position,
   });
 }
@@ -432,13 +418,9 @@ export function playSet(
   const position =
     duration > 0 && seconds >= duration - 1 ? 0 : Math.max(0, seconds);
   updateSetNotes(set.path, { playedAt: Date.now(), position });
-  setClockAnchor(position, duration, true);
+  clock.sync(position, duration, true);
   usePlayer.setState({
-    currentId: null,
-    currentSet: set,
-    currentCheckId: null,
-    currentCheckTitle: null,
-    currentCheckSubtitle: null,
+    source: { kind: "set", set },
     artwork: null,
     playing: true,
     duration,
@@ -457,20 +439,23 @@ export function playSet(
 
 // A refresh can replace the playing set's record, such as after its tags change.
 useSets.subscribe((state, before) => {
-  const { currentSet } = usePlayer.getState();
+  const currentSet = playingSet(usePlayer.getState());
   if (!currentSet || state.catalog === before.catalog) return;
   const fresh = state.catalog?.recordings.find(
     (set) => set.path === currentSet.path,
   );
-  if (fresh && fresh !== currentSet) usePlayer.setState({ currentSet: fresh });
+  if (fresh && fresh !== currentSet) {
+    usePlayer.setState({ source: { kind: "set", set: fresh } });
+  }
 });
 
 // Every check numbers its files from 1, so a file still playing from an
 // earlier check must not match a new one.
 useCheck.subscribe((state, before) => {
   if (state.session === before.session) return;
-  if (usePlayer.getState().currentCheckId !== null) {
-    usePlayer.setState({ currentCheckId: PAST_CHECK_ID });
+  const { source } = usePlayer.getState();
+  if (source?.kind === "check" && !source.expired) {
+    usePlayer.setState({ source: { ...source, expired: true } });
   }
 });
 
@@ -490,14 +475,10 @@ function startTrack(track: Track, seconds = 0): void {
   const position =
     duration > 0 ? clampTime(seconds, duration) : Math.max(0, seconds);
   saveCurrentSetPosition();
-  setClockAnchor(position, duration, true);
+  clock.sync(position, duration, true);
   usePlayer.setState({
-    currentId: track.id,
-    currentSet: null,
+    source: { kind: "track", id: track.id },
     artwork: null,
-    currentCheckId: null,
-    currentCheckTitle: null,
-    currentCheckSubtitle: null,
     playing: true,
     position,
     duration,
@@ -513,7 +494,7 @@ function startTrack(track: Track, seconds = 0): void {
 export function playTrack(trackId: TrackId, table?: TableKey): void {
   const track = playableTrack(trackId);
   if (!track) return;
-  useQueue.setState({ source: sourceFor(trackId, table) });
+  setPlaySource(sourceFor(trackId, table));
   startTrack(track);
 }
 
@@ -530,7 +511,7 @@ export function playQueued(key: number): void {
 function playInSource(source: PlaySource, index: number): void {
   const track = playableTrack(source.ids[index]);
   if (!track) return;
-  useQueue.setState({ source: { ...source, index } });
+  setPlaySourceIndex(source, index);
   startTrack(track);
 }
 
@@ -545,16 +526,15 @@ export function playCheckedItem(item: CheckedFile): void {
   abandonDownload();
   const duration = (item.duration_ms ?? 0) / 1000;
   saveCurrentSetPosition();
-  setClockAnchor(0, duration, true);
+  clock.sync(0, duration, true);
   usePlayer.setState({
-    currentId: null,
-    currentSet: null,
+    source: {
+      kind: "check",
+      id: item.id,
+      title: item.display_path,
+      subtitle: item.archive_entry ? "Archive check" : "Quality check",
+    },
     artwork: null,
-    currentCheckId: item.id,
-    currentCheckTitle: item.display_path,
-    currentCheckSubtitle: item.archive_entry
-      ? "Archive check"
-      : "Quality check",
     playing: true,
     position: 0,
     duration,
@@ -564,7 +544,7 @@ export function playCheckedItem(item: CheckedFile): void {
 }
 
 export function playCheckedItemAt(item: CheckedFile, seconds: number): void {
-  if (usePlayer.getState().currentCheckId === item.id) {
+  if (activeCheckId(usePlayer.getState()) === item.id) {
     seek(seconds);
     return;
   }
@@ -574,16 +554,15 @@ export function playCheckedItemAt(item: CheckedFile, seconds: number): void {
   const target =
     duration > 0 ? clampTime(seconds, duration) : Math.max(0, seconds);
   saveCurrentSetPosition();
-  setClockAnchor(target, duration, true);
+  clock.sync(target, duration, true);
   usePlayer.setState({
-    currentId: null,
-    currentSet: null,
+    source: {
+      kind: "check",
+      id: item.id,
+      title: item.display_path,
+      subtitle: item.archive_entry ? "Archive check" : "Quality check",
+    },
     artwork: null,
-    currentCheckId: item.id,
-    currentCheckTitle: item.display_path,
-    currentCheckSubtitle: item.archive_entry
-      ? "Archive check"
-      : "Quality check",
     playing: true,
     position: target,
     duration,
@@ -603,32 +582,25 @@ export function playCheckedItemAt(item: CheckedFile, seconds: number): void {
  * from `seconds` if another track (or nothing) is loaded.
  */
 export function playTrackAt(trackId: TrackId, seconds: number): void {
-  if (usePlayer.getState().currentId === trackId) {
+  if (playingTrackId(usePlayer.getState()) === trackId) {
     seek(seconds);
     return;
   }
   const track = playableTrack(trackId);
   if (!track) return;
-  useQueue.setState({ source: sourceFor(trackId) });
+  setPlaySource(sourceFor(trackId));
   startTrack(track, seconds);
 }
 
 export function togglePlay(): void {
-  const {
-    currentId,
-    currentCheckId,
-    currentSet,
-    playing,
-    position,
-    duration,
-    downloading,
-  } = usePlayer.getState();
+  const { source, playing, position, duration, downloading } =
+    usePlayer.getState();
   if (downloading) {
     // Decides whether the track starts once it has arrived.
     usePlayer.setState({ playing: !playing });
     return;
   }
-  if (currentId === null && currentCheckId === null && currentSet === null) {
+  if (source === null) {
     // Nothing loaded yet: play the inspected track, or the queue, or the
     // focused row, or the first one.
     const ui = useUi.getState();
@@ -657,12 +629,12 @@ export function togglePlay(): void {
   }
   if (playing) {
     const now = playbackClock().position;
-    stopPolling();
-    setClockAnchor(now, duration, false);
+    poller.stop();
+    clock.sync(now, duration, false);
     usePlayer.setState({ playing: false, position: now });
     queueTransport(() => backend.playerPause());
   } else {
-    setClockAnchor(position, duration, true);
+    clock.sync(position, duration, true);
     usePlayer.setState({ playing: true, error: null });
     if (needsLoad) {
       loadAgain(position);
@@ -674,35 +646,34 @@ export function togglePlay(): void {
 
 /** Loads the current item again and plays it from where it was paused. */
 function loadAgain(position: number): void {
-  const { currentId, currentCheckId, currentSet } = usePlayer.getState();
-  if (currentSet) {
-    playSet(currentSet, position);
+  const { source } = usePlayer.getState();
+  if (source === null) return;
+  if (source.kind === "set") {
+    playSet(source.set, position);
     return;
   }
-  if (currentId !== null) {
-    const track = useLibrary.getState().tracks.get(currentId);
+  if (source.kind === "track") {
+    const track = useLibrary.getState().tracks.get(source.id);
     if (track) loadCurrentTrack(track);
     return;
   }
-  if (currentCheckId !== null) {
-    if (currentCheckId === PAST_CHECK_ID) {
-      stopUnloaded("Check this file again to play it.");
-      return;
-    }
-    needsLoad = false;
-    loadRevision += 1;
-    queueLoad(async () => {
-      const loaded = await backend.checkPlay(currentCheckId, true);
-      return position > 0 ? backend.playerSeek(position) : loaded;
-    });
+  if (source.expired) {
+    stopUnloaded("Check this file again to play it.");
+    return;
   }
+  needsLoad = false;
+  loadRevision += 1;
+  queueLoad(async () => {
+    const loaded = await backend.checkPlay(source.id, true);
+    return position > 0 ? backend.playerSeek(position) : loaded;
+  });
 }
 
 export function seek(seconds: number): void {
   const { duration, playing, downloading } = usePlayer.getState();
-  const length = anchorDuration > 0 ? anchorDuration : duration;
+  const length = clock.duration(duration);
   const target = clampTime(seconds, length);
-  setClockAnchor(target, length, playing);
+  clock.sync(target, length, playing);
   usePlayer.setState({ position: target });
   // It starts from there once it has arrived or loaded again.
   if (downloading || needsLoad) return;
@@ -719,7 +690,7 @@ export function seekBy(delta: number): void {
  * the playing track's music map. Does nothing without a map.
  */
 export function jumpTo(level: Boundary, dir: 1 | -1): void {
-  const map = musicMapOf(usePlayer.getState().currentId);
+  const map = musicMapOf(playingTrackId(usePlayer.getState()));
   if (!map) return;
   const target = nextBoundary(
     boundaries(map, level),
@@ -731,7 +702,7 @@ export function jumpTo(level: Boundary, dir: 1 | -1): void {
 
 export function seekFraction(fraction: number): void {
   const { duration } = usePlayer.getState();
-  const length = anchorDuration > 0 ? anchorDuration : duration;
+  const length = clock.duration(duration);
   seek(length * fraction);
 }
 
@@ -743,7 +714,7 @@ export function seekFraction(fraction: number): void {
  * queue waits.
  */
 export function skip(direction: 1 | -1): void {
-  const set = usePlayer.getState().currentSet;
+  const set = playingSet(usePlayer.getState());
   if (set) {
     const chapters = chaptersOf(set);
     const position = playbackClock().position;
@@ -763,7 +734,7 @@ export function skip(direction: 1 | -1): void {
     playQueued(queued.key);
     return;
   }
-  const { currentId } = usePlayer.getState();
+  const currentId = playingTrackId(usePlayer.getState());
   let { source } = useQueue.getState();
   if (source === null) {
     // Nothing has played from a list yet: start from the focused row.
@@ -832,8 +803,7 @@ export function handleMediaCommand(command: MediaCommand): void {
     handleDoubleMediaCommand(doubleTransport, command);
     return;
   }
-  const { currentId, currentCheckId, currentSet, playing } =
-    usePlayer.getState();
+  const { source, playing } = usePlayer.getState();
   switch (command.kind) {
     case "play":
       if (!playing) togglePlay();
@@ -851,8 +821,7 @@ export function handleMediaCommand(command: MediaCommand): void {
       skip(-1);
       break;
     case "seek":
-      if (currentId !== null || currentCheckId !== null || currentSet !== null)
-        seek(command.position_sec);
+      if (source !== null) seek(command.position_sec);
       break;
   }
 }
@@ -884,22 +853,24 @@ function handleDoubleMediaCommand(
   }
 }
 
-/** Starts receiving system media commands. Call once at startup. */
-export function subscribeMediaCommands(): void {
-  window.addEventListener("pagehide", saveCurrentSetPosition);
+let pagehideBound = false;
+
+/**
+ * Starts receiving system media commands and registers a single `pagehide`
+ * listener to persist set position. Returns a cleanup function.
+ */
+export function subscribeMediaCommands(): () => void {
+  if (!pagehideBound && typeof window !== "undefined") {
+    pagehideBound = true;
+    window.addEventListener("pagehide", saveCurrentSetPosition);
+  }
   void backend.mediaSubscribe(handleMediaCommand).catch(() => {
     // Media keys are a convenience; playback works without them.
   });
-}
-
-/** Whether a call to keep the display awake is in effect. */
-let displayAwake = false;
-
-/** Keeps the display awake while `awake`; repeated calls are free. */
-export function keepDisplayAwake(awake: boolean): void {
-  if (awake === displayAwake) return;
-  displayAwake = awake;
-  void backend.setKeepDisplayAwake(awake).catch(() => {
-    displayAwake = false;
-  });
+  return () => {
+    if (pagehideBound && typeof window !== "undefined") {
+      pagehideBound = false;
+      window.removeEventListener("pagehide", saveCurrentSetPosition);
+    }
+  };
 }

@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use overtone_model::BeatStructure;
-use overtone_visualizer::Visualizer;
 use overtone_visualizer::black_hole::{self, BlackHole};
 use overtone_visualizer::clock::GpuClock;
 use overtone_visualizer::events::MusicEvents;
@@ -19,6 +18,7 @@ use overtone_visualizer::oscilloscope::{self, Oscilloscope};
 use overtone_visualizer::pace::Level;
 use overtone_visualizer::particles::{self, Particles};
 use overtone_visualizer::pulsar::{self, Pulsar};
+use overtone_visualizer::{Visualizer, VisualizerKind};
 
 /// The files the beat model needs inside the model directory.
 const MODEL_FILES: [&str; 2] = ["beat_this_small.onnx", "mel_spectrogram.onnx"];
@@ -65,8 +65,16 @@ impl Options {
     }
 
     pub fn choice(&self) -> Result<Choice, String> {
-        match self.scene.as_deref() {
-            None | Some("particles") => {
+        let kind = match self.scene.as_deref() {
+            None => VisualizerKind::Particles,
+            Some(name) => VisualizerKind::from_id(name).ok_or_else(|| {
+                format!(
+                    "no scene {name:?}: use particles, blackHole, ink, oscilloscope, fractal, or pulsar"
+                )
+            })?,
+        };
+        match kind {
+            VisualizerKind::Particles => {
                 if self.detail.is_some() {
                     return Err("--detail goes with --scene ink".to_string());
                 }
@@ -76,7 +84,7 @@ impl Options {
                     grid: self.grid.unwrap_or(usual.grid),
                 }))
             }
-            Some("blackHole" | "black-hole") => {
+            VisualizerKind::BlackHole => {
                 if self.grid.is_some() || self.detail.is_some() {
                     return Err("--grid and --detail don't go with --scene blackHole".to_string());
                 }
@@ -86,7 +94,7 @@ impl Options {
                     ..usual
                 }))
             }
-            Some("ink") => {
+            VisualizerKind::Ink => {
                 if self.particles.is_some() {
                     return Err("--particles goes with --scene particles".to_string());
                 }
@@ -96,7 +104,7 @@ impl Options {
                     detail: self.detail.unwrap_or(usual.detail),
                 }))
             }
-            Some("oscilloscope") => {
+            VisualizerKind::Oscilloscope => {
                 if self.particles.is_some() || self.grid.is_some() || self.detail.is_some() {
                     return Err(
                         "--particles, --grid, and --detail don't go with --scene oscilloscope"
@@ -105,7 +113,7 @@ impl Options {
                 }
                 Ok(Choice::Oscilloscope(oscilloscope::Quality::default()))
             }
-            Some("fractal") => {
+            VisualizerKind::Fractal => {
                 if self.particles.is_some() || self.grid.is_some() || self.detail.is_some() {
                     return Err(
                         "--particles, --grid, and --detail don't go with --scene fractal"
@@ -114,7 +122,7 @@ impl Options {
                 }
                 Ok(Choice::Fractal)
             }
-            Some("pulsar") => {
+            VisualizerKind::Pulsar => {
                 if self.grid.is_some() || self.detail.is_some() {
                     return Err("--grid and --detail don't go with --scene pulsar".to_string());
                 }
@@ -124,43 +132,28 @@ impl Options {
                     ..usual
                 }))
             }
-            Some(other) => Err(format!(
-                "no scene {other:?}: use particles, blackHole, ink, oscilloscope, fractal, or pulsar"
-            )),
         }
     }
 }
 
 impl Choice {
-    pub const fn looks(self) -> &'static [&'static str] {
+    pub const fn kind(self) -> VisualizerKind {
         match self {
-            Self::Particles(_) => &["hypercube", "cloud", "knot", "galaxy", "sphere"],
-            Self::BlackHole(_) => &["disk", "quasar", "spiral"],
-            Self::Ink(_) => &["drops", "marble", "cells", "mandala", "brush"],
-            Self::Oscilloscope(_) => &["bands", "sines", "classic"],
-            Self::Fractal => &[
-                "rings",
-                "honeycomb",
-                "diamonds",
-                "rose",
-                "spiral",
-                "portal",
-                "prisms",
-                "star",
-            ],
-            Self::Pulsar(_) => &["lighthouse", "disk", "magnetar"],
+            Self::Particles(_) => VisualizerKind::Particles,
+            Self::BlackHole(_) => VisualizerKind::BlackHole,
+            Self::Ink(_) => VisualizerKind::Ink,
+            Self::Oscilloscope(_) => VisualizerKind::Oscilloscope,
+            Self::Fractal => VisualizerKind::Fractal,
+            Self::Pulsar(_) => VisualizerKind::Pulsar,
         }
     }
 
+    pub const fn looks(self) -> &'static [&'static str] {
+        self.kind().looks()
+    }
+
     pub const fn title(self) -> &'static str {
-        match self {
-            Self::Particles(_) => "Overtone Particles",
-            Self::BlackHole(_) => "Overtone Black Hole",
-            Self::Ink(_) => "Overtone Ink",
-            Self::Oscilloscope(_) => "Overtone Oscilloscope",
-            Self::Fractal => "Overtone Fractal",
-            Self::Pulsar(_) => "Overtone Pulsar",
-        }
+        self.kind().title()
     }
 
     pub fn open(

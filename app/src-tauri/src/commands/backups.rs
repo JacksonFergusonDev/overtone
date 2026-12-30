@@ -110,7 +110,12 @@ pub async fn export_library_archive(
     snapshot: Option<String>,
 ) -> Result<BackupVerification, CommandError> {
     with_library(state.library_path().to_path_buf(), move |library| {
-        backups::export(library, Path::new(&archive), snapshot.as_deref())
+        backups::export(
+            library,
+            Path::new(&archive),
+            snapshot.as_deref(),
+            overtone_core::fs::ProtectedRoots::global(),
+        )
     })
     .await
 }
@@ -123,7 +128,12 @@ pub async fn import_library_archive<R: Runtime>(
 ) -> Result<BackupVerification, CommandError> {
     let path = state.library_path().to_path_buf();
     let verification = with_library(path.clone(), move |library| {
-        backups::import(library, &path, Path::new(&archive))
+        backups::import(
+            library,
+            &path,
+            Path::new(&archive),
+            overtone_core::fs::ProtectedRoots::global(),
+        )
     })
     .await?;
     super::library::allow_startup_directories(&app, &state);

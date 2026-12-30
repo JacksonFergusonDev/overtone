@@ -16,14 +16,15 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
+pub use overtone_audio::analysis::ANALYZER_VERSION;
 use overtone_audio::analysis::key::{KEY_ALGORITHM, KEY_ALGORITHM_VERSION};
 use overtone_audio::analysis::{
-    ANALYZER_VERSION, AnalysisOptions, SpectrogramOptions, analyze, inspect_forensics,
+    AnalysisOptions, SpectrogramOptions, analyze, inspect_forensics,
     render_spectrogram as render_png, second_opinion, unchecked_report,
 };
 use overtone_library::{AnalysisRecord, Analyzed, Analyzer, Library};
 use overtone_model::{
-    ModelOpinion, MusicalKey, QualityReport, QualityVerdict, TrackForensics, TrackId,
+    ModelOpinion, MusicalKey, QualityReport, QualityVerdict, Track, TrackForensics, TrackId,
 };
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -315,7 +316,7 @@ fn stored_report_is_current(report: Option<&QualityReport>, path: &Path) -> bool
     report.is_some_and(|report| {
         report.analyzer_version == ANALYZER_VERSION
             && std::fs::metadata(path)
-                .is_ok_and(|m| crate::tags::modified_millis(&m) <= report.analyzed_at)
+                .is_ok_and(|m| crate::modified_millis(&m) <= report.analyzed_at)
     })
 }
 
@@ -336,6 +337,16 @@ pub fn track_forensics(path: &Path, include_model: bool) -> Result<TrackForensic
     Ok(inspect_forensics(path, include_model, fallback.as_ref())?)
 }
 
+/// Whether `report` is a completed quality verdict produced by the current
+/// analyzer version (so rendering a spectrogram does not need to re-run
+/// forensics, loudness, or ML scoring).
+#[must_use]
+pub fn report_is_current_verdict(report: Option<&QualityReport>) -> bool {
+    report.is_some_and(|report| {
+        report.verdict != QualityVerdict::Unchecked && report.analyzer_version == ANALYZER_VERSION
+    })
+}
+
 /// Renders a spectrogram PNG directly in parallel without running forensics,
 /// loudness, or model scoring. Use when a track already has a stored quality
 /// report.
@@ -343,6 +354,38 @@ pub fn render_spectrogram(path: &Path, options: &SpectrogramOptions) -> Result<(
     let fallback = overtone_ffmpeg::Ffmpeg::locate().ok();
     render_png(path, options, fallback.as_ref())?;
     Ok(())
+}
+
+/// Renders a spectrogram PNG for `track` at `output` and returns its quality
+/// report. Uses the fast spectrogram-only renderer when `track` already has a
+/// current non-unchecked verdict; otherwise runs a single-track analysis
+/// (without writing back to the library) to produce both the PNG and verdict.
+pub fn render_track_spectrogram(
+    track: &Track,
+    output: PathBuf,
+    log_frequency: bool,
+) -> Result<QualityReport, CoreError> {
+    let mut options = SpectrogramOptions::new(output);
+    options.log_frequency = log_frequency;
+    let path = Path::new(&track.path);
+    if report_is_current_verdict(track.quality.as_ref())
+        && let Some(report) = track.quality.clone()
+    {
+        render_spectrogram(path, &options)?;
+        return Ok(report);
+    }
+    let analysis = analyze(
+        path,
+        &AnalysisOptions {
+            spectrogram: Some(options),
+            fallback: overtone_ffmpeg::Ffmpeg::locate().ok(),
+            // Only the image and verdict are shown.
+            skip_loudness: true,
+            key: false,
+            model: true,
+        },
+    )?;
+    Ok(analysis.report)
 }
 
 /// Analyzes one track, optionally writing a spectrogram PNG, and saves its
@@ -578,5 +621,36 @@ mod tests {
         .expect("render");
         assert!(png.exists());
         assert_eq!(temp.library.loudness(id).expect("query"), Some(measured));
+    }
+
+    #[test]
+    fn render_track_spectrogram_reuses_current_verdict_and_reanalyzes_stale_ones() {
+        let mut temp = TempLibrary::new();
+        let id = add(&mut temp, "spec", &Signal::noise(16_000.0));
+        let track = temp.library.track(id).expect("track");
+        let first_png = temp.dir.path().join("first.png");
+        let report = render_track_spectrogram(&track, first_png.clone(), false).expect("render");
+        assert!(first_png.exists());
+        assert_eq!(report.verdict, QualityVerdict::Suspect);
+        assert_eq!(report.analyzer_version, ANALYZER_VERSION);
+        assert!(report_is_current_verdict(Some(&report)));
+
+        // Re-rendering with a current report reuses it verbatim.
+        let mut with_current = track.clone();
+        with_current.quality = Some(report.clone());
+        let second_png = temp.dir.path().join("second.png");
+        let reused =
+            render_track_spectrogram(&with_current, second_png.clone(), true).expect("reuse");
+        assert!(second_png.exists());
+        assert_eq!(reused, report);
+
+        // Stale analyzer version or Unchecked verdict triggers fresh analysis.
+        let mut stale = report;
+        stale.analyzer_version = ANALYZER_VERSION.saturating_sub(1);
+        assert!(!report_is_current_verdict(Some(&stale)));
+        let mut unchecked = stale.clone();
+        unchecked.analyzer_version = ANALYZER_VERSION;
+        unchecked.verdict = QualityVerdict::Unchecked;
+        assert!(!report_is_current_verdict(Some(&unchecked)));
     }
 }

@@ -1,6 +1,6 @@
 import { screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { usePlayer } from "../store/player";
+import { playingTrackId, usePlayer } from "../store/player";
 import { useToasts } from "../store/toasts";
 import { backend, resetBackend } from "../test/backendMock";
 import { TRACKS } from "../test/fixtures";
@@ -108,14 +108,14 @@ describe("Library view", () => {
   it("plays the focused track with Enter and refuses missing files", async () => {
     const { user } = await renderApp();
     await user.dblClick(screen.getByRole("row", { name: /Charlie/ }));
-    expect(usePlayer.getState().currentId).toBe(3);
+    expect(playingTrackId(usePlayer.getState())).toBe(3);
     grid().focus();
     await user.keyboard("{ArrowUp}{Enter}");
     // Delta's file is missing, so playback stays on Charlie.
-    expect(usePlayer.getState().currentId).toBe(3);
+    expect(playingTrackId(usePlayer.getState())).toBe(3);
     expect(useToasts.getState().toasts.at(-1)?.message).toMatch(/missing/);
     await user.keyboard("j");
-    expect(usePlayer.getState().currentId).toBe(2);
+    expect(playingTrackId(usePlayer.getState())).toBe(2);
   });
 
   it("filters by text and by a sidebar vibe including nested vibes", async () => {

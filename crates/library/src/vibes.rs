@@ -3,18 +3,29 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{Library, LibraryError, now_millis};
 
-impl Library {
+/// Borrowed repository view for Vibes and track-vibe memberships.
+#[derive(Clone, Copy)]
+pub struct VibesRepo<'a> {
+    library: &'a Library,
+}
+
+impl<'a> VibesRepo<'a> {
+    pub(crate) fn new(library: &'a Library) -> Self {
+        Self { library }
+    }
+
     /// Creates a vibe and any enclosing vibes that don't exist yet. Returns
     /// the existing vibe unchanged if one with the same slug exists.
     pub fn create_vibe(&self, path: &VibePath) -> Result<Vibe, LibraryError> {
-        let tx = self.write_tx()?;
+        let tx = self.library.write_tx()?;
         let id = ensure_vibe(&tx, path, now_millis())?;
         tx.commit()?;
         self.vibe(id)
     }
 
     pub fn vibe(&self, id: VibeId) -> Result<Vibe, LibraryError> {
-        self.conn
+        self.library
+            .conn
             .query_row(
                 "SELECT v.id, v.path, v.created_at, \
                  (SELECT COUNT(*) FROM track_vibes tv WHERE tv.vibe_id = v.id) \
@@ -32,6 +43,7 @@ impl Library {
     /// Finds a vibe by path, ignoring case and whitespace differences.
     pub fn vibe_by_path(&self, path: &VibePath) -> Result<Option<Vibe>, LibraryError> {
         let id: Option<i64> = self
+            .library
             .conn
             .query_row(
                 "SELECT id FROM vibes WHERE slug = ?1",
@@ -44,7 +56,7 @@ impl Library {
 
     /// All vibes ordered so parents come before their children.
     pub fn vibes(&self) -> Result<Vec<Vibe>, LibraryError> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.library.conn.prepare(
             "SELECT v.id, v.path, v.created_at, COUNT(tv.track_id) FROM vibes v \
              LEFT JOIN track_vibes tv ON tv.vibe_id = v.id GROUP BY v.id ORDER BY v.slug",
         )?;
@@ -58,7 +70,7 @@ impl Library {
     /// Renames a vibe, moving its nested vibes with it. Enclosing vibes of
     /// the new path are created if needed.
     pub fn rename_vibe(&self, id: VibeId, new_path: &VibePath) -> Result<Vibe, LibraryError> {
-        let tx = self.write_tx()?;
+        let tx = self.library.write_tx()?;
         let old = self.vibe(id)?;
         if old.path.is_ancestor_of(new_path) {
             return Err(LibraryError::VibeExists(format!(
@@ -79,7 +91,7 @@ impl Library {
 
         let descendants = descendants_in(&tx, &old.path)?;
         if old.path != *new_path {
-            self.backup_before_bulk_edit()?;
+            self.library.backup_before_bulk_edit()?;
         }
         let old_depth = old.path.depth();
         let mut renamed = vec![(id, new_path.clone())];
@@ -123,7 +135,7 @@ impl Library {
 
     /// Moves the subtree under an existing parent, or to the top level.
     pub fn move_vibe(&self, id: VibeId, parent_id: Option<VibeId>) -> Result<Vibe, LibraryError> {
-        self.transaction(|library| {
+        self.library.transaction(|library| {
             let vibe = library.vibe(id)?;
             let name = vibe.path.segments().last().expect("vibe path has a name");
             let destination = match parent_id {
@@ -139,9 +151,9 @@ impl Library {
 
     /// Deletes a vibe and every vibe nested inside it. Tracks are untouched.
     pub fn delete_vibe(&self, id: VibeId) -> Result<(), LibraryError> {
-        let tx = self.write_tx()?;
+        let tx = self.library.write_tx()?;
         let vibe = self.vibe(id)?;
-        self.backup_before_bulk_edit()?;
+        self.library.backup_before_bulk_edit()?;
         for (child, _) in descendants_in(&tx, &vibe.path)? {
             tx.execute("DELETE FROM vibes WHERE id = ?1", [child.0])?;
         }
@@ -170,19 +182,19 @@ impl Library {
     }
 
     fn change_memberships(
-        &self,
+        self,
         tracks: &[TrackId],
         vibe: VibeId,
         add: bool,
         backup: bool,
     ) -> Result<(), LibraryError> {
         const BULK_TRACKS: usize = 10;
-        let tx = self.write_tx()?;
+        let tx = self.library.write_tx()?;
         if add {
             self.vibe(vibe)?;
         }
         let snapshot = if backup && tracks.len() >= BULK_TRACKS {
-            self.backup_before_bulk_edit()?
+            self.library.backup_before_bulk_edit()?
         } else {
             None
         };
@@ -214,25 +226,15 @@ impl Library {
         if changed == 0
             && let Some(backup) = snapshot
         {
-            self.discard_unchanged_bulk_backup(&backup);
+            self.library.discard_unchanged_bulk_backup(&backup);
         }
         tx.commit()?;
         Ok(())
     }
 
-    pub(crate) fn vibe_ids_for(&self, track: TrackId) -> Result<Vec<VibeId>, LibraryError> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT vibe_id FROM track_vibes WHERE track_id = ?1 ORDER BY vibe_id")?;
-        let ids = stmt
-            .query_map([track.0], |row| Ok(VibeId(row.get(0)?)))?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(ids)
-    }
-
     /// Tracks assigned directly to `vibe`, ordered by path.
     pub fn tracks_in_vibe(&self, vibe: VibeId) -> Result<Vec<TrackId>, LibraryError> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.library.conn.prepare(
             "SELECT t.id FROM track_vibes tv JOIN tracks t ON t.id = tv.track_id \
              WHERE tv.vibe_id = ?1 ORDER BY t.path",
         )?;
@@ -244,7 +246,7 @@ impl Library {
 
     /// Unique tracks assigned anywhere in the vibe's subtree, ordered by path.
     pub fn tracks_in_vibe_branch(&self, vibe: VibeId) -> Result<Vec<TrackId>, LibraryError> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.library.conn.prepare(
             "SELECT DISTINCT t.id FROM vibes AS root
              JOIN vibes AS branch ON branch.id = root.id
                 OR substr(branch.slug, 1, length(root.slug) + 1) = root.slug || '/'
@@ -276,6 +278,94 @@ impl Library {
             }
         }
         Ok(collisions)
+    }
+}
+
+impl Library {
+    /// Returns a borrowed repository view for Vibe persistence.
+    pub fn vibes_repo(&self) -> VibesRepo<'_> {
+        VibesRepo::new(self)
+    }
+
+    /// Creates a vibe and any enclosing vibes that don't exist yet. Returns
+    /// the existing vibe unchanged if one with the same slug exists.
+    pub fn create_vibe(&self, path: &VibePath) -> Result<Vibe, LibraryError> {
+        self.vibes_repo().create_vibe(path)
+    }
+
+    pub fn vibe(&self, id: VibeId) -> Result<Vibe, LibraryError> {
+        self.vibes_repo().vibe(id)
+    }
+
+    /// Finds a vibe by path, ignoring case and whitespace differences.
+    pub fn vibe_by_path(&self, path: &VibePath) -> Result<Option<Vibe>, LibraryError> {
+        self.vibes_repo().vibe_by_path(path)
+    }
+
+    /// All vibes ordered so parents come before their children.
+    pub fn vibes(&self) -> Result<Vec<Vibe>, LibraryError> {
+        self.vibes_repo().vibes()
+    }
+
+    /// Renames a vibe, moving its nested vibes with it. Enclosing vibes of
+    /// the new path are created if needed.
+    pub fn rename_vibe(&self, id: VibeId, new_path: &VibePath) -> Result<Vibe, LibraryError> {
+        self.vibes_repo().rename_vibe(id, new_path)
+    }
+
+    /// Moves the subtree under an existing parent, or to the top level.
+    pub fn move_vibe(&self, id: VibeId, parent_id: Option<VibeId>) -> Result<Vibe, LibraryError> {
+        self.vibes_repo().move_vibe(id, parent_id)
+    }
+
+    /// Deletes a vibe and every vibe nested inside it. Tracks are untouched.
+    pub fn delete_vibe(&self, id: VibeId) -> Result<(), LibraryError> {
+        self.vibes_repo().delete_vibe(id)
+    }
+
+    /// Adds tracks to a vibe. Tracks already in it are left as they are.
+    pub fn assign_vibe(&self, tracks: &[TrackId], vibe: VibeId) -> Result<(), LibraryError> {
+        self.vibes_repo().assign_vibe(tracks, vibe)
+    }
+
+    /// Removes tracks from a vibe.
+    pub fn unassign_vibe(&self, tracks: &[TrackId], vibe: VibeId) -> Result<(), LibraryError> {
+        self.vibes_repo().unassign_vibe(tracks, vibe)
+    }
+
+    /// Import saves one snapshot for the complete batch before changing any rows.
+    pub fn assign_vibe_in_import(
+        &self,
+        tracks: &[TrackId],
+        vibe: VibeId,
+    ) -> Result<(), LibraryError> {
+        self.vibes_repo().assign_vibe_in_import(tracks, vibe)
+    }
+
+    pub(crate) fn vibe_ids_for(&self, track: TrackId) -> Result<Vec<VibeId>, LibraryError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT vibe_id FROM track_vibes WHERE track_id = ?1 ORDER BY vibe_id")?;
+        let ids = stmt
+            .query_map([track.0], |row| Ok(VibeId(row.get(0)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(ids)
+    }
+
+    /// Tracks assigned directly to `vibe`, ordered by path.
+    pub fn tracks_in_vibe(&self, vibe: VibeId) -> Result<Vec<TrackId>, LibraryError> {
+        self.vibes_repo().tracks_in_vibe(vibe)
+    }
+
+    /// Unique tracks assigned anywhere in the vibe's subtree, ordered by path.
+    pub fn tracks_in_vibe_branch(&self, vibe: VibeId) -> Result<Vec<TrackId>, LibraryError> {
+        self.vibes_repo().tracks_in_vibe_branch(vibe)
+    }
+
+    /// Pairs of unrelated vibes where a Comment "contains" rule for the first
+    /// hashtag would also match the second, such as `#dub` and `#dubtechno`.
+    pub fn hashtag_prefix_collisions(&self) -> Result<Vec<(VibePath, VibePath)>, LibraryError> {
+        self.vibes_repo().hashtag_prefix_collisions()
     }
 }
 
@@ -410,7 +500,7 @@ mod tests {
 
     #[test]
     fn assigns_and_counts_overlapping_vibes() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (t1, _) = lib.upsert_scanned(&scanned("/m/1.flac")).expect("t1");
         let (t2, _) = lib.upsert_scanned(&scanned("/m/2.flac")).expect("t2");
         let warmup = lib.create_vibe(&path("Warmup")).expect("warmup");
@@ -437,7 +527,7 @@ mod tests {
 
     #[test]
     fn rename_moves_nested_vibes_and_keeps_tracks() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (track, _) = lib.upsert_scanned(&scanned("/m/1.flac")).expect("track");
         let dubs = lib.create_vibe(&path("Dubs")).expect("dubs");
         let deep = lib.create_vibe(&path("Dubs/Deep")).expect("deep");
@@ -456,7 +546,7 @@ mod tests {
 
     #[test]
     fn branch_membership_is_unique_and_follows_a_subtree_move() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (direct, _) = lib.upsert_scanned(&scanned("/m/1.flac")).expect("direct");
         let (nested, _) = lib.upsert_scanned(&scanned("/m/2.flac")).expect("nested");
         let root = lib.create_vibe(&path("Dubs")).expect("root");

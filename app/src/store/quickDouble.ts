@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { backend, errorMessage, isCommandError } from "../lib/backend";
+import { PlaybackClock, TransportPoller } from "../lib/playbackClock";
 import {
   TRANSITION_PRESET_ORDER,
   defaultTransitionConfig,
@@ -90,11 +91,7 @@ const initialState: QuickDoubleStore = {
 
 export const useQuickDouble = create<QuickDoubleStore>(() => initialState);
 
-let anchorPos = 0;
-let anchorMs = 0;
-let anchorDur = 0;
-let anchorPlaying = false;
-let pollTimer: ReturnType<typeof setInterval> | null = null;
+const doubleClock = new PlaybackClock();
 let prepareSeq = 0;
 let transportSeq = 0;
 /** Counts changes to the live controls, so a load knows if it missed one. */
@@ -108,50 +105,37 @@ let pausedDuringLoad = false;
  */
 let engineLost = false;
 
-function nowMs(): number {
-  return typeof performance !== "undefined" ? performance.now() : Date.now();
-}
-
-function setDoubleClock(
-  position: number,
-  duration: number,
-  playing: boolean,
-): void {
-  anchorPos = position;
-  anchorDur = duration;
-  anchorPlaying = playing;
-  anchorMs = nowMs();
-}
-
 /** Sub-frame interpolated clock for the dual drop-locked `rAF` waveform renderers. */
 export function doublePlaybackClock(): { position: number; duration: number } {
   const { position, duration, playing } = useQuickDouble.getState();
-  const dur = anchorDur > 0 ? anchorDur : duration;
-  if (!playing && !anchorPlaying) {
-    return { position, duration: dur };
-  }
-  const elapsed = Math.max(0, (nowMs() - anchorMs) / 1000);
-  const next = anchorPos + elapsed;
-  return {
-    position: dur > 0 ? Math.min(dur, next) : next,
-    duration: dur,
-  };
+  return doubleClock.read({ position, duration, playing });
 }
 
-function stopDoublePolling(): void {
-  if (pollTimer !== null) {
-    clearInterval(pollTimer);
-    pollTimer = null;
+const doublePoller = new TransportPoller(120, () => {
+  if (!useQuickDouble.getState().playing) {
+    doublePoller.stop();
+    return;
   }
-}
+  const seq = transportSeq;
+  void backend
+    .doubleState()
+    .then((native) => {
+      if (seq === transportSeq && native) {
+        applyDoublePlaybackState(native);
+      }
+    })
+    .catch(() => {
+      // Ignore transient poll errors.
+    });
+});
 
 function applyDoublePlaybackState(native: DoublePlaybackState): void {
   if (!native.active && useQuickDouble.getState().plan !== null) {
     // The engine no longer holds the double: keep where it was paused.
     engineLost = true;
-    stopDoublePolling();
+    doublePoller.stop();
     const position = doublePlaybackClock().position;
-    setDoubleClock(position, useQuickDouble.getState().duration, false);
+    doubleClock.sync(position, useQuickDouble.getState().duration, false);
     useQuickDouble.setState({ playing: false, position, error: native.error });
     return;
   }
@@ -160,7 +144,7 @@ function applyDoublePlaybackState(native: DoublePlaybackState): void {
     native.duration_sec > 0
       ? native.duration_sec
       : useQuickDouble.getState().duration;
-  setDoubleClock(native.position_sec, duration, playing);
+  doubleClock.sync(native.position_sec, duration, playing);
   useQuickDouble.setState({
     playing,
     position: native.position_sec,
@@ -174,29 +158,8 @@ function applyDoublePlaybackState(native: DoublePlaybackState): void {
     barOffsetB: native.bar_offset_b,
     error: native.error,
   });
-  if (playing) startDoublePolling();
-  else stopDoublePolling();
-}
-
-function startDoublePolling(): void {
-  if (pollTimer !== null) return;
-  pollTimer = setInterval(() => {
-    if (!useQuickDouble.getState().playing) {
-      stopDoublePolling();
-      return;
-    }
-    const seq = transportSeq;
-    void backend
-      .doubleState()
-      .then((native) => {
-        if (seq === transportSeq && native) {
-          applyDoublePlaybackState(native);
-        }
-      })
-      .catch(() => {
-        // Ignore transient poll errors.
-      });
-  }, 120);
+  if (playing) doublePoller.start();
+  else doublePoller.stop();
 }
 
 // Playing a library track or checked file is what stops the double. The
@@ -207,8 +170,8 @@ usePlayer.subscribe((state, prev) => {
   if (useQuickDouble.getState().playing) {
     transportSeq += 1;
     const pos = doublePlaybackClock().position;
-    stopDoublePolling();
-    setDoubleClock(pos, useQuickDouble.getState().duration, false);
+    doublePoller.stop();
+    doubleClock.sync(pos, useQuickDouble.getState().duration, false);
     useQuickDouble.setState({ playing: false, position: pos });
     // A track still downloading from a paired desktop hasn't replaced the
     // double in the engine yet.
@@ -220,8 +183,8 @@ export function resetQuickDouble(): void {
   engineLost = false;
   prepareSeq += 1;
   transportSeq += 1;
-  stopDoublePolling();
-  setDoubleClock(0, 0, false);
+  doublePoller.stop();
+  doubleClock.reset();
   useQuickDouble.setState(initialState, true);
 }
 
@@ -395,7 +358,7 @@ export async function loadDoublePair(
   const prepareControlSeq = controlSeq;
   transportSeq += 1;
   pausedDuringLoad = false;
-  stopDoublePolling();
+  doublePoller.stop();
   useQuickDouble.setState({
     trackAId,
     trackBId,
@@ -455,7 +418,7 @@ export async function loadDoublePair(
     // Pausing the library during the load let the double take the engine.
     if (snapshot.state.active && !libraryStarted) void pauseForQuickDouble();
     if (engineLost) {
-      setDoubleClock(
+      doubleClock.sync(
         snapshot.state.position_sec,
         snapshot.plan.timeline_duration_sec,
         false,
@@ -645,8 +608,8 @@ export function toggleDoublePlay(): void {
   pausedDuringLoad = s.playing;
   if (s.playing) {
     const pos = doublePlaybackClock().position;
-    stopDoublePolling();
-    setDoubleClock(pos, s.duration, false);
+    doublePoller.stop();
+    doubleClock.sync(pos, s.duration, false);
     useQuickDouble.setState({ playing: false, position: pos });
     void backend
       .doublePause()
@@ -655,7 +618,7 @@ export function toggleDoublePlay(): void {
       })
       .catch((err) => {
         if (seq === transportSeq) {
-          stopDoublePolling();
+          doublePoller.stop();
           useQuickDouble.setState({
             playing: false,
             error: errorMessage(err),
@@ -664,9 +627,9 @@ export function toggleDoublePlay(): void {
       });
   } else {
     void pauseForQuickDouble();
-    setDoubleClock(s.position, s.duration, true);
+    doubleClock.sync(s.position, s.duration, true);
     useQuickDouble.setState({ playing: true, error: null });
-    startDoublePolling();
+    doublePoller.start();
     void backend
       .doublePlay()
       .then((native) => {
@@ -674,8 +637,8 @@ export function toggleDoublePlay(): void {
       })
       .catch((err) => {
         if (seq === transportSeq) {
-          stopDoublePolling();
-          setDoubleClock(s.position, s.duration, false);
+          doublePoller.stop();
+          doubleClock.sync(s.position, s.duration, false);
           useQuickDouble.setState({
             playing: false,
             error: errorMessage(err),
@@ -704,7 +667,7 @@ export function seekDouble(seconds: number): void {
   const s = useQuickDouble.getState();
   if (!s.plan) return;
   const target = clampTime(seconds, s.duration);
-  setDoubleClock(target, s.duration, s.playing);
+  doubleClock.sync(target, s.duration, s.playing);
   useQuickDouble.setState({ position: target });
   // Play prepares the double again and starts from here.
   if (engineLost) return;
@@ -891,11 +854,7 @@ registerDoubleTransport({
     if (double.playing) return true;
     if (player.playing) return false;
     if (double.plan !== null && !engineLost) return true;
-    return (
-      useUi.getState().view === "double" &&
-      player.currentId === null &&
-      player.currentCheckId === null
-    );
+    return useUi.getState().view === "double" && player.source === null;
   },
   playing: () => useQuickDouble.getState().playing,
   togglePlay: toggleDoublePlay,

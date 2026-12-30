@@ -23,6 +23,10 @@ import {
 import { toggleInspectPlaying } from "../store/actions";
 import { useLibrary } from "../store/library";
 import {
+  activeCheckId,
+  playingCheck,
+  playingSet,
+  playingTrackId,
   setVolume,
   skip,
   toggleMute,
@@ -30,12 +34,18 @@ import {
   usePlayer,
 } from "../store/player";
 import { useQueue } from "../store/queue";
-import { setQueueOpen, toggleVisualizer, useUi, VIEW_NAMES } from "../store/ui";
+import {
+  setPlayerExpanded,
+  setQueueOpen,
+  toggleVisualizer,
+  useUi,
+  VIEW_NAMES,
+} from "../store/ui";
 import { Waveform } from "./Waveform";
 import { VisualizerIcon } from "./icons";
 
 function collapsePlayer() {
-  useUi.setState({ playerExpanded: false });
+  setPlayerExpanded(false);
 }
 
 function MiniPlayer({
@@ -84,7 +94,7 @@ function MiniPlayer({
         type="button"
         className="now-playing"
         aria-label="Expand player"
-        onClick={() => useUi.setState({ playerExpanded: true })}
+        onClick={() => setPlayerExpanded(true)}
       >
         {children}
       </button>
@@ -139,11 +149,10 @@ export function PlayerBar() {
   const expanded = useUi((s) => s.playerExpanded);
   const artwork = usePlayer((s) => s.artwork);
   const mini = phone && !expanded;
-  const currentId = usePlayer((s) => s.currentId);
-  const currentSet = usePlayer((s) => s.currentSet);
-  const currentCheckId = usePlayer((s) => s.currentCheckId);
-  const currentCheckTitle = usePlayer((s) => s.currentCheckTitle);
-  const currentCheckSubtitle = usePlayer((s) => s.currentCheckSubtitle);
+  const currentId = usePlayer(playingTrackId);
+  const currentSet = usePlayer(playingSet);
+  const currentCheck = usePlayer(playingCheck);
+  const currentCheckId = usePlayer(activeCheckId);
   const playing = usePlayer((s) => s.playing);
   const position = usePlayer((s) => (mini ? 0 : s.position));
   const duration = usePlayer((s) => s.duration);
@@ -217,16 +226,16 @@ export function PlayerBar() {
             {error ?? currentSet.tags.artist ?? "DJ set"}
           </span>
         </>
-      ) : currentCheckId !== null && currentCheckTitle ? (
+      ) : currentCheck ? (
         <>
-          <span className="np-title truncate" title={currentCheckTitle}>
-            {currentCheckTitle}
+          <span className="np-title truncate" title={currentCheck.title}>
+            {currentCheck.title}
           </span>
           <span className="np-artist truncate">
             {error ? (
               <span className="error-text">{error}</span>
             ) : (
-              (currentCheckSubtitle ?? "Quality check")
+              currentCheck.subtitle
             )}
           </span>
         </>

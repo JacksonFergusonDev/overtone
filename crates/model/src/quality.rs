@@ -137,39 +137,6 @@ impl ModelOpinion {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn verdict_strings_roundtrip() {
-        for verdict in [
-            QualityVerdict::Unchecked,
-            QualityVerdict::Pass,
-            QualityVerdict::Warning,
-            QualityVerdict::Suspect,
-            QualityVerdict::Inconclusive,
-        ] {
-            assert_eq!(QualityVerdict::parse(verdict.as_str()), Some(verdict));
-            let json = serde_json::to_string(&verdict).expect("serialize");
-            assert_eq!(json, format!("\"{}\"", verdict.as_str()));
-        }
-    }
-
-    #[test]
-    fn review_strings_roundtrip() {
-        for status in [
-            ReviewStatus::Unreviewed,
-            ReviewStatus::VerifiedOk,
-            ReviewStatus::ReplaceWanted,
-        ] {
-            assert_eq!(ReviewStatus::parse(status.as_str()), Some(status));
-            let json = serde_json::to_string(&status).expect("serialize");
-            assert_eq!(json, format!("\"{}\"", status.as_str()));
-        }
-    }
-}
-
 /// Loudness and level measurements from the analysis pass. Reports only:
 /// Overtone never changes gain, trims silence, or rewrites audio.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, TS, Deserialize)]
@@ -285,4 +252,37 @@ pub struct TrackForensics {
     /// Lowpass filter frequency declared in the MP3 LAME header, in Hz, when present.
     #[serde(default)]
     pub lame_lowpass_hz: Option<u32>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verdict_strings_roundtrip() {
+        for verdict in [
+            QualityVerdict::Unchecked,
+            QualityVerdict::Pass,
+            QualityVerdict::Warning,
+            QualityVerdict::Suspect,
+            QualityVerdict::Inconclusive,
+        ] {
+            assert_eq!(QualityVerdict::parse(verdict.as_str()), Some(verdict));
+            let json = serde_json::to_string(&verdict).expect("serialize");
+            assert_eq!(json, format!("\"{}\"", verdict.as_str()));
+        }
+    }
+
+    #[test]
+    fn review_strings_roundtrip() {
+        for status in [
+            ReviewStatus::Unreviewed,
+            ReviewStatus::VerifiedOk,
+            ReviewStatus::ReplaceWanted,
+        ] {
+            assert_eq!(ReviewStatus::parse(status.as_str()), Some(status));
+            let json = serde_json::to_string(&status).expect("serialize");
+            assert_eq!(json, format!("\"{}\"", status.as_str()));
+        }
+    }
 }

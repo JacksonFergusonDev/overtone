@@ -400,7 +400,7 @@ impl Motion {
         self.hats.age(dt);
         if events.kick.hit {
             let slot = self.kicks.add(events.kick.strength, 0.0);
-            self.shapes[slot] = shape(&frame.waveform);
+            self.shapes[slot] = crate::hits::shape(&frame.waveform);
             self.shape_versions[slot] = self.shape_versions[slot].wrapping_add(1);
         }
         if events.snare.hit {
@@ -509,21 +509,6 @@ impl Motion {
             );
         }
     }
-}
-
-/// A kick's waveform, smoothed and scaled to its own peak, from 0 to 1 as the
-/// page stores it in bytes.
-fn shape(waveform: &[f32; WAVEFORM_SAMPLES]) -> [f32; WAVEFORM_SAMPLES] {
-    let at = |i: isize| {
-        let sample = waveform[i.clamp(0, WAVEFORM_SAMPLES as isize - 1) as usize];
-        if sample.is_finite() { sample } else { 0.0 }
-    };
-    let smooth = |i: usize| {
-        let i = i as isize;
-        (at(i - 2) + at(i - 1) * 2.0 + at(i) * 3.0 + at(i + 1) * 2.0 + at(i + 2)) / 9.0
-    };
-    let peak = (0..WAVEFORM_SAMPLES).fold(0.02_f32, |peak, i| peak.max(smooth(i).abs()));
-    std::array::from_fn(|i| (127.5 + smooth(i) / peak * 127.5).round() / 255.0)
 }
 
 #[cfg(test)]

@@ -3,11 +3,11 @@ use std::sync::Mutex;
 
 use clap::{Args, ValueEnum};
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
-use overtone_audio::analysis::{ANALYZER_VERSION, AnalysisOptions, SpectrogramOptions, analyze};
+use overtone_companion::{CompanionOp, outbox};
 use overtone_core::CoreError;
 use overtone_core::audit::{self, AuditOptions, AuditProgress, DEFAULT_AUDIT_THREADS};
 use overtone_core::library::Library;
-use overtone_core::model::{QualityVerdict, ReviewStatus, TrackId};
+use overtone_core::model::{ReviewStatus, TrackId};
 
 use super::resolve_track;
 use crate::output::Output;
@@ -132,8 +132,16 @@ pub fn review(library: &Library, args: &ReviewArgs, out: &Output) -> Result<(), 
         ReviewChoice::Replace => ReviewStatus::ReplaceWanted,
         ReviewChoice::Clear => ReviewStatus::Unreviewed,
     };
-    library.set_review(track.id, status)?;
-    let updated = library.track(track.id)?;
+    let updated = library.transaction(|library| {
+        library.set_review(track.id, status)?;
+        outbox::record_track_op(library, track.id, |remote_track_id| {
+            CompanionOp::SetReview {
+                remote_track_id,
+                review: status,
+            }
+        })?;
+        Ok::<_, CoreError>(library.track(track.id)?)
+    })?;
     out.emit(&updated, || {
         println!(
             "Marked {} as {}",
@@ -166,32 +174,7 @@ pub fn spectrogram(
         .out
         .clone()
         .unwrap_or_else(|| PathBuf::from(format!("{}.png", track.id.0)));
-    let mut options = SpectrogramOptions::new(png.clone());
-    options.log_frequency = args.log;
-    let path = std::path::Path::new(&track.path);
-    let report = match track.quality {
-        Some(report)
-            if report.verdict != QualityVerdict::Unchecked
-                && report.analyzer_version == ANALYZER_VERSION =>
-        {
-            audit::render_spectrogram(path, &options)?;
-            report
-        }
-        _ => {
-            let analysis = analyze(
-                path,
-                &AnalysisOptions {
-                    spectrogram: Some(options),
-                    fallback: overtone_core::ffmpeg::Ffmpeg::locate().ok(),
-                    // Only the image and verdict are shown.
-                    skip_loudness: true,
-                    key: false,
-                    model: true,
-                },
-            )?;
-            analysis.report
-        }
-    };
+    let report = audit::render_track_spectrogram(&track, png.clone(), args.log)?;
     let payload = serde_json::json!({
         "track_id": track.id,
         "png": png,

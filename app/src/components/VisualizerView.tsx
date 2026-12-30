@@ -38,11 +38,12 @@ import { SceneDirector } from "../lib/visualizer/sceneDirector";
 import type { SceneClock } from "../lib/visualizer/sceneMotion";
 import { musicMapOf, useMusicMap } from "../store/musicMaps";
 import { backend } from "../lib/backend";
+import { keepDisplayAwake } from "../lib/platform";
 import { useLibrary } from "../store/library";
 import {
-  keepDisplayAwake,
   playbackClock,
   playbackReadRevision,
+  playingTrackId,
   seek,
   usePlayer,
 } from "../store/player";
@@ -85,7 +86,7 @@ const HUD_IDLE_MS = 2500;
  */
 export function VisualizerView() {
   const active = useUi((s) => s.view === "visualizer");
-  const currentId = usePlayer((s) => s.currentId);
+  const currentId = usePlayer(playingTrackId);
   const playing = usePlayer((s) => s.playing);
   const track = useLibrary((s) =>
     currentId === null ? undefined : s.tracks.get(currentId),
@@ -293,7 +294,9 @@ export function VisualizerView() {
       nativeStage.want(shown, director.shuffled);
       setShownScene(shown);
       const clock = playbackClock();
-      const { currentId: id, playing } = usePlayer.getState();
+      const playerState = usePlayer.getState();
+      const id = playingTrackId(playerState);
+      const { playing } = playerState;
       const visualizer = useVisualizer.getState();
       const struct = id === null ? undefined : visualizer.structures.get(id);
       const map = musicMapOf(id);

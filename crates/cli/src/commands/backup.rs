@@ -122,7 +122,8 @@ pub fn run(
         }
         BackupCommand::Restore { archive } => {
             let path = overtone_core::library_path(explicit)?;
-            let result = backups::restore_new(archive, &path)?;
+            let result =
+                backups::restore_new(archive, &path, overtone_core::fs::ProtectedRoots::global())?;
             out.emit(&result, || {
                 println!("Restored library to {}", path.display());
             });
@@ -240,11 +241,21 @@ fn run_in_library(
             });
         }
         BackupCommand::Export { archive, snapshot } => {
-            let verification = backups::export(library, archive, snapshot.as_deref())?;
+            let verification = backups::export(
+                library,
+                archive,
+                snapshot.as_deref(),
+                overtone_core::fs::ProtectedRoots::global(),
+            )?;
             out.emit(&verification, || println!("Exported {}", archive.display()));
         }
         BackupCommand::Import { archive } => {
-            let verification = backups::import(library, path, archive)?;
+            let verification = backups::import(
+                library,
+                path,
+                archive,
+                overtone_core::fs::ProtectedRoots::global(),
+            )?;
             out.emit(&verification, || println!("Imported {}", archive.display()));
         }
         BackupCommand::VerifyArchive { .. } | BackupCommand::Restore { .. } => {

@@ -11,20 +11,18 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use lofty::file::FileType;
-use overtone_fs::{FileStamp, FsError, ProtectedRoots};
-use overtone_model::{AudioProperties, MetadataField, TrackTags};
+use overtone_fs::{FileStamp, ProtectedRoots};
+use overtone_model::{MetadataField, TrackTags};
 
 use super::embedded::is_mik_payload;
 use super::mp4;
 use super::raw::mp4::Item;
-use super::raw::{
-    self, Container, Id3v2Layout, Layout, RawFrame, VorbisComment, decode_text_frame,
-};
-use super::read::{detect, parse_year, read_as, read_with, scan_options};
+use super::raw::{self, Container, Id3v2Layout, RawFrame, VorbisComment, decode_text_frame};
+use super::read::{detect, parse_year};
 use super::splice::{self, Editor, text_body};
-use super::verify::Verifier;
-use super::write::{prepare, scanner_view};
-use super::{WriteOutcome, WriteReport, meta, parse_bpm};
+use super::verify::VerifyTarget;
+use super::write::{prepare, transact_edit};
+use super::{WriteOutcome, WriteReport, parse_bpm};
 use crate::AudioError;
 
 /// The fields [`write_fields`] can write.
@@ -838,87 +836,22 @@ fn write_values(
             mp4: Vec::new(),
         }
     };
-    let properties = read_with(path, scan_options().read_tags(false))?.properties;
-
-    let mut failure: Option<AudioError> = None;
-    let mut report = None;
-    let result = overtone_fs::edit_via_copy(roots, path, &read, |temp| {
-        match edit_and_verify(path, &layout, &expected, &properties, temp, &plan) {
-            Ok(r) => {
-                report = Some(r);
+    let report = transact_edit(
+        roots,
+        path,
+        &read,
+        &layout,
+        &FieldsEditor(&plan),
+        VerifyTarget::Fields(&plan),
+        |reread| {
+            if reread == &expected {
                 Ok(())
+            } else {
+                Err(format!(
+                    "tags changed: expected {expected:?}, read back {reread:?}"
+                ))
             }
-            Err(err) => {
-                let message = err.to_string();
-                failure = Some(err);
-                Err(FsError::io(temp, std::io::Error::other(message)))
-            }
-        }
-    });
-    match (result, failure) {
-        (Ok(()), _) => Ok(WriteOutcome::Written(report.unwrap_or_default())),
-        (Err(_), Some(err)) => Err(err),
-        (Err(err), None) => Err(err.into()),
-    }
-}
-
-fn failed(path: &Path, check: &'static str, detail: impl Into<String>) -> AudioError {
-    AudioError::VerificationFailed {
-        path: path.to_path_buf(),
-        check,
-        detail: detail.into(),
-    }
-}
-
-fn edit_and_verify(
-    original: &Path,
-    layout: &Layout,
-    expected: &TrackTags,
-    properties: &AudioProperties,
-    temp: &Path,
-    plan: &FieldPlan,
-) -> Result<WriteReport, AudioError> {
-    splice::write_edited(original, layout, temp, &FieldsEditor(plan))
-        .map_err(|err| refused(original, format!("couldn't write the copy: {}", err.0)))?;
-    meta::carry_over(original, temp)?;
-
-    let temp_layout = raw::inspect(temp, layout.container).map_err(|err| {
-        failed(
-            original,
-            "structure",
-            format!("the edited copy doesn't walk cleanly: {}", err.0),
-        )
-    })?;
-    let report = Verifier {
-        original_path: original,
-        original: layout,
-        temp_path: temp,
-        temp: &temp_layout,
-        expected: None,
-        fields: Some(plan),
-        restore: None,
-    }
-    .run()?;
-
-    let reread = scanner_view(temp, &temp_layout)
-        .map_err(|err| failed(original, "re-read", err.to_string()))?;
-    if &reread != expected {
-        return Err(failed(
-            original,
-            "re-read",
-            format!("tags changed: expected {expected:?}, read back {reread:?}"),
-        ));
-    }
-    let file_type = detect(original)?;
-    let reread_properties = read_as(temp, file_type, scan_options().read_tags(false))
-        .map_err(|err| failed(original, "re-read", err.to_string()))?
-        .properties;
-    if &reread_properties != properties {
-        return Err(failed(
-            original,
-            "re-read",
-            format!("stream properties changed: {properties:?} became {reread_properties:?}"),
-        ));
-    }
-    Ok(report)
+        },
+    )?;
+    Ok(WriteOutcome::Written(report))
 }

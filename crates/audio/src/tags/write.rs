@@ -10,8 +10,9 @@ use overtone_model::TrackTags;
 
 use super::raw::{self, Container, Id3v2Layout, Layout};
 use super::read::{detect, read_as, read_tolerant, read_with, scan_options};
-use super::verify::Verifier;
-use super::{WriteOutcome, WriteReport, meta, splice};
+use super::splice::{self, Editor};
+use super::verify::{Verifier, VerifyTarget};
+use super::{WriteOutcome, WriteReport, meta};
 use crate::AudioError;
 
 fn refused(path: &Path, reason: impl Into<String>) -> AudioError {
@@ -189,12 +190,86 @@ pub fn write_comment(
     if tags.comment.as_deref() == new_comment {
         return Ok(WriteOutcome::Unchanged);
     }
-    let properties = read_with(path, scan_options().read_tags(false))?.properties;
+    let mut expected_tags = tags;
+    expected_tags.comment = new_comment.map(str::to_string);
+    let report = transact_edit(
+        roots,
+        path,
+        &read,
+        &layout,
+        &splice::CommentEdit(new_comment),
+        VerifyTarget::Comment(new_comment),
+        |reread| {
+            if reread == &expected_tags {
+                Ok(())
+            } else {
+                Err(format!(
+                    "tags changed: expected {expected_tags:?}, read back {reread:?}"
+                ))
+            }
+        },
+    )?;
+    Ok(WriteOutcome::Written(report))
+}
+
+/// Writes an edited copy via `editor`, verifies it with `target`, checks that
+/// the re-read tags satisfy `check_reread` and stream properties did not
+/// change, and atomically replaces `original`.
+pub(crate) fn transact_edit(
+    roots: &ProtectedRoots,
+    original: &Path,
+    stamp: &FileStamp,
+    layout: &Layout,
+    editor: &dyn Editor,
+    target: VerifyTarget<'_>,
+    check_reread: impl Fn(&TrackTags) -> Result<(), String>,
+) -> Result<WriteReport, AudioError> {
+    let properties = read_with(original, scan_options().read_tags(false))?.properties;
+    let file_type = detect(original)?;
 
     let mut failure: Option<AudioError> = None;
     let mut report = None;
-    let result = overtone_fs::edit_via_copy(roots, path, &read, |temp| {
-        match edit_and_verify(path, &layout, &tags, &properties, temp, new_comment) {
+    let result = overtone_fs::edit_via_copy(roots, original, stamp, |temp| {
+        let verified = (|| {
+            splice::write_edited(original, layout, temp, editor)
+                .map_err(|err| refused(original, format!("couldn't write the copy: {}", err.0)))?;
+            meta::carry_over(original, temp)?;
+
+            let temp_layout = raw::inspect(temp, layout.container).map_err(|err| {
+                failed(
+                    original,
+                    "structure",
+                    format!("the edited copy doesn't walk cleanly: {}", err.0),
+                )
+            })?;
+            let report = Verifier {
+                original_path: original,
+                original: layout,
+                temp_path: temp,
+                temp: &temp_layout,
+                target,
+            }
+            .run()?;
+
+            let reread = scanner_view(temp, &temp_layout)
+                .map_err(|err| failed(original, "re-read", err.to_string()))?;
+            check_reread(&reread).map_err(|detail| failed(original, "re-read", detail))?;
+
+            let reread_properties = read_as(temp, file_type, scan_options().read_tags(false))
+                .map_err(|err| failed(original, "re-read", err.to_string()))?
+                .properties;
+            if reread_properties != properties {
+                return Err(failed(
+                    original,
+                    "re-read",
+                    format!(
+                        "stream properties changed: {properties:?} became {reread_properties:?}"
+                    ),
+                ));
+            }
+            Ok(report)
+        })();
+        match verified {
             Ok(r) => {
                 report = Some(r);
                 Ok(())
@@ -207,63 +282,8 @@ pub fn write_comment(
         }
     });
     match (result, failure) {
-        (Ok(()), _) => Ok(WriteOutcome::Written(report.unwrap_or_default())),
+        (Ok(()), _) => Ok(report.unwrap_or_default()),
         (Err(_), Some(err)) => Err(err),
         (Err(err), None) => Err(err.into()),
     }
-}
-
-fn edit_and_verify(
-    original: &Path,
-    layout: &Layout,
-    tags: &TrackTags,
-    properties: &overtone_model::AudioProperties,
-    temp: &Path,
-    new_comment: Option<&str>,
-) -> Result<WriteReport, AudioError> {
-    splice::write_edited(original, layout, temp, &splice::CommentEdit(new_comment))
-        .map_err(|err| refused(original, format!("couldn't write the copy: {}", err.0)))?;
-    meta::carry_over(original, temp)?;
-
-    let temp_layout = raw::inspect(temp, layout.container).map_err(|err| {
-        failed(
-            original,
-            "structure",
-            format!("the edited copy doesn't walk cleanly: {}", err.0),
-        )
-    })?;
-    let report = Verifier {
-        original_path: original,
-        original: layout,
-        temp_path: temp,
-        temp: &temp_layout,
-        expected: new_comment,
-        fields: None,
-        restore: None,
-    }
-    .run()?;
-
-    let reread = scanner_view(temp, &temp_layout)
-        .map_err(|err| failed(original, "re-read", err.to_string()))?;
-    let mut expected_tags = tags.clone();
-    expected_tags.comment = new_comment.map(str::to_string);
-    if reread != expected_tags {
-        return Err(failed(
-            original,
-            "re-read",
-            format!("tags changed: expected {expected_tags:?}, read back {reread:?}"),
-        ));
-    }
-    let file_type = detect(original)?;
-    let reread_properties = read_as(temp, file_type, scan_options().read_tags(false))
-        .map_err(|err| failed(original, "re-read", err.to_string()))?
-        .properties;
-    if &reread_properties != properties {
-        return Err(failed(
-            original,
-            "re-read",
-            format!("stream properties changed: {properties:?} became {reread_properties:?}"),
-        ));
-    }
-    Ok(report)
 }

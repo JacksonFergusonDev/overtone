@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use overtone_fs::FsError;
+use overtone_fs::{FsError, ProtectedRoots};
 use overtone_library::Library;
 use overtone_model::{Track, TrackId, Vibe, VibePath};
 use serde::{Deserialize, Serialize};
@@ -95,8 +95,9 @@ pub fn preview(
     library: &Library,
     profile: &UsbProfile,
     selection: &UsbSelection,
+    roots: &ProtectedRoots,
 ) -> Result<UsbPlan, CoreError> {
-    let root = destination_root(library, profile)?;
+    let root = destination_root(library, profile, roots)?;
     Ok(prepare(library, profile, selection, &root)?.view)
 }
 
@@ -112,7 +113,7 @@ impl Folder {
     fn read(root: &Path, parent: &str) -> Result<Self, CoreError> {
         let path = root.join(parent);
         let mut folder = Self::default();
-        if ensure_directory(root, &path, false)? {
+        if ensure_directory(root, &path, None)? {
             let files = fs::read_dir(&path).map_err(|err| FsError::io(&path, err))?;
             for file in files {
                 let file = file.map_err(|err| FsError::io(&path, err))?;
@@ -240,7 +241,7 @@ fn planned_subfolders(folders: &TrackFolders) -> BTreeMap<String, HashSet<String
     subfolders
 }
 
-fn input_hash(value: &impl Serialize) -> Result<String, CoreError> {
+pub(super) fn input_hash(value: &impl Serialize) -> Result<String, CoreError> {
     let bytes = serde_json::to_vec(value).map_err(|err| refusal(err.to_string()))?;
     Ok(blake3::hash(&bytes).to_hex().to_string())
 }

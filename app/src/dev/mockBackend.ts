@@ -1,23 +1,25 @@
 import type { BackupInfo } from "../bindings/BackupInfo";
 import type { BackupPolicy } from "../bindings/BackupPolicy";
+import type { CheckFailure } from "../bindings/CheckFailure";
+import type { CheckProgress } from "../bindings/CheckProgress";
+import type { CheckReport } from "../bindings/CheckReport";
+import type { CheckedFile } from "../bindings/CheckedFile";
+import type { DjSet } from "../bindings/DjSet";
 import type { RecoveryChange } from "../bindings/RecoveryChange";
 import type { OrganizationEvent } from "../bindings/OrganizationEvent";
 import type { CollectionReview } from "../bindings/CollectionReview";
-import type { HistoryDecision } from "../bindings/HistoryDecision";
-import type { ReconciliationQuery } from "../bindings/ReconciliationQuery";
-import type { HistoryQuery } from "../bindings/HistoryQuery";
 import type { HealthFinding } from "../bindings/HealthFinding";
 import type { LibraryHealthReport } from "../bindings/LibraryHealthReport";
-import type { SetLabel } from "../bindings/SetLabel";
-import type { CollectionSource } from "../bindings/CollectionSource";
+import type { SetAnalysis } from "../bindings/SetAnalysis";
 import { mockCollectionReview } from "./collectionMock";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { setBackend, type Backend } from "../lib/backend";
+import { installMockAssetResolvers } from "./mockAssets";
 import { mockKeyBpm } from "./keyBpm";
 import { createPlayHistoryMock } from "./playHistoryMock";
 import { createMetadataMock } from "./mockMetadata";
 import { defaultTransitionConfig } from "../lib/quickDouble";
 import type {
-  CompanionAudioQuality,
   CompanionHost,
   CompanionRejectedOp,
   MirrorPreview,
@@ -26,24 +28,21 @@ import type {
   CompanionServerStatus,
   SyncSummary,
 } from "../lib/types";
-import type {
-  DoubleTransitionConfig,
-  KeyBpmImportReport,
-  KeyBpmReading,
-} from "../lib/types";
+import type { KeyBpmImportReport, KeyBpmReading } from "../lib/types";
 import type {
   AppStatus,
-  AuditProgress,
   AuditReport,
   AudioFormat,
   CommandError,
   CommentChange,
   DjApp,
+  DoublePlaybackState,
   LibraryRoot,
   MirrorReport,
+  OutputDevice,
+  PlaybackState,
   QualityReport,
   QualityVerdict,
-  ReviewStatus,
   RunningApps,
   ScanProgress,
   ScanReport,
@@ -478,137 +477,128 @@ function countVerdicts(verdicts: QualityVerdict[]): VerdictCounts {
   return counts;
 }
 
-/** Sends one message on a progress channel passed as a command argument. */
-function send<T>(channel: unknown, message: T): void {
-  const target = channel as { onmessage?: (message: T) => void } | null;
-  target?.onmessage?.(message);
-}
-
-type Args = Record<string, unknown>;
-
 /**
- * Builds the command handler with its own fresh data. `installMockBackend`
- * wires one into `mockIPC`; tests can call it directly.
+ * Builds a statically checked `Backend` implementation with fresh in-memory
+ * data. `installMockBackend` wires one into `lib/backend.ts` for browser dev
+ * mode; tests can call its methods directly.
  */
-/** One desktop and one phone, paired or not. */
-const companion = {
-  running: false,
-  paired: false,
-  pins: [] as string[],
-  // Edits the Mac turned down, so the list can be previewed.
-  rejected: [
-    {
-      id: 1,
-      host_id: "mock-host-1",
-      kind: "vibe_assign",
-      payload: JSON.stringify({
-        kind: "vibe_assign",
-        remote_track_id: 7,
-        vibe_slug: "dubs",
-      }),
-      reason: "a newer edit to this was already applied",
-      created_at: Date.now() - 3_600_000,
-      rejected_at: Date.now() - 3_000_000,
-    },
-    {
-      id: 2,
-      host_id: "mock-host-1",
-      kind: "set_field_override",
-      payload: JSON.stringify({
-        kind: "set_field_override",
-        remote_track_id: 9,
-        field: "title",
-        value: "Edited on the phone",
-      }),
-      reason: "a newer edit to this was already applied",
-      created_at: Date.now() - 7_200_000,
-      rejected_at: Date.now() - 3_000_000,
-    },
-  ] as CompanionRejectedOp[],
-  host: {
-    host_id: "mock-host-1",
-    name: "Mock MacBook Air",
-    base_url: "http://192.168.1.42:4242",
-    last_rev: 1,
-    last_synced_at: Date.now(),
-    audio_quality: "original",
-    cache_limit_mb: 4096,
-    created_at: Date.now(),
-  } as CompanionHost,
-};
-
-function companionServer(): CompanionServerStatus {
-  const { running, host } = companion;
-  return {
-    running,
-    port: running ? 4242 : null,
-    host_id: host.host_id,
-    host_name: host.name,
-    urls: running
-      ? ["http://192.168.1.42:4242", "http://100.101.102.103:4242"]
-      : [],
-    devices: [],
-    transcode_available: true,
-  };
-}
-
-// The home server this Mac mirrors, so the card can be previewed.
-const mirror = {
-  paired: false,
-  root: "/Users/you/Music/Home server",
-  all: false,
-  vibes: ["dubs"],
-};
-
-function mirrorStatus(): MirrorStatus[] {
-  return mirror.paired
-    ? [
-        {
-          host: { ...companion.host, name: "Home server" },
-          config: {
-            host_id: companion.host.host_id,
-            root: mirror.root,
-            all_tracks: mirror.all,
-            vibe_slugs: mirror.vibes,
-            vibe_ids: {},
-          },
-          linked: 18,
-          superseded: [
-            {
-              track_id: 4,
-              path: `${mirror.root}/Old mix.flac`,
-            },
-          ],
-          gone: [
-            { track_id: 9, path: `${mirror.root}/Removed on server.flac` },
-          ],
-          pending_ops: 3,
-          rejected_ops: companion.rejected,
-        },
-      ]
-    : [];
-}
-
-function companionSync(tracks: number, vibes: number): SyncSummary {
-  return {
-    host_id: companion.host.host_id,
-    ops_pushed: 0,
-    ops_skipped: 0,
-    import: {
-      server_rev: 1,
-      unchanged: false,
-      tracks_imported: tracks,
-      tracks_removed: 0,
-      vibes_synced: vibes,
-    },
-  };
-}
-
-export function createMockBackend(): (
-  cmd: string,
-  args?: Args,
-) => Promise<unknown> {
+export function createMockBackend(): Backend {
+  const clone = <T>(value: T): T => structuredClone(value);
   const state = generate();
+
+  // One desktop and one phone, paired or not.
+  const companion = {
+    running: false,
+    paired: false,
+    pins: [] as string[],
+    // Edits the Mac turned down, so the list can be previewed.
+    rejected: [
+      {
+        id: 1,
+        host_id: "mock-host-1",
+        kind: "vibe_assign",
+        payload: JSON.stringify({
+          kind: "vibe_assign",
+          remote_track_id: 7,
+          vibe_slug: "dubs",
+        }),
+        reason: "a newer edit to this was already applied",
+        created_at: Date.now() - 3_600_000,
+        rejected_at: Date.now() - 3_000_000,
+      },
+      {
+        id: 2,
+        host_id: "mock-host-1",
+        kind: "set_field_override",
+        payload: JSON.stringify({
+          kind: "set_field_override",
+          remote_track_id: 9,
+          field: "title",
+          value: "Edited on the phone",
+        }),
+        reason: "a newer edit to this was already applied",
+        created_at: Date.now() - 7_200_000,
+        rejected_at: Date.now() - 3_000_000,
+      },
+    ] as CompanionRejectedOp[],
+    host: {
+      host_id: "mock-host-1",
+      name: "Mock MacBook Air",
+      base_url: "http://192.168.1.42:4242",
+      last_rev: 1,
+      last_synced_at: Date.now(),
+      audio_quality: "original",
+      cache_limit_mb: 4096,
+      created_at: Date.now(),
+    } as CompanionHost,
+  };
+
+  function companionServer(): CompanionServerStatus {
+    const { running, host } = companion;
+    return {
+      running,
+      port: running ? 4242 : null,
+      host_id: host.host_id,
+      host_name: host.name,
+      urls: running
+        ? ["http://192.168.1.42:4242", "http://100.101.102.103:4242"]
+        : [],
+      devices: [],
+      transcode_available: true,
+    };
+  }
+
+  // The home server this Mac mirrors, so the card can be previewed.
+  const mirror = {
+    paired: false,
+    root: "/Users/you/Music/Home server",
+    all: false,
+    vibes: ["dubs"],
+  };
+
+  function mirrorStatus(): MirrorStatus[] {
+    return mirror.paired
+      ? [
+          {
+            host: { ...companion.host, name: "Home server" },
+            config: {
+              host_id: companion.host.host_id,
+              root: mirror.root,
+              all_tracks: mirror.all,
+              vibe_slugs: mirror.vibes,
+              vibe_ids: {},
+            },
+            linked: 18,
+            superseded: [
+              {
+                track_id: 4,
+                path: `${mirror.root}/Old mix.flac`,
+              },
+            ],
+            gone: [
+              { track_id: 9, path: `${mirror.root}/Removed on server.flac` },
+            ],
+            pending_ops: 3,
+            rejected_ops: companion.rejected,
+          },
+        ]
+      : [];
+  }
+
+  function companionSync(tracks: number, vibes: number): SyncSummary {
+    return {
+      host_id: companion.host.host_id,
+      ops_pushed: 0,
+      ops_skipped: 0,
+      import: {
+        server_rev: 1,
+        unchanged: false,
+        tracks_imported: tracks,
+        tracks_removed: 0,
+        vibes_synced: vibes,
+      },
+    };
+  }
   const healthExamples = [
     {
       category: "audio",
@@ -694,11 +684,11 @@ export function createMockBackend(): (
   captureHealth(health.captured_at);
   let collectionReview: CollectionReview | null = null;
   let collectionRevision = 0;
-  const find = (id: unknown): Track => {
+  const find = (id: TrackId): Track => {
     const track = state.tracks.find((t) => t.id === id);
     return track ?? fail("not_found", `no track with id ${String(id)}`);
   };
-  const vibeById = (id: unknown): Vibe =>
+  const vibeById = (id: VibeId): Vibe =>
     state.vibes.find((v) => v.id === id) ??
     fail("not_found", `no vibe with id ${String(id)}`);
   const refreshCounts = () => {
@@ -1036,114 +1026,442 @@ export function createMockBackend(): (
     return backup;
   }
 
-  const handlers: Record<string, (args: Args) => unknown> = {
-    import_play_history: ({ refresh }) => history.import(refresh === true),
-    play_history_reconciliation: ({ query }) =>
-      history.reconciliation(query as ReconciliationQuery),
-    decide_play_history_match: ({ entryId, trackId, decision }) =>
-      history.decide(
-        entryId as number,
-        trackId as number,
-        decision as HistoryDecision,
-      ),
-    play_history_report: ({ query }) => history.report(query as HistoryQuery),
-    play_history_track: ({ query, key }) =>
-      history.track(query as HistoryQuery, String(key)),
-    play_history_set: ({ query, id }) =>
-      history.set(query as HistoryQuery, Number(id)),
-    play_history_log: ({ query }) => history.log(query as HistoryQuery),
-    compare_play_history: ({ a, b }) =>
-      history.compare(a as HistoryQuery, b as HistoryQuery),
-    label_play_history_set: ({ id, label }) =>
-      history.label(Number(id), label as SetLabel | null),
-    export_play_history: () => null,
-    play_history_definitions: () => history.definitions(),
-    play_history_covers: ({ trackIds }) =>
-      (trackIds as number[]).map(() => null),
-    app_status: summary,
-    library_backup_status: () => backupStatus(),
-    create_library_backup: () => mockBackup("manual"),
-    set_library_backup_policy: ({ policy }) => {
+  const buildForensics = (
+    sr: number,
+    durationMs: number | null,
+    format: AudioFormat | null,
+    bitrateKbps: number | null,
+    quality: QualityReport | null,
+  ): TrackForensics => {
+    const nyquist = sr / 2;
+    const cutoff = quality?.cutoff_hz ?? nyquist * 0.96;
+    const flagged =
+      quality?.verdict === "suspect" || quality?.verdict === "warning";
+    const points = 256;
+    const mean_db: number[] = [];
+    const hold_db: number[] = [];
+    for (let i = 0; i < points; i += 1) {
+      const hz = (i / (points - 1)) * nyquist;
+      const base = -34 - 22 * (hz / nyquist);
+      const drop = hz > cutoff ? -48 * Math.min(1, (hz - cutoff) / 400) : 0;
+      const mean = Math.max(-120, Math.min(0, base + drop));
+      const hold = Math.max(-120, Math.min(0, mean + 14));
+      mean_db.push(mean);
+      hold_db.push(hold);
+    }
+    return {
+      sample_rate_hz: sr,
+      nyquist_hz: nyquist,
+      duration_sec: (durationMs ?? 240_000) / 1000,
+      expected_cutoff_hz: format === "mp3" ? 19_500 : 20_800,
+      expected_cutoff_label:
+        format === "mp3"
+          ? `${bitrateKbps ?? 320} kbps MP3`
+          : `${(sr / 1000).toFixed(1)} kHz lossless`,
+      wall: flagged
+        ? {
+            kind: quality?.verdict === "suspect" ? "hard" : "soft",
+            cutoff_hz: cutoff,
+            shelf_end_hz: cutoff < 16_500 ? cutoff + 700 : cutoff,
+            drop_db: 28,
+            steepness_db_per_oct: quality?.verdict === "suspect" ? 620 : 180,
+            floor_spread_db: 1.4,
+            hold_gap_db: 26,
+            sporadic_content_to_hz: null,
+          }
+        : null,
+      opus_edge: null,
+      content_edge_hz: cutoff,
+      mean_db,
+      hold_db,
+      frame_grid: null,
+      padded_spans: [],
+      model_windows: [],
+      lame_lowpass_hz: null,
+    };
+  };
+
+  const planTagMirror = (vibe: string | null): CommentChange[] => {
+    const scope =
+      vibe === null ? null : state.vibes.find((v) => v.path === vibe);
+    if (vibe !== null && !scope)
+      fail("not_found", `no vibe named ${String(vibe)}`);
+    return state.tracks
+      .filter(
+        (t) =>
+          t.missing_since === null && (!scope || t.vibes.includes(scope.id)),
+      )
+      .map((t) => ({
+        track_id: t.id,
+        path: t.path,
+        before: t.tags.comment,
+        after: mirroredComment(state, t),
+      }))
+      .filter((change) => change.before !== change.after);
+  };
+
+  let mockPlayer: PlaybackState = {
+    playing: false,
+    position_sec: 0,
+    duration_sec: 210,
+    volume: 0.8,
+    ended: false,
+    error: null,
+  };
+
+  let checkItems: CheckedFile[] = [];
+  let checkRunning = false;
+  let checkCancel = false;
+  const findCheckItem = (itemId: number): CheckedFile => {
+    const item = checkItems.find((entry) => entry.id === itemId);
+    return (
+      item ?? fail("not_found", `no checked item with id ${String(itemId)}`)
+    );
+  };
+
+  const setFolders: string[] = [];
+  const setRecordings: DjSet[] = [];
+  const normalizeFolder = (path: string): string =>
+    path.length > 1 ? path.replace(/\/+$/, "") : path;
+  const makeMockSet = (folder: string): DjSet => {
+    const folderName = folder.split("/").filter(Boolean).at(-1) ?? "Sets";
+    const fileName = `${folderName} Live Mix.flac`;
+    const fullPath = `${folder}/${fileName}`;
+    return {
+      path: fullPath,
+      folder,
+      relative_path: fileName,
+      title: `${folderName} Live Mix`,
+      properties: {
+        format: "flac",
+        sample_rate_hz: 44_100,
+        bit_depth: 16,
+        channels: 2,
+        bitrate_kbps: null,
+        duration_ms: 3_600_000,
+      },
+      tags: {
+        title: `${folderName} Live Mix`,
+        artist: "Mock DJ",
+        album: null,
+        album_artist: null,
+        remixer: null,
+        label: null,
+        genre: "Drum & Bass",
+        year: 2026,
+        bpm: 174,
+        key: null,
+        comment: null,
+        grouping: null,
+        catalog_number: null,
+        isrc: null,
+        release_date: null,
+        track_number: null,
+        disc_number: null,
+      },
+      added_at: NOW,
+      modified_at: NOW,
+      revision: "1",
+      chapters: [
+        { start_sec: 0, title: "Intro" },
+        { start_sec: 900, title: "Peak Section" },
+        { start_sec: 2_400, title: "Closing" },
+      ],
+      chapters_from_cue: false,
+      source_url: null,
+      description: null,
+    };
+  };
+  const setSeed = (path: string): number => {
+    let hash = 0;
+    for (let i = 0; i < path.length; i += 1) {
+      hash = (Math.imul(hash, 31) + path.charCodeAt(i)) | 0;
+    }
+    return Math.abs(hash) + 1;
+  };
+
+  const metadata = createMetadataMock({
+    tracks: () => state.tracks,
+    vibes: () => state.vibes,
+    find,
+    fail,
+    sleep,
+    now: () => NOW,
+    jobs: {
+      running: () => state.auditRunning,
+      start: () => {
+        state.auditRunning = true;
+        state.cancelAudit = false;
+      },
+      stop: () => {
+        state.auditRunning = false;
+      },
+      cancelled: () => state.cancelAudit,
+    },
+  });
+
+  let mockOutputDevice: OutputDevice | null = null;
+  let mockDoubleState: DoublePlaybackState = {
+    active: false,
+    playing: false,
+    position_sec: 0,
+    duration_sec: 0,
+    drop_sec: 0,
+    ended: false,
+    transition: defaultTransitionConfig("double_drop"),
+    bass_owner: "a",
+    solo: null,
+    nudge_ms: 0,
+    bar_offset_b: 0,
+    error: null,
+  };
+
+  const mock = {
+    ...metadata,
+    importPlayHistory: async (refresh) => clone(history.import(refresh)),
+    playHistoryReconciliation: async (query) =>
+      clone(history.reconciliation(query)),
+    decidePlayHistoryMatch: async (entryId, trackId, decision) => {
+      history.decide(entryId, trackId, decision);
+    },
+    playHistoryReport: async (query) => clone(history.report(query)),
+    playHistoryTrack: async (query, key) => clone(history.track(query, key)),
+    playHistorySet: async (query, id) => clone(history.set(query, id)),
+    playHistoryLog: async (query) => clone(history.log(query)),
+    comparePlayHistory: async (a, b) => clone(history.compare(a, b)),
+    labelPlayHistorySet: async (_query, id, label) => {
+      history.label(id, label);
+    },
+    exportPlayHistory: async () => undefined,
+    playHistoryDefinitions: async () => clone(history.definitions()),
+    playHistoryCovers: async (trackIds) => trackIds.map(() => null),
+    appStatus: async () => clone(summary()),
+    libraryBackupStatus: async () => clone(backupStatus()),
+    createLibraryBackup: async () => clone(mockBackup("manual")),
+    setLibraryBackupPolicy: async (policy) => {
       Object.assign(backupPolicy, policy);
       backupSnapshots.splice(backupPolicy.max_snapshots);
-      return backupStatus();
+      return clone(backupStatus());
     },
-    verify_library_backup: () => ({ schema_version: 32 }),
-    preview_library_recovery: () => backupChanges,
-    recover_library_organization: ({ selected }) => {
-      const ids = selected as string[];
-      backupChanges = backupChanges.filter((item) => !ids.includes(item.id));
-      return { applied: ids.length, backup: mockBackup("before_recovery") };
+    verifyLibraryBackup: async () => ({ schema_version: 32 }),
+    previewLibraryRecovery: async () => clone(backupChanges),
+    recoverLibraryOrganization: async (_id, selected) => {
+      backupChanges = backupChanges.filter(
+        (item) => !selected.includes(item.id),
+      );
+      return clone({
+        applied: selected.length,
+        backup: mockBackup("before_recovery"),
+      });
     },
-    library_organization_history: ({ before, kind }) =>
-      backupEvents.filter(
-        (event) =>
-          (before == null || event.id < Number(before)) &&
-          (kind == null || event.kind === kind),
+    libraryOrganizationHistory: async (before, kind) =>
+      clone(
+        backupEvents.filter(
+          (event) =>
+            (before == null || event.id < before) &&
+            (kind == null || event.kind === kind),
+        ),
       ),
-    export_library_archive: () => ({ schema_version: 32 }),
-    import_library_archive: () => ({ schema_version: 32 }),
-    library_health: ({ refresh }) => {
+    exportLibraryArchive: async () => ({ schema_version: 32 }),
+    importLibraryArchive: async () => ({ schema_version: 32 }),
+    libraryHealth: async (refresh) => {
       if (refresh) captureHealth(Date.now());
-      return health;
+      return clone(health);
     },
-    review_library_health: ({ ids, dismissed }) => {
-      const reviewed = new Set(ids as string[]);
+    reviewLibraryHealth: async (ids, dismissed) => {
+      const reviewed = new Set(ids);
       for (const finding of health.findings) {
-        if (reviewed.has(finding.id)) finding.dismissed = Boolean(dismissed);
+        if (reviewed.has(finding.id)) finding.dismissed = dismissed;
       }
     },
-    set_catalog: () => ({ folders: [], recordings: [], unavailable: [] }),
-    set_analysis: () => null,
-    set_waveform_preview: () => null,
-    open_credit: (args) => {
-      window.open(String(args?.url), "_blank", "noopener,noreferrer");
+    setCatalog: async () =>
+      clone({
+        folders: [...setFolders],
+        recordings: setRecordings,
+        unavailable: [],
+      }),
+    setAddFolder: async (path) => {
+      const normalized = normalizeFolder(path);
+      if (!setFolders.includes(normalized)) {
+        setFolders.push(normalized);
+        setRecordings.push(makeMockSet(normalized));
+      }
     },
-    set_open_link: (args) => {
-      window.open(String(args?.url), "_blank", "noopener,noreferrer");
+    setRemoveFolder: async (path) => {
+      const normalized = normalizeFolder(path);
+      const idx = setFolders.indexOf(normalized);
+      if (idx >= 0) setFolders.splice(idx, 1);
+      for (let i = setRecordings.length - 1; i >= 0; i -= 1) {
+        if (setRecordings[i].folder === normalized) setRecordings.splice(i, 1);
+      }
     },
-    list_tracks: () => state.tracks,
-    get_track: ({ trackId }) => find(trackId),
-    find_duplicates: () => ({
+    setArtwork: async () => null,
+    setAnalysis: async (path): Promise<SetAnalysis> => {
+      const rec = setRecordings.find((entry) => entry.path === path);
+      return clone({
+        duration_sec: (rec?.properties.duration_ms ?? 3_600_000) / 1000,
+        waveform: waveformFor(setSeed(path)).buckets,
+        stereo: "stereo",
+        full_scale_percent: 0.4,
+        bass_percent: 38.2,
+        stereo_difference_db: -6.4,
+        skipped_packets: 0,
+      });
+    },
+    setWaveformPreview: async (path) =>
+      clone(waveformFor(setSeed(path)).buckets),
+    setPrepareAnalysis: async () => null,
+    setPlay: async (path, startSec) => {
+      const rec = setRecordings.find((entry) => entry.path === path);
+      const durationSec = (rec?.properties.duration_ms ?? 3_600_000) / 1000;
+      mockPlayer = {
+        ...mockPlayer,
+        playing: true,
+        position_sec: Math.max(0, startSec),
+        duration_sec: durationSec,
+        ended: false,
+        error: null,
+      };
+      return { ...mockPlayer, artwork: null };
+    },
+    menuState: async () => undefined,
+    openCredit: async (url) => {
+      if (typeof window !== "undefined") {
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
+    },
+    setOpenLink: async (url) => {
+      if (typeof window !== "undefined") {
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
+    },
+    listTracks: async () => clone(state.tracks),
+    getTrack: async (trackId) => clone(find(trackId)),
+    findDuplicates: async () => ({
       pairs: [],
       failed: [],
       compared: 0,
       cancelled: false,
     }),
-    list_vibes: () => state.vibes,
-    list_roots: () => state.roots,
-    add_root: ({ path }) => {
-      const text = String(path);
-      if (!text.startsWith("/"))
+    listVibes: async () => clone(state.vibes),
+    listRoots: async () => clone(state.roots),
+    addRoot: async (path) => {
+      if (!path.startsWith("/")) {
         fail(
           "invalid_root",
-          `can't add ${text} as a library folder: not found`,
+          `can't add ${path} as a library folder: not found`,
         );
+      }
       const root: LibraryRoot = {
         id: state.nextRootId,
-        path: text.replace(/\/$/, ""),
+        path: path.replace(/\/$/, ""),
         added_at: Date.now(),
       };
       state.nextRootId += 1;
       state.roots.push(root);
-      return root;
+      return clone(root);
     },
-    remove_root: ({ id }) => {
+    removeRoot: async (id) => {
       state.roots = state.roots.filter((r) => r.id !== id);
       return null;
     },
-    set_review: ({ trackId, review }) => {
+    scanLibrary: async (
+      refresh,
+      onProgress?: (progress: ScanProgress) => void,
+    ): Promise<ScanReport> => {
+      const total = state.tracks.length;
+      onProgress?.({ phase: "walking", found: total });
+      onProgress?.({ phase: "processing", done: total, total });
+      onProgress?.({ phase: "saving", done: total, total });
+      await sleep(20);
+      return {
+        added: 0,
+        updated: refresh ? total : 0,
+        unchanged: refresh ? 0 : total,
+        missing: state.tracks.filter((t) => t.missing_since !== null).length,
+        deferred: 0,
+        cancelled: false,
+        failed: [],
+        unavailable_roots: [],
+        import: {
+          checked: total,
+          with_findings: 0,
+          with_problems: 0,
+          failed: [],
+          elapsed_ms: 30,
+        },
+        elapsed_ms: 420,
+      };
+    },
+    auditTracks: async (trackIds, onProgress): Promise<AuditReport> => {
+      if (state.auditRunning) fail("busy", "an audit is already running");
+      state.auditRunning = true;
+      state.cancelAudit = false;
+      try {
+        const ids =
+          trackIds ??
+          state.tracks.filter((t) => t.quality === null).map((t) => t.id);
+        const rand = seeded(ids.length + 17);
+        const verdicts: QualityVerdict[] = [];
+        const flagged: TrackId[] = [];
+        for (const [index, id] of ids.entries()) {
+          if (state.cancelAudit) break;
+          await sleep(8);
+          const track = find(id);
+          const roll = rand();
+          const verdict: QualityVerdict =
+            roll < 0.1 ? "suspect" : roll < 0.2 ? "warning" : "pass";
+          const cutoff =
+            verdict === "suspect"
+              ? 16_000
+              : verdict === "warning"
+                ? 19_000
+                : 22_000;
+          track.quality = {
+            ...report(verdict, cutoff, rand),
+            review: track.quality?.review ?? "unreviewed",
+          };
+          verdicts.push(verdict);
+          if (verdict !== "pass") flagged.push(track.id);
+          onProgress?.({
+            done: index + 1,
+            total: ids.length,
+            track_id: track.id,
+            verdict,
+          });
+        }
+        const cancelled = verdicts.length < ids.length;
+        return {
+          analyzed: verdicts.length,
+          skipped: ids.length - verdicts.length,
+          cancelled,
+          verdicts: countVerdicts(verdicts),
+          flagged,
+          analyzer_version: ANALYZER_VERSION,
+          elapsed_ms: verdicts.length * 8,
+          decoded_with_ffmpeg: 0,
+          ffmpeg_available: true,
+        };
+      } finally {
+        state.auditRunning = false;
+      }
+    },
+    cancelAudit: async () => {
+      state.cancelAudit = true;
+      return null;
+    },
+    setReview: async (trackId, review) => {
       const track = find(trackId);
       if (track.quality) {
         track.quality = {
           ...track.quality,
-          review: review as ReviewStatus,
+          review,
           reviewed_at: review === "unreviewed" ? null : Date.now(),
         };
       }
-      return track;
+      return clone(track);
     },
-    track_waveform: ({ trackId }) => {
+    trackWaveform: async (trackId) => {
       const track = find(trackId);
       if (track.quality === null || track.quality.verdict === "unchecked")
         return null;
@@ -1152,74 +1470,34 @@ export function createMockBackend(): (
         peaks = waveformFor(track.id);
         state.waveforms.set(track.id, peaks);
       }
-      return peaks;
+      return clone(peaks);
     },
-    render_spectrogram: ({ trackId, log }): SpectrogramImage => {
+    renderSpectrogram: async (trackId, log): Promise<SpectrogramImage> => {
       const track = find(trackId);
       track.quality ??= report("pass", 21_900, seeded(track.id));
-      const axis = log === true ? "log" : "lin";
-      return {
+      const axis = log ? "log" : "lin";
+      return clone({
         path: `mock://spectrogram/${track.id}-${axis}?cutoff=${Math.round(track.quality.cutoff_hz ?? 22_050)}`,
         report: track.quality,
-        log_frequency: log === true,
-      };
+        log_frequency: log,
+      });
     },
-    track_forensics: ({ trackId }): TrackForensics => {
+    trackForensics: async (trackId): Promise<TrackForensics> => {
       const track = find(trackId);
-      const sr = track.properties.sample_rate_hz ?? 44_100;
-      const nyquist = sr / 2;
-      const cutoff = track.quality?.cutoff_hz ?? nyquist * 0.96;
-      const flagged =
-        track.quality?.verdict === "suspect" ||
-        track.quality?.verdict === "warning";
-      const points = 256;
-      const mean_db: number[] = [];
-      const hold_db: number[] = [];
-      for (let i = 0; i < points; i += 1) {
-        const hz = (i / (points - 1)) * nyquist;
-        const base = -34 - 22 * (hz / nyquist);
-        const drop = hz > cutoff ? -48 * Math.min(1, (hz - cutoff) / 400) : 0;
-        const mean = Math.max(-120, Math.min(0, base + drop));
-        const hold = Math.max(-120, Math.min(0, mean + 14));
-        mean_db.push(mean);
-        hold_db.push(hold);
-      }
-      return {
-        sample_rate_hz: sr,
-        nyquist_hz: nyquist,
-        duration_sec: (track.properties.duration_ms ?? 240_000) / 1000,
-        expected_cutoff_hz: track.properties.format === "mp3" ? 19_500 : 20_800,
-        expected_cutoff_label:
-          track.properties.format === "mp3"
-            ? `${track.properties.bitrate_kbps ?? 320} kbps MP3`
-            : `${(sr / 1000).toFixed(1)} kHz lossless`,
-        wall: flagged
-          ? {
-              kind: track.quality?.verdict === "suspect" ? "hard" : "soft",
-              cutoff_hz: cutoff,
-              shelf_end_hz: cutoff < 16_500 ? cutoff + 700 : cutoff,
-              drop_db: 28,
-              steepness_db_per_oct:
-                track.quality?.verdict === "suspect" ? 620 : 180,
-              floor_spread_db: 1.4,
-              hold_gap_db: 26,
-              sporadic_content_to_hz: null,
-            }
-          : null,
-        opus_edge: null,
-        content_edge_hz: cutoff,
-        mean_db,
-        hold_db,
-        frame_grid: null,
-        padded_spans: [],
-        model_windows: [],
-        lame_lowpass_hz: null,
-      };
+      return clone(
+        buildForensics(
+          track.properties.sample_rate_hz ?? 44_100,
+          track.properties.duration_ms,
+          track.properties.format,
+          track.properties.bitrate_kbps,
+          track.quality,
+        ),
+      );
     },
-    create_vibe: ({ path }) => {
+    createVibe: async (path) => {
       const text = checkPath(path);
       const existing = state.vibes.find((v) => v.path === text);
-      if (existing) return existing;
+      if (existing) return clone(existing);
       const vibe: Vibe = {
         id: state.nextVibeId as VibeId,
         path: text,
@@ -1228,9 +1506,9 @@ export function createMockBackend(): (
       };
       state.nextVibeId += 1;
       state.vibes.push(vibe);
-      return vibe;
+      return clone(vibe);
     },
-    discover_collection: () => [
+    discoverCollection: async () => [
       { kind: "folder", path: "/mock/Collection", count: 11, limited: false },
       {
         kind: "serato",
@@ -1240,7 +1518,7 @@ export function createMockBackend(): (
       },
       { kind: "rekordbox", path: "/mock/rekordbox.xml" },
     ],
-    collection_stats: () => ({
+    collectionStats: async () => ({
       tracks: 11,
       bytes: 240_000_000,
       sampled: 11,
@@ -1252,15 +1530,15 @@ export function createMockBackend(): (
       bitrate_average_kbps: 761,
       bitrate_max_kbps: 1100,
     }),
-    preview_collection: ({ sources, combineFolders }) => {
+    previewCollection: async (sources, combineFolders) => {
       collectionReview = mockCollectionReview(
-        sources as CollectionSource[],
-        combineFolders as string[],
+        sources,
+        combineFolders,
         ++collectionRevision,
       );
-      return collectionReview;
+      return clone(collectionReview);
     },
-    import_collection: ({ revision }) => {
+    importCollection: async (revision) => {
       if (!collectionReview || collectionReview.revision !== revision) {
         return fail("collection_changed", "Refresh the collection preview.");
       }
@@ -1274,18 +1552,17 @@ export function createMockBackend(): (
         backup: null,
       };
     },
-    move_vibe: ({ vibeId, parentId }) => {
+    moveVibe: async (vibeId, parentId) => {
       const vibe = vibeById(vibeId);
       const name = vibe.path.split("/").at(-1);
       const parent = parentId == null ? null : vibeById(parentId);
-      return renameMockVibe(
-        vibe,
-        parent ? `${parent.path}/${name}` : String(name),
+      return clone(
+        renameMockVibe(vibe, parent ? `${parent.path}/${name}` : String(name)),
       );
     },
-    rename_vibe: ({ vibeId, newPath }) =>
-      renameMockVibe(vibeById(vibeId), newPath),
-    delete_vibe: ({ vibeId }) => {
+    renameVibe: async (vibeId, newPath) =>
+      clone(renameMockVibe(vibeById(vibeId), newPath)),
+    deleteVibe: async (vibeId) => {
       const vibe = vibeById(vibeId);
       const doomed = new Set(
         state.vibes
@@ -1299,9 +1576,9 @@ export function createMockBackend(): (
         track.vibes = track.vibes.filter((id) => !doomed.has(id));
       return null;
     },
-    assign_vibe: ({ trackIds, vibeId }) => {
+    assignVibe: async (trackIds, vibeId) => {
       const vibe = vibeById(vibeId);
-      for (const id of trackIds as TrackId[]) {
+      for (const id of trackIds) {
         const track = find(id);
         if (!track.vibes.includes(vibe.id))
           track.vibes = [...track.vibes, vibe.id];
@@ -1309,9 +1586,9 @@ export function createMockBackend(): (
       refreshCounts();
       return null;
     },
-    unassign_vibe: ({ trackIds, vibeId }) => {
+    unassignVibe: async (trackIds, vibeId) => {
       const vibe = vibeById(vibeId);
-      for (const id of trackIds as TrackId[]) {
+      for (const id of trackIds) {
         const track = find(id);
         track.vibes = track.vibes.filter((v) => v !== vibe.id);
       }
@@ -1320,22 +1597,22 @@ export function createMockBackend(): (
     },
     // The browser mock is "a Mac without Apple's frameworks", so every
     // Apple feature stays hidden, as it would on an older Mac.
-    apple_features: () => ({
+    appleFeatures: async () => ({
       music_understanding: { state: "unsupported", message: null },
       foundation_models: { state: "unsupported", message: null },
     }),
     // Music Understanding is unsupported in the mock, so there is no map.
-    track_music_map: () => null,
-    music_summaries: () => [],
-    map_music: () =>
+    trackMusicMap: async () => null,
+    musicSummaries: async () => [],
+    mapMusic: async () =>
       fail("unavailable", "Music Understanding isn't available on this Mac"),
-    dj_apps_running: (): RunningApps => ({
+    djAppsRunning: async (): Promise<RunningApps> => ({
       serato: false,
       rekordbox: false,
       traktor: false,
     }),
-    plan_serato_sync: ({ seratoDir }) => planSerato(seratoDir),
-    apply_serato_sync: ({ seratoDir }): SeratoSyncReport => {
+    planSeratoSync: async (seratoDir) => clone(planSerato(seratoDir)),
+    applySeratoSync: async (seratoDir): Promise<SeratoSyncReport> => {
       const plans = planSerato(seratoDir);
       const folders = plans.map((plan) => {
         const names = (kind: SeratoFilePlan["action"]["action"]) =>
@@ -1366,7 +1643,7 @@ export function createMockBackend(): (
         recordSync("serato", plan.serato_dir, `${plan.files.length} crates`);
       return { folders };
     },
-    import_key_bpm: (): KeyBpmImportReport => ({
+    importKeyBpm: async (): Promise<KeyBpmImportReport> => ({
       imports: [
         {
           source: "serato",
@@ -1394,10 +1671,10 @@ export function createMockBackend(): (
         },
       ],
     }),
-    plan_rekordbox_export: ({ path }) => planRekordbox(path),
-    export_rekordbox_xml: ({ path }): RekordboxExportReport => {
+    planRekordboxExport: async (path) => clone(planRekordbox(path)),
+    exportRekordboxXml: async (path): Promise<RekordboxExportReport> => {
       const plan = planRekordbox(path);
-      const report: RekordboxExportReport = {
+      const exportReport: RekordboxExportReport = {
         path: plan.path,
         track_count: plan.track_count,
         playlist_count: plan.playlist_count,
@@ -1410,10 +1687,10 @@ export function createMockBackend(): (
       };
       state.rekordboxExported = rekordboxSignature();
       recordSync("rekordbox", plan.path, `${plan.playlist_count} playlists`);
-      return report;
+      return exportReport;
     },
-    plan_rekordbox_tags: ({ db }) => planTags(db),
-    apply_rekordbox_tags: ({ db }): RekordboxTagReport => {
+    planRekordboxTags: async (db) => clone(planTags(db)),
+    applyRekordboxTags: async (db): Promise<RekordboxTagReport> => {
       const plan = planTags(db);
       state.tagsSynced = rekordboxSignature();
       if (plan.changed)
@@ -1434,8 +1711,8 @@ export function createMockBackend(): (
           : null,
       };
     },
-    plan_traktor_sync: ({ collection }) => planTraktor(collection),
-    apply_traktor_sync: ({ collection }): TraktorSyncReport => {
+    planTraktorSync: async (collection) => clone(planTraktor(collection)),
+    applyTraktorSync: async (collection): Promise<TraktorSyncReport> => {
       const plan = planTraktor(collection);
       state.traktorSynced = rekordboxSignature();
       if (plan.changed)
@@ -1455,26 +1732,9 @@ export function createMockBackend(): (
           : null,
       };
     },
-    plan_tag_mirror: ({ vibe }): CommentChange[] => {
-      const scope =
-        vibe === null ? null : state.vibes.find((v) => v.path === vibe);
-      if (vibe !== null && !scope)
-        fail("not_found", `no vibe named ${String(vibe)}`);
-      return state.tracks
-        .filter(
-          (t) =>
-            t.missing_since === null && (!scope || t.vibes.includes(scope.id)),
-        )
-        .map((t) => ({
-          track_id: t.id,
-          path: t.path,
-          before: t.tags.comment,
-          after: mirroredComment(state, t),
-        }))
-        .filter((change) => change.before !== change.after);
-    },
-    apply_tag_mirror: ({ vibe }): MirrorReport => {
-      const changes = handlers.plan_tag_mirror?.({ vibe }) as CommentChange[];
+    planTagMirror: async (vibe) => clone(planTagMirror(vibe)),
+    applyTagMirror: async (vibe): Promise<MirrorReport> => {
+      const changes = planTagMirror(vibe);
       for (const change of changes) {
         const track = find(change.track_id);
         if (!state.snapshots.has(track.id))
@@ -1489,7 +1749,7 @@ export function createMockBackend(): (
         failed: [],
       };
     },
-    restore_comments: (): MirrorReport => {
+    restoreComments: async (): Promise<MirrorReport> => {
       const written: TrackId[] = [];
       for (const [id, comment] of state.snapshots) {
         const track = find(id);
@@ -1499,24 +1759,24 @@ export function createMockBackend(): (
       state.snapshots.clear();
       return { written, unchanged: [], failed: [] };
     },
-    sync_history: ({ limit }) => state.history.slice(0, Number(limit)),
-    sync_backups: ({ limit }): SyncBackup[] =>
+    syncHistory: async (limit) => clone(state.history.slice(0, limit)),
+    syncBackups: async (limit): Promise<SyncBackup[]> =>
       state.history
-        .slice(0, Number(limit))
+        .slice(0, limit)
         .filter((run) => run.backup_path !== null)
         .map((run) => ({
           run_id: run.id,
           size_bytes: run.app === "serato" ? 48_000 : 2_400_000,
           is_restore: run.summary === "restore",
         })),
-    recover_syncs: () => state.interrupted,
-    keep_interrupted_sync: ({ id }) => {
+    recoverSyncs: async () => clone(state.interrupted),
+    keepInterruptedSync: async (id) => {
       state.interrupted = state.interrupted.filter((write) => write.id !== id);
       return null;
     },
-    plan_sync_restore: ({ runId }) => planRestore(Number(runId)),
-    apply_sync_restore: ({ runId }): RestoreReport => {
-      const plan = planRestore(Number(runId));
+    planSyncRestore: async (runId) => clone(planRestore(runId)),
+    applySyncRestore: async (runId): Promise<RestoreReport> => {
+      const plan = planRestore(runId);
       recordSync(plan.app, plan.target, "restore");
       return {
         app: plan.app,
@@ -1527,701 +1787,681 @@ export function createMockBackend(): (
         backup_path: state.history[0]?.backup_path ?? null,
       };
     },
-  };
-
-  const scan = async (args: Args): Promise<ScanReport> => {
-    const total = state.tracks.length;
-    send<ScanProgress>(args.onProgress, { phase: "walking", found: total });
-    send<ScanProgress>(args.onProgress, {
-      phase: "processing",
-      done: total,
-      total,
-    });
-    send<ScanProgress>(args.onProgress, {
-      phase: "saving",
-      done: total,
-      total,
-    });
-    await sleep(20);
-    return {
+    playerLoad: async (_trackId, autoplay) => {
+      mockPlayer = {
+        ...mockPlayer,
+        playing: autoplay,
+        position_sec: 0,
+        duration_sec: 210,
+        ended: false,
+        error: null,
+      };
+      return { ...mockPlayer };
+    },
+    playerPlay: async () => {
+      mockPlayer = { ...mockPlayer, playing: true, ended: false };
+      return { ...mockPlayer };
+    },
+    playerPause: async () => {
+      mockPlayer = { ...mockPlayer, playing: false };
+      return { ...mockPlayer };
+    },
+    playerSeek: async (seconds) => {
+      mockPlayer = {
+        ...mockPlayer,
+        position_sec: Math.max(0, seconds),
+        ended: false,
+      };
+      return { ...mockPlayer };
+    },
+    playerSetVolume: async (volume) => {
+      mockPlayer = { ...mockPlayer, volume };
+      return { ...mockPlayer };
+    },
+    playerState: async () => ({ ...mockPlayer }),
+    // Visualizers need the desktop app: Rust draws them.
+    nativeVisualizers: async () => [],
+    showNativeVisualizer: async () => undefined,
+    prepareNativeVisualizer: async () => undefined,
+    moveNativeVisualizer: async () => undefined,
+    hideNativeVisualizer: async () => undefined,
+    nextNativeLook: async () => undefined,
+    setNativeBeats: async () => undefined,
+    setNativeTrack: async () => undefined,
+    setNativeHdr: async () => undefined,
+    setNativeCoverTint: async () => undefined,
+    mediaSubscribe: async () => undefined,
+    setKeepDisplayAwake: async () => undefined,
+    audioOutputDevices: async () => ({
+      devices: [
+        { id: "coreaudio:speakers", name: "MacBook Pro Speakers" },
+        { id: "coreaudio:ddj", name: "DDJ-FLX4" },
+      ],
+      default_id: "coreaudio:speakers",
+      selected: mockOutputDevice ? { ...mockOutputDevice } : null,
+    }),
+    setAudioOutputDevice: async (device) => {
+      mockOutputDevice = device ? { ...device } : null;
+      return {
+        devices: [
+          { id: "coreaudio:speakers", name: "MacBook Pro Speakers" },
+          { id: "coreaudio:ddj", name: "DDJ-FLX4" },
+        ],
+        default_id: "coreaudio:speakers",
+        selected: mockOutputDevice ? { ...mockOutputDevice } : null,
+      };
+    },
+    doublePrepare: async (req) => {
+      if (req.track_a === req.track_b) {
+        fail(
+          "invalid_pair",
+          "Choose two different tracks for Deck A and Deck B.",
+        );
+      }
+      const trackA = find(req.track_a);
+      const trackB = find(req.track_b);
+      const bpmA = trackA.key_bpm.bpm ?? 174;
+      const bpmB = trackB.key_bpm.bpm ?? 172;
+      let octaveFactor = 1;
+      if (Math.abs(bpmA / (bpmB * 2) - 1) < Math.abs(bpmA / bpmB - 1)) {
+        octaveFactor = 2;
+      } else if (
+        Math.abs(bpmA / (bpmB * 0.5) - 1) < Math.abs(bpmA / bpmB - 1)
+      ) {
+        octaveFactor = 0.5;
+      }
+      const foldedB = bpmB * octaveFactor;
+      const stretchPct = (bpmA / foldedB - 1) * 100;
+      const barA = (4 * 60) / bpmA;
+      const barB = (4 * 60) / foldedB;
+      const preBars = req.pre_roll_bars || 16;
+      const postBars = req.post_drop_bars || 32;
+      const dropTimelineSec = preBars * barA;
+      const timelineDurationSec = (preBars + postBars) * barA;
+      const anchorsA = [
+        {
+          id: "drop-1",
+          label: "Drop 1",
+          kind: "drop" as const,
+          position_sec: 44.1,
+          snapped_sec: 44.1,
+          color: null,
+        },
+        {
+          id: "drop-2",
+          label: "Drop 2",
+          kind: "drop" as const,
+          position_sec: 132.4,
+          snapped_sec: 132.4,
+          color: null,
+        },
+        {
+          id: "cue-1",
+          label: "Cue 1: Double In",
+          kind: "serato_cue" as const,
+          position_sec: 22.05,
+          snapped_sec: 22.05,
+          color: "#38bdf8",
+        },
+      ];
+      const anchorsB = [
+        {
+          id: "drop-1",
+          label: "Drop 1",
+          kind: "drop" as const,
+          position_sec: 44.6,
+          snapped_sec: 44.6,
+          color: null,
+        },
+        {
+          id: "cue-1",
+          label: "Cue 1: Main Hook",
+          kind: "serato_cue" as const,
+          position_sec: 66.9,
+          snapped_sec: 66.9,
+          color: "#f472b6",
+        },
+      ];
+      const selA =
+        anchorsA.find((a) => a.id === req.anchor_a_id) ?? anchorsA[0];
+      const selB =
+        anchorsB.find((a) => a.id === req.anchor_b_id) ?? anchorsB[0];
+      const autoMicro = -3.5;
+      const nudge = req.nudge_ms ?? autoMicro;
+      const startSec = Math.max(
+        0,
+        dropTimelineSec - Math.min(8, preBars) * barA,
+      );
+      const camA = trackA.key_bpm.key?.camelot ?? null;
+      const camB = trackB.key_bpm.key?.camelot ?? null;
+      const sameKey = camA !== null && camA === camB;
+      mockDoubleState = {
+        active: true,
+        playing: req.autoplay,
+        position_sec: startSec,
+        duration_sec: timelineDurationSec,
+        drop_sec: dropTimelineSec,
+        ended: false,
+        transition: req.transition,
+        bass_owner: req.bass_owner,
+        solo: null,
+        nudge_ms: nudge,
+        bar_offset_b: req.bar_offset_b,
+        error: null,
+      };
+      return clone({
+        plan: {
+          deck_a: {
+            track_id: trackA.id,
+            bpm: bpmA,
+            duration_sec: (trackA.properties.duration_ms ?? 210_000) / 1000,
+            anchors: anchorsA,
+            selected_anchor_id: selA.id,
+            anchor_sec: selA.snapped_sec,
+            window_start_sec: selA.snapped_sec - preBars * barA,
+            window_end_sec: selA.snapped_sec + postBars * barA,
+            bar_sec: barA,
+            drop_lufs: -9.4,
+            trim_db: -2.6,
+            has_music_map: true,
+            beats_estimated: false,
+            sections: [
+              { start_sec: 0, end_sec: 22.05, kind: "intro", energy: 0.3 },
+              {
+                start_sec: 22.05,
+                end_sec: 44.1,
+                kind: "buildup",
+                energy: 0.65,
+              },
+              { start_sec: 44.1, end_sec: 110.3, kind: "drop", energy: 0.98 },
+              {
+                start_sec: 110.3,
+                end_sec: 210,
+                kind: "breakdown",
+                energy: 0.45,
+              },
+            ],
+          },
+          deck_b: {
+            track_id: trackB.id,
+            bpm: bpmB,
+            duration_sec: (trackB.properties.duration_ms ?? 210_000) / 1000,
+            anchors: anchorsB,
+            selected_anchor_id: selB.id,
+            anchor_sec: selB.snapped_sec,
+            window_start_sec: selB.snapped_sec - preBars * barB,
+            window_end_sec: selB.snapped_sec + postBars * barB,
+            bar_sec: barB,
+            drop_lufs: -10.8,
+            trim_db: -1.2,
+            has_music_map: false,
+            beats_estimated: false,
+            sections: [
+              { start_sec: 0, end_sec: 22.3, kind: "intro", energy: 0.25 },
+              {
+                start_sec: 22.3,
+                end_sec: 44.6,
+                kind: "buildup",
+                energy: 0.6,
+              },
+              { start_sec: 44.6, end_sec: 112.0, kind: "drop", energy: 0.95 },
+              {
+                start_sec: 112.0,
+                end_sec: 210,
+                kind: "outro",
+                energy: 0.35,
+              },
+            ],
+          },
+          compatibility: {
+            bpm_a: bpmA,
+            bpm_b: bpmB,
+            folded_bpm_b: foldedB,
+            octave_factor: octaveFactor,
+            stretch_pct: stretchPct,
+            stretch_warning: Math.abs(stretchPct) > 6,
+            harmonic:
+              camA && camB
+                ? sameKey || camA.slice(0, -1) === camB.slice(0, -1)
+                : null,
+            same_key: sameKey,
+            camelot_a: camA,
+            camelot_b: camB,
+            vocal_clash_bars: 0,
+            vocal_clash_spans: [],
+            grid_review_a: trackA.key_bpm.bpm_review,
+            grid_review_b: trackB.key_bpm.bpm_review,
+            variable_tempo_a: false,
+            variable_tempo_b: false,
+            score: 88,
+          },
+          pre_roll_bars: preBars,
+          post_drop_bars: postBars,
+          bar_duration_sec: barA,
+          drop_timeline_sec: dropTimelineSec,
+          timeline_duration_sec: timelineDurationSec,
+          auto_micro_offset_ms: autoMicro,
+          nudge_ms: nudge,
+          bar_offset_b: req.bar_offset_b,
+          transition: req.transition,
+          bass_owner: req.bass_owner,
+          stretch_mode: req.stretch_mode,
+        },
+        state: { ...mockDoubleState },
+      });
+    },
+    doubleSetControls: async (c) => {
+      mockDoubleState = {
+        ...mockDoubleState,
+        transition: c.transition,
+        bass_owner: c.bass_owner,
+        solo: c.solo,
+        nudge_ms: c.nudge_ms,
+        bar_offset_b: c.bar_offset_b,
+      };
+      return clone(mockDoubleState);
+    },
+    doublePlay: async () => {
+      mockDoubleState = { ...mockDoubleState, playing: true, ended: false };
+      return clone(mockDoubleState);
+    },
+    doublePause: async () => {
+      mockDoubleState = { ...mockDoubleState, playing: false };
+      return clone(mockDoubleState);
+    },
+    doubleSeek: async (seconds) => {
+      mockDoubleState = {
+        ...mockDoubleState,
+        position_sec: Math.max(0, seconds),
+        ended: false,
+      };
+      return clone(mockDoubleState);
+    },
+    doubleStop: async () => {
+      mockDoubleState = {
+        ...mockDoubleState,
+        active: false,
+        playing: false,
+        position_sec: 0,
+      };
+      return clone(mockDoubleState);
+    },
+    doubleState: async () => clone(mockDoubleState),
+    analyzeTrackBeats: async () => ({
+      bpm: 128,
+      beats: Array.from({ length: 64 }, (_, i) => i * (60 / 128)),
+      downbeats: Array.from({ length: 16 }, (_, i) => i * 4 * (60 / 128)),
+      phrase_boundaries: [0, 15, 30, 45],
+      sections: [
+        { start_sec: 0, end_sec: 15, kind: "intro", energy: 0.25 },
+        { start_sec: 15, end_sec: 30, kind: "buildup", energy: 0.6 },
+        { start_sec: 30, end_sec: 45, kind: "drop", energy: 0.95 },
+        { start_sec: 45, end_sec: 210, kind: "breakdown", energy: 0.45 },
+      ],
+      duration_sec: 210,
+      model_used: "beat_this_small",
+      grid_review: null,
+    }),
+    importPaths: async () => ({
       added: 0,
-      updated: args.refresh === true ? total : 0,
-      unchanged: args.refresh === true ? 0 : total,
-      missing: state.tracks.filter((t) => t.missing_since !== null).length,
+      updated: 0,
+      unchanged: 0,
+      missing: 0,
       deferred: 0,
       cancelled: false,
       failed: [],
       unavailable_roots: [],
       import: {
-        checked: total,
+        checked: 0,
         with_findings: 0,
         with_problems: 0,
         failed: [],
-        elapsed_ms: 30,
+        elapsed_ms: 0,
       },
-      elapsed_ms: 420,
-    };
-  };
-
-  const audit = async (args: Args): Promise<AuditReport> => {
-    if (state.auditRunning) fail("busy", "an audit is already running");
-    state.auditRunning = true;
-    state.cancelAudit = false;
-    try {
-      const ids =
-        (args.trackIds as TrackId[] | null) ??
-        state.tracks.filter((t) => t.quality === null).map((t) => t.id);
-      const rand = seeded(ids.length + 17);
-      const verdicts: QualityVerdict[] = [];
-      const flagged: TrackId[] = [];
-      for (const [index, id] of ids.entries()) {
-        if (state.cancelAudit) break;
-        await sleep(8);
-        const track = find(id);
-        const roll = rand();
-        const verdict: QualityVerdict =
-          roll < 0.1 ? "suspect" : roll < 0.2 ? "warning" : "pass";
-        const cutoff =
-          verdict === "suspect"
-            ? 16_000
-            : verdict === "warning"
-              ? 19_000
-              : 22_000;
-        track.quality = {
-          ...report(verdict, cutoff, rand),
-          review: track.quality?.review ?? "unreviewed",
-        };
-        verdicts.push(verdict);
-        if (verdict !== "pass") flagged.push(track.id);
-        send<AuditProgress>(args.onProgress, {
-          done: index + 1,
-          total: ids.length,
-          track_id: track.id,
-          verdict,
+      elapsed_ms: 5,
+    }),
+    checkPaths: async (
+      paths,
+      onProgress?: (progress: CheckProgress) => void,
+    ): Promise<CheckReport> => {
+      if (checkRunning) fail("busy", "a quality check is already running");
+      checkRunning = true;
+      checkCancel = false;
+      checkItems = [];
+      try {
+        const failures: CheckFailure[] = [];
+        const verdicts: QualityVerdict[] = [];
+        const rand = seeded(paths.length * 31 + 7);
+        onProgress?.({
+          phase: "discovering",
+          done: 0,
+          total: paths.length,
+          current: paths[0] ?? null,
+          item: null,
         });
+        let nextId = 1;
+        for (const [index, path] of paths.entries()) {
+          if (checkCancel) break;
+          await sleep(4);
+          const lower = path.toLowerCase();
+          if (lower.endsWith(".rar")) {
+            failures.push({
+              path,
+              reason:
+                "Extract RAR archives first; Overtone checks audio files, folders, ZIP, and 7z archives.",
+            });
+            continue;
+          }
+          const archive = lower.endsWith(".zip") || lower.endsWith(".7z");
+          const base = path.split("/").filter(Boolean).at(-1) ?? path;
+          const archiveEntry = archive ? "Track 01.flac" : null;
+          const displayPath = archiveEntry ? `${base} › ${archiveEntry}` : base;
+          const ext = (archiveEntry ?? base).split(".").pop()?.toLowerCase();
+          const format: AudioFormat =
+            ext === "mp3" ||
+            ext === "wav" ||
+            ext === "aiff" ||
+            ext === "flac" ||
+            ext === "alac" ||
+            ext === "aac" ||
+            ext === "opus"
+              ? ext
+              : ext === "ogg"
+                ? "vorbis"
+                : "flac";
+          const roll = rand();
+          const verdict: QualityVerdict =
+            roll < 0.2 ? "suspect" : roll < 0.35 ? "warning" : "pass";
+          const cutoff =
+            verdict === "suspect"
+              ? 16_000
+              : verdict === "warning"
+                ? 19_000
+                : 21_950;
+          const item: CheckedFile = {
+            id: nextId++,
+            display_path: displayPath,
+            source_path: path,
+            archive_entry: archiveEntry,
+            format,
+            duration_ms: 210_000,
+            sample_rate_hz: 44_100,
+            channels: 2,
+            bits_per_sample: format === "mp3" ? null : 16,
+            bitrate_kbps: format === "mp3" ? 320 : null,
+            file_size: format === "mp3" ? 8_400_000 : 32_000_000,
+            report: report(verdict, cutoff, rand),
+            decoded_with_ffmpeg: false,
+          };
+          checkItems.push(item);
+          verdicts.push(verdict);
+          onProgress?.({
+            phase: "analyzing",
+            done: index + 1,
+            total: paths.length,
+            current: item.display_path,
+            item: clone(item),
+          });
+        }
+        const analyzed = checkItems.length;
+        const skipped = Math.max(0, paths.length - analyzed - failures.length);
+        return clone({
+          items: checkItems,
+          failures,
+          verdicts: countVerdicts(verdicts),
+          analyzed,
+          skipped,
+          cancelled: checkCancel && skipped > 0,
+          analyzer_version: ANALYZER_VERSION,
+          elapsed_ms: analyzed * 4,
+          decoded_with_ffmpeg: 0,
+          ffmpeg_available: true,
+        });
+      } finally {
+        checkRunning = false;
       }
-      const cancelled = verdicts.length < ids.length;
-      return {
-        analyzed: verdicts.length,
-        skipped: ids.length - verdicts.length,
-        cancelled,
-        verdicts: countVerdicts(verdicts),
-        flagged,
-        analyzer_version: ANALYZER_VERSION,
-        elapsed_ms: verdicts.length * 8,
-        decoded_with_ffmpeg: 0,
-        ffmpeg_available: true,
-      };
-    } finally {
-      state.auditRunning = false;
-    }
-  };
-
-  const metadata = createMetadataMock({
-    tracks: () => state.tracks,
-    vibes: () => state.vibes,
-    find,
-    fail,
-    sleep,
-    send,
-    now: () => NOW,
-    jobs: {
-      running: () => state.auditRunning,
-      start: () => {
-        state.auditRunning = true;
-        state.cancelAudit = false;
-      },
-      stop: () => {
-        state.auditRunning = false;
-      },
-      cancelled: () => state.cancelAudit,
     },
-  });
-
-  let mockOutputDevice: { id: string; name: string } | null = null;
-  let mockDoubleState = {
-    active: false,
-    playing: false,
-    position_sec: 0,
-    duration_sec: 0,
-    drop_sec: 0,
-    ended: false,
-    transition: defaultTransitionConfig("double_drop"),
-    bass_owner: "a" as "a" | "b",
-    solo: null as "a" | "b" | null,
-    nudge_ms: 0,
-    bar_offset_b: 0,
-    error: null as string | null,
-  };
-
-  return async (cmd, args = {}) => {
-    const job = metadata.async[cmd];
-    if (job) return structuredClone(await job(args));
-    switch (cmd) {
-      case "scan_library":
-        return scan(args);
-      case "audit_tracks":
-        return audit(args);
-      case "cancel_audit":
-        state.cancelAudit = true;
-        return null;
-      case "plugin:dialog|open":
-        // A pretend USB stick, so folder pickers work in the browser.
-        return "/Volumes/USB/Set";
-      case "player_load":
-        return {
-          playing: Boolean(args.autoplay),
-          position_sec: 0,
-          duration_sec: 210,
-          volume: 0.8,
-          ended: false,
-          error: null,
-        };
-      case "player_play":
-        return {
-          playing: true,
-          position_sec: 0,
-          duration_sec: 210,
-          volume: 0.8,
-          ended: false,
-          error: null,
-        };
-      case "player_pause":
-      case "player_state":
-        return {
-          playing: false,
-          position_sec: 0,
-          duration_sec: 210,
-          volume: 0.8,
-          ended: false,
-          error: null,
-        };
-      case "player_seek":
-        return {
-          playing: true,
-          position_sec: Number(args.seconds ?? 0),
-          duration_sec: 210,
-          volume: 0.8,
-          ended: false,
-          error: null,
-        };
-      case "player_set_volume":
-        return {
-          playing: true,
-          position_sec: 0,
-          duration_sec: 210,
-          volume: Number(args.volume ?? 0.8),
-          ended: false,
-          error: null,
-        };
-      // Visualizers need the desktop app: Rust draws them.
-      case "native_visualizers":
-        return [];
-      case "show_native_visualizer":
-      case "prepare_native_visualizer":
-      case "move_native_visualizer":
-      case "hide_native_visualizer":
-      case "next_native_look":
-      case "set_native_beats":
-      case "set_native_track":
-      case "set_native_hdr":
-      case "set_native_cover_tint":
-      case "media_subscribe":
-      case "set_keep_display_awake":
-        return null;
-      case "audio_output_devices":
-      case "set_audio_output_device":
-        if (cmd === "set_audio_output_device") {
-          mockOutputDevice = (args.device as typeof mockOutputDevice) ?? null;
-        }
-        return {
-          devices: [
-            { id: "coreaudio:speakers", name: "MacBook Pro Speakers" },
-            { id: "coreaudio:ddj", name: "DDJ-FLX4" },
-          ],
-          default_id: "coreaudio:speakers",
-          selected: mockOutputDevice,
-        };
-      case "double_prepare": {
-        const req = args.request as {
-          track_a: TrackId;
-          track_b: TrackId;
-          anchor_a_id: string | null;
-          anchor_b_id: string | null;
-          pre_roll_bars: number;
-          post_drop_bars: number;
-          transition: DoubleTransitionConfig;
-          bass_owner: "a" | "b";
-          stretch_mode: "master_tempo" | "repitch";
-          bar_offset_b: number;
-          nudge_ms: number | null;
-          autoplay: boolean;
-        };
-        if (req.track_a === req.track_b) {
-          fail(
-            "invalid_pair",
-            "Choose two different tracks for Deck A and Deck B.",
-          );
-        }
-        const trackA = find(req.track_a);
-        const trackB = find(req.track_b);
-        const bpmA = trackA.key_bpm.bpm ?? 174;
-        const bpmB = trackB.key_bpm.bpm ?? 172;
-        let octaveFactor = 1;
-        if (Math.abs(bpmA / (bpmB * 2) - 1) < Math.abs(bpmA / bpmB - 1)) {
-          octaveFactor = 2;
-        } else if (
-          Math.abs(bpmA / (bpmB * 0.5) - 1) < Math.abs(bpmA / bpmB - 1)
-        ) {
-          octaveFactor = 0.5;
-        }
-        const foldedB = bpmB * octaveFactor;
-        const stretchPct = (bpmA / foldedB - 1) * 100;
-        const barA = (4 * 60) / bpmA;
-        const barB = (4 * 60) / foldedB;
-        const preBars = req.pre_roll_bars || 16;
-        const postBars = req.post_drop_bars || 32;
-        const dropTimelineSec = preBars * barA;
-        const timelineDurationSec = (preBars + postBars) * barA;
-        const anchorsA = [
-          {
-            id: "drop-1",
-            label: "Drop 1",
-            kind: "drop",
-            position_sec: 44.1,
-            snapped_sec: 44.1,
-            color: null,
-          },
-          {
-            id: "drop-2",
-            label: "Drop 2",
-            kind: "drop",
-            position_sec: 132.4,
-            snapped_sec: 132.4,
-            color: null,
-          },
-          {
-            id: "cue-1",
-            label: "Cue 1: Double In",
-            kind: "serato_cue",
-            position_sec: 22.05,
-            snapped_sec: 22.05,
-            color: "#38bdf8",
-          },
-        ];
-        const anchorsB = [
-          {
-            id: "drop-1",
-            label: "Drop 1",
-            kind: "drop",
-            position_sec: 44.6,
-            snapped_sec: 44.6,
-            color: null,
-          },
-          {
-            id: "cue-1",
-            label: "Cue 1: Main Hook",
-            kind: "serato_cue",
-            position_sec: 66.9,
-            snapped_sec: 66.9,
-            color: "#f472b6",
-          },
-        ];
-        const selA =
-          anchorsA.find((a) => a.id === req.anchor_a_id) ?? anchorsA[0];
-        const selB =
-          anchorsB.find((a) => a.id === req.anchor_b_id) ?? anchorsB[0];
-        const autoMicro = -3.5;
-        const nudge = req.nudge_ms ?? autoMicro;
-        const startSec = Math.max(
-          0,
-          dropTimelineSec - Math.min(8, preBars) * barA,
-        );
-        const camA = trackA.key_bpm.key?.camelot ?? null;
-        const camB = trackB.key_bpm.key?.camelot ?? null;
-        const sameKey = camA !== null && camA === camB;
-        mockDoubleState = {
-          active: true,
-          playing: req.autoplay,
-          position_sec: startSec,
-          duration_sec: timelineDurationSec,
-          drop_sec: dropTimelineSec,
-          ended: false,
-          transition: req.transition,
-          bass_owner: req.bass_owner,
-          solo: null,
-          nudge_ms: nudge,
-          bar_offset_b: req.bar_offset_b,
-          error: null,
-        };
-        return {
-          plan: {
-            deck_a: {
-              track_id: trackA.id,
-              bpm: bpmA,
-              duration_sec: (trackA.properties.duration_ms ?? 210_000) / 1000,
-              anchors: anchorsA,
-              selected_anchor_id: selA.id,
-              anchor_sec: selA.snapped_sec,
-              window_start_sec: selA.snapped_sec - preBars * barA,
-              window_end_sec: selA.snapped_sec + postBars * barA,
-              bar_sec: barA,
-              drop_lufs: -9.4,
-              trim_db: -2.6,
-              has_music_map: true,
-              beats_estimated: false,
-              sections: [
-                { start_sec: 0, end_sec: 22.05, kind: "intro", energy: 0.3 },
-                {
-                  start_sec: 22.05,
-                  end_sec: 44.1,
-                  kind: "buildup",
-                  energy: 0.65,
-                },
-                { start_sec: 44.1, end_sec: 110.3, kind: "drop", energy: 0.98 },
-                {
-                  start_sec: 110.3,
-                  end_sec: 210,
-                  kind: "breakdown",
-                  energy: 0.45,
-                },
-              ],
-            },
-            deck_b: {
-              track_id: trackB.id,
-              bpm: bpmB,
-              duration_sec: (trackB.properties.duration_ms ?? 210_000) / 1000,
-              anchors: anchorsB,
-              selected_anchor_id: selB.id,
-              anchor_sec: selB.snapped_sec,
-              window_start_sec: selB.snapped_sec - preBars * barB,
-              window_end_sec: selB.snapped_sec + postBars * barB,
-              bar_sec: barB,
-              drop_lufs: -10.8,
-              trim_db: -1.2,
-              has_music_map: false,
-              beats_estimated: false,
-              sections: [
-                { start_sec: 0, end_sec: 22.3, kind: "intro", energy: 0.25 },
-                {
-                  start_sec: 22.3,
-                  end_sec: 44.6,
-                  kind: "buildup",
-                  energy: 0.6,
-                },
-                { start_sec: 44.6, end_sec: 112.0, kind: "drop", energy: 0.95 },
-                {
-                  start_sec: 112.0,
-                  end_sec: 210,
-                  kind: "outro",
-                  energy: 0.35,
-                },
-              ],
-            },
-            compatibility: {
-              bpm_a: bpmA,
-              bpm_b: bpmB,
-              folded_bpm_b: foldedB,
-              octave_factor: octaveFactor,
-              stretch_pct: stretchPct,
-              stretch_warning: Math.abs(stretchPct) > 6,
-              harmonic:
-                camA && camB
-                  ? sameKey || camA.slice(0, -1) === camB.slice(0, -1)
-                  : null,
-              same_key: sameKey,
-              camelot_a: camA,
-              camelot_b: camB,
-              vocal_clash_bars: 0,
-              vocal_clash_spans: [],
-              grid_review_a: trackA.key_bpm.bpm_review,
-              grid_review_b: trackB.key_bpm.bpm_review,
-              variable_tempo_a: false,
-              variable_tempo_b: false,
-              score: 88,
-            },
-            pre_roll_bars: preBars,
-            post_drop_bars: postBars,
-            bar_duration_sec: barA,
-            drop_timeline_sec: dropTimelineSec,
-            timeline_duration_sec: timelineDurationSec,
-            auto_micro_offset_ms: autoMicro,
-            nudge_ms: nudge,
-            bar_offset_b: req.bar_offset_b,
-            transition: req.transition,
-            bass_owner: req.bass_owner,
-            stretch_mode: req.stretch_mode,
-          },
-          state: { ...mockDoubleState },
-        };
-      }
-      case "double_set_controls": {
-        const c = args.controls as {
-          transition: DoubleTransitionConfig;
-          bass_owner: "a" | "b";
-          solo: "a" | "b" | null;
-          nudge_ms: number;
-          bar_offset_b: number;
-        };
-        mockDoubleState = {
-          ...mockDoubleState,
-          transition: c.transition,
-          bass_owner: c.bass_owner,
-          solo: c.solo,
-          nudge_ms: c.nudge_ms,
-          bar_offset_b: c.bar_offset_b,
-        };
-        return { ...mockDoubleState };
-      }
-      case "double_play":
-        mockDoubleState = { ...mockDoubleState, playing: true, ended: false };
-        return { ...mockDoubleState };
-      case "double_pause":
-        mockDoubleState = { ...mockDoubleState, playing: false };
-        return { ...mockDoubleState };
-      case "double_seek":
-        mockDoubleState = {
-          ...mockDoubleState,
-          position_sec: Math.max(0, Number(args.seconds ?? 0)),
-          ended: false,
-        };
-        return { ...mockDoubleState };
-      case "double_stop":
-        mockDoubleState = {
-          ...mockDoubleState,
-          active: false,
-          playing: false,
-          position_sec: 0,
-        };
-        return { ...mockDoubleState };
-      case "double_state":
-        return { ...mockDoubleState };
-      case "analyze_track_beats":
-        return {
-          bpm: 128,
-          beats: Array.from({ length: 64 }, (_, i) => i * (60 / 128)),
-          downbeats: Array.from({ length: 16 }, (_, i) => i * 4 * (60 / 128)),
-          phrase_boundaries: [0, 15, 30, 45],
-          sections: [
-            { start_sec: 0, end_sec: 15, kind: "intro", energy: 0.25 },
-            { start_sec: 15, end_sec: 30, kind: "buildup", energy: 0.6 },
-            { start_sec: 30, end_sec: 45, kind: "drop", energy: 0.95 },
-            { start_sec: 45, end_sec: 210, kind: "breakdown", energy: 0.45 },
-          ],
-          duration_sec: 210,
-          model_used: "beat_this_small",
-          grid_review: null,
-        };
-      case "import_paths":
-        return {
-          added: 0,
-          updated: 0,
-          unchanged: 0,
-          missing: 0,
-          deferred: 0,
-          cancelled: false,
-          failed: [],
-          unavailable_roots: [],
-          import: {
-            checked: 0,
-            with_findings: 0,
-            with_problems: 0,
-            failed: [],
-            elapsed_ms: 0,
-          },
-          elapsed_ms: 5,
-        };
-      case "companion_start_server":
-        companion.running = true;
-        return companionServer();
-      case "companion_stop_server":
-        companion.running = false;
-        return companionServer();
-      case "companion_server_status":
-        return companionServer();
-      case "companion_create_pairing":
-        companion.running = true;
-        return {
-          protocol_version: 1,
-          host_id: companion.host.host_id,
-          host_name: companion.host.name,
-          urls: companionServer().urls,
-          code: "123456",
-          expires_at: Date.now() + 300_000,
-        };
-      case "companion_revoke_device":
-        return true;
-      case "companion_status":
-        return {
-          hosts: companion.paired
-            ? [
-                {
-                  host: companion.host,
-                  pending_ops: 2,
-                  cache_bytes: 734_003_200,
-                  pinned_vibes: companion.pins,
-                  rejected_ops: companion.rejected,
-                },
-              ]
-            : [],
-        };
-      case "companion_pair":
-        companion.paired = true;
-        companion.host.base_url = (args.baseUrls as string[])[0];
-        return companionSync(state.tracks.length, state.vibes.length);
-      case "companion_sync":
-        companion.host.last_synced_at = Date.now();
-        return companionSync(state.tracks.length, state.vibes.length);
-      case "mirror_status":
-        return mirrorStatus();
-      case "mirror_pair":
-        mirror.paired = true;
-        companion.running = false;
-        mirror.root = String(args.root);
-        return mirrorStatus()[0];
-      case "mirror_set_scope":
-        mirror.root = String(args.root);
-        mirror.all = args.allTracks === true;
-        mirror.vibes = args.vibeSlugs as string[];
-        return mirrorStatus()[0];
-      case "mirror_preview":
-        return {
-          plan: {
-            link: [[1, 11, "h"]],
-            moved: [[2, 14, "h3"]],
-            download: [
+    cancelCheck: async () => {
+      checkCancel = true;
+    },
+    clearCheck: async () => {
+      checkItems = [];
+      checkCancel = false;
+    },
+    checkRenderSpectrogram: async (itemId, log): Promise<SpectrogramImage> => {
+      const item = findCheckItem(itemId);
+      const axis = log ? "log" : "lin";
+      return clone({
+        path: `mock://spectrogram/check-${item.id}-${axis}?cutoff=${Math.round(item.report.cutoff_hz ?? 22_050)}`,
+        report: item.report,
+        log_frequency: log,
+      });
+    },
+    checkForensics: async (itemId): Promise<TrackForensics> => {
+      const item = findCheckItem(itemId);
+      return clone(
+        buildForensics(
+          item.sample_rate_hz ?? 44_100,
+          item.duration_ms,
+          item.format,
+          item.bitrate_kbps,
+          item.report,
+        ),
+      );
+    },
+    checkWaveform: async (itemId) => {
+      const item = findCheckItem(itemId);
+      return clone(waveformFor(item.id + 10_000));
+    },
+    checkPlay: async (itemId, autoplay) => {
+      const item = findCheckItem(itemId);
+      mockPlayer = {
+        ...mockPlayer,
+        playing: autoplay,
+        position_sec: 0,
+        duration_sec: (item.duration_ms ?? 210_000) / 1000,
+        ended: false,
+        error: null,
+      };
+      return { ...mockPlayer };
+    },
+    checkRevealFile: async (itemId) => {
+      findCheckItem(itemId);
+    },
+    companionStartServer: async () => {
+      companion.running = true;
+      return clone(companionServer());
+    },
+    companionStopServer: async () => {
+      companion.running = false;
+      return clone(companionServer());
+    },
+    companionServerStatus: async () => clone(companionServer()),
+    companionCreatePairing: async () => {
+      companion.running = true;
+      return {
+        protocol_version: 1,
+        host_id: companion.host.host_id,
+        host_name: companion.host.name,
+        urls: companionServer().urls,
+        code: "123456",
+        expires_at: Date.now() + 300_000,
+      };
+    },
+    companionRevokeDevice: async () => true,
+    companionStatus: async () =>
+      clone({
+        hosts: companion.paired
+          ? [
               {
-                remote_track_id: 12,
-                file_name: "New tune.flac",
-                file_size: 38_000_000,
-                audio_hash: "h2",
+                host: companion.host,
+                pending_ops: 2,
+                cache_bytes: 734_003_200,
+                pinned_vibes: companion.pins,
+                rejected_ops: companion.rejected,
               },
-            ],
-            superseded: [],
-            replaced: [],
-            gone: [],
-            back: [],
-            unmatched: [
-              {
-                remote_track_id: 13,
-                file_name: "Twice on this Mac.flac",
-                reason:
-                  "Several tracks on this Mac have this audio, so none was picked. Remove the duplicates, then mirror again.",
-              },
-            ],
-            already: 18,
-            missing_vibes: mirror.vibes.filter(
-              (slug) => !["dubs", "rollers"].includes(slug),
-            ),
-          },
-          download_bytes: 38_000_000,
-          free_bytes: 120_000_000_000,
-          fits: true,
-          server_vibes: [
-            { slug: "dubs", path: "Dubs" },
-            { slug: "rollers", path: "Rollers" },
+            ]
+          : [],
+      }),
+    companionPair: async (baseUrls) => {
+      companion.paired = true;
+      companion.host.base_url = baseUrls[0];
+      return clone(companionSync(state.tracks.length, state.vibes.length));
+    },
+    companionSync: async () => {
+      companion.host.last_synced_at = Date.now();
+      return clone(companionSync(state.tracks.length, state.vibes.length));
+    },
+    mirrorStatus: async () => clone(mirrorStatus()),
+    mirrorPair: async (_baseUrls, _code, _deviceName, root) => {
+      mirror.paired = true;
+      companion.running = false;
+      mirror.root = root;
+      return clone(mirrorStatus()[0]);
+    },
+    mirrorSetScope: async (_hostId, root, allTracks, vibeSlugs) => {
+      mirror.root = root;
+      mirror.all = allTracks;
+      mirror.vibes = [...vibeSlugs];
+      return clone(mirrorStatus()[0]);
+    },
+    mirrorPreview: async (): Promise<MirrorPreview> =>
+      clone({
+        plan: {
+          link: [[1, 11, "h"]],
+          moved: [[2, 14, "h3"]],
+          download: [
+            {
+              remote_track_id: 12,
+              file_name: "New tune.flac",
+              file_size: 38_000_000,
+              audio_hash: "h2",
+            },
           ],
-        } satisfies MirrorPreview;
-      case "mirror_run":
-        return {
-          linked: 1,
-          moved: 1,
-          downloaded: 1,
-          superseded: 0,
-          gone: 0,
-          failed: [],
-          out_of_space: false,
-          cancelled: false,
-          stopped: null,
+          superseded: [],
+          replaced: [],
+          gone: [],
+          back: [],
+          unmatched: [
+            {
+              remote_track_id: 13,
+              file_name: "Twice on this Mac.flac",
+              reason:
+                "Several tracks on this Mac have this audio, so none was picked. Remove the duplicates, then mirror again.",
+            },
+          ],
+          already: 18,
           missing_vibes: mirror.vibes.filter(
             (slug) => !["dubs", "rollers"].includes(slug),
           ),
-          bytes_downloaded: 38_000_000,
-          edits_sent: 3,
-          edits_rejected: 0,
-        } satisfies ServerMirrorReport;
-      case "mirror_cancel":
-        return null;
-      case "mirror_unlink":
-        mirror.paired = false;
-        return null;
-      case "mirror_reconnect":
-        companion.host.base_url = (args.baseUrls as string[])[0];
-        return mirrorStatus()[0];
-      case "companion_dismiss_rejected_op":
-        companion.rejected = companion.rejected.filter(
-          (op) => op.id !== args.id,
-        );
-        return true;
-      case "companion_unpair":
-        companion.paired = false;
-        return true;
-      case "companion_set_address":
-        companion.host.base_url = String(args.baseUrl);
-        return companion.host;
-      case "companion_prepare_track":
-        return null;
-      case "companion_set_prefs":
-        companion.host.audio_quality =
-          args.audioQuality as CompanionAudioQuality;
-        companion.host.cache_limit_mb = Number(args.cacheLimitMb);
-        return companion.host;
-      case "companion_pin_vibe": {
-        const pin = String(args.vibeSlug);
-        companion.pins = companion.pins.filter((p) => p !== pin);
-        if (args.pinned) companion.pins.push(pin);
-        return companion.pins;
-      }
-      case "companion_download_pinned":
-        return {
-          downloaded: 3,
-          failed: 1,
-          cache_bytes: 734_003_200,
-          error: "track 12 not found",
-          maps_fetched: 2,
-        };
-      case "companion_changed_music_maps":
-        return [];
-      case "android_update_check":
-        return {
-          current_version_code: 1000,
-          current_commit_sha: "abcdef1234567",
-          latest: {
-            version_code: 10042,
-            commit_sha: "9876543210fed",
-            built_at: new Date().toISOString(),
-            apk_url:
-              "https://github.com/JacksonFergusonDev/overtone/releases/download/android-10042/overtone-aarch64-10042.apk",
-            apk_sha256: "a".repeat(64),
-            apk_size: 42_000_000,
-          },
-          update_available: true,
-        };
-      case "android_update_download":
-        return {
-          path: "/data/user/0/com.jacksonferguson.overtone/cache/updates/overtone-aarch64.apk",
-          manifest: {
-            version_code: 10042,
-            commit_sha: "9876543210fed",
-            built_at: new Date().toISOString(),
-            apk_url:
-              "https://github.com/JacksonFergusonDev/overtone/releases/download/android-10042/overtone-aarch64-10042.apk",
-            apk_sha256: "a".repeat(64),
-            apk_size: 42_000_000,
-          },
-        };
-      default: {
-        const handler = handlers[cmd] ?? metadata.sync[cmd];
-        if (!handler) fail("internal", `mock backend has no command ${cmd}`);
-        return structuredClone(handler(args));
-      }
-    }
-  };
+        },
+        download_bytes: 38_000_000,
+        free_bytes: 120_000_000_000,
+        fits: true,
+        server_vibes: [
+          { slug: "dubs", path: "Dubs" },
+          { slug: "rollers", path: "Rollers" },
+        ],
+      }),
+    mirrorRun: async (): Promise<ServerMirrorReport> =>
+      clone({
+        linked: 1,
+        moved: 1,
+        downloaded: 1,
+        superseded: 0,
+        gone: 0,
+        failed: [],
+        out_of_space: false,
+        cancelled: false,
+        stopped: null,
+        missing_vibes: mirror.vibes.filter(
+          (slug) => !["dubs", "rollers"].includes(slug),
+        ),
+        bytes_downloaded: 38_000_000,
+        edits_sent: 3,
+        edits_rejected: 0,
+      }),
+    mirrorCancel: async () => undefined,
+    mirrorUnlink: async () => {
+      mirror.paired = false;
+    },
+    mirrorReconnect: async (_hostId, baseUrls) => {
+      companion.host.base_url = baseUrls[0];
+      return clone(mirrorStatus()[0]);
+    },
+    companionDismissRejectedOp: async (id) => {
+      companion.rejected = companion.rejected.filter((op) => op.id !== id);
+      return true;
+    },
+    companionUnpair: async () => {
+      companion.paired = false;
+      return true;
+    },
+    companionSetAddress: async (_hostId, baseUrl) => {
+      companion.host.base_url = baseUrl;
+      return clone(companion.host);
+    },
+    companionPrepareTrack: async () => undefined,
+    companionSetPrefs: async (_hostId, audioQuality, cacheLimitMb) => {
+      companion.host.audio_quality = audioQuality;
+      companion.host.cache_limit_mb = cacheLimitMb;
+      return clone(companion.host);
+    },
+    companionPinVibe: async (_hostId, vibeSlug, pinned) => {
+      companion.pins = companion.pins.filter((p) => p !== vibeSlug);
+      if (pinned) companion.pins.push(vibeSlug);
+      return [...companion.pins];
+    },
+    companionDownloadPinned: async () => ({
+      downloaded: 3,
+      failed: 1,
+      cache_bytes: 734_003_200,
+      error: "track 12 not found",
+      maps_fetched: 2,
+    }),
+    companionChangedMusicMaps: async () => [],
+    androidUpdateCheck: async () => ({
+      current_version_code: 1000,
+      current_commit_sha: "abcdef1234567",
+      latest: {
+        version_code: 10042,
+        commit_sha: "9876543210fed",
+        built_at: new Date().toISOString(),
+        apk_url:
+          "https://github.com/JacksonFergusonDev/overtone/releases/download/android-10042/overtone-aarch64-10042.apk",
+        apk_sha256: "a".repeat(64),
+        apk_size: 42_000_000,
+      },
+      update_available: true,
+    }),
+    androidUpdateDownload: async () => ({
+      path: "/data/user/0/com.jacksonferguson.overtone/cache/updates/overtone-aarch64.apk",
+      manifest: {
+        version_code: 10042,
+        commit_sha: "9876543210fed",
+        built_at: new Date().toISOString(),
+        apk_url:
+          "https://github.com/JacksonFergusonDev/overtone/releases/download/android-10042/overtone-aarch64-10042.apk",
+        apk_sha256: "a".repeat(64),
+        apk_size: 42_000_000,
+      },
+    }),
+  } satisfies Backend;
+
+  return mock;
 }
 
 export function installMockBackend(): void {
-  const handler = createMockBackend();
-  // Window metadata, so `getCurrentWebview()` (Finder drops) works.
+  installMockAssetResolvers();
+  setBackend(createMockBackend());
+  // Window metadata and plugin IPC, so native dialogs and Finder drops work.
   mockWindows("main");
-  mockIPC((cmd, args) => handler(cmd, args as Args | undefined));
+  mockIPC((cmd) => {
+    if (cmd === "plugin:dialog|open") return "/Volumes/USB/Set";
+    if (cmd === "plugin:dialog|save") {
+      return "/Volumes/USB/Overtone Library.overtone-backup";
+    }
+    if (cmd === "menu_state") return null;
+    return null;
+  });
 }

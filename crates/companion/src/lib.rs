@@ -8,6 +8,7 @@
 pub mod catalog;
 pub mod client;
 pub mod maps;
+pub mod outbox;
 pub mod protocol;
 pub mod token;
 
@@ -40,6 +41,16 @@ pub fn ensure_host_id(library: &Library) -> Result<String, LibraryError> {
     let id = Uuid::new_v4().to_string();
     library.set_setting(HOST_ID_SETTING_KEY, &id)?;
     Ok(id)
+}
+
+/// The machine's host name, falling back to `fallback` when unavailable or blank.
+#[cfg(feature = "server")]
+#[must_use]
+pub fn default_host_name(fallback: &str) -> String {
+    sysinfo::System::host_name()
+        .ok()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| fallback.to_owned())
 }
 
 /// Whether `host_id` is a plain name, safe to use as one folder's name. A host
@@ -108,4 +119,15 @@ pub enum CompanionError {
     /// A track that can't be mirrored, in words for the user.
     #[error("{0}")]
     Mirror(String),
+}
+
+#[cfg(all(test, feature = "server"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_host_name_returns_non_empty_name() {
+        let name = default_host_name("Overtone Fallback");
+        assert!(!name.trim().is_empty());
+    }
 }

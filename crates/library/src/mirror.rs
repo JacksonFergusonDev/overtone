@@ -222,7 +222,7 @@ impl Library {
         remote_track_id: i64,
         remote_audio_hash: &str,
     ) -> Result<(), LibraryError> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         tx.execute(
             "UPDATE mirror_tracks SET state = 'superseded' WHERE track_id = ?1",
             [old.0],
@@ -303,7 +303,7 @@ mod tests {
     use crate::tracks::tests::scanned;
 
     fn library() -> (Library, TrackId, TrackId) {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         lib.upsert_companion_host("pi", "Pi", "http://pi", "t")
             .expect("host");
         let mut a = scanned("/m/a.flac");
@@ -365,10 +365,10 @@ mod tests {
 
     #[test]
     fn only_tracks_this_server_could_have_moved_are_candidates() {
-        let (mut lib, a, b) = library();
+        let (lib, a, b) = library();
         lib.upsert_companion_host("other", "Other", "http://other", "t")
             .expect("host");
-        let mut scan = |path: &str| {
+        let scan = |path: &str| {
             let mut track = scanned(path);
             track.audio_hash = Some("same".into());
             lib.upsert_scanned(&track).expect("track").0

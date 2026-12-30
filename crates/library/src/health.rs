@@ -6,7 +6,7 @@ use overtone_model::{
     ImportCheck, LoudnessReport, MetadataSuggestion, SuggestionStatus, Track, TrackId, UnixMillis,
     Vibe, VibeId,
 };
-use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use ts_rs::TS;
 
@@ -150,57 +150,53 @@ pub struct HealthIntegrity {
 
 impl Library {
     pub fn health_evidence(&self, import_version: u32) -> Result<HealthEvidence, LibraryError> {
-        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Deferred)?;
-        let mut statement = tx.prepare(
-            "SELECT track_id, file_modified_at, clean, edge_only, error_count, errors, \
-             ffmpeg_version FROM integrity_checks",
-        )?;
-        let integrity = statement
-            .query_map([], |row| {
-                Ok((
-                    TrackId(row.get(0)?),
-                    HealthIntegrity {
-                        file_modified_at: row.get(1)?,
-                        clean: row.get(2)?,
-                        edge_only: row.get(3)?,
-                        error_count: row.get(4)?,
-                        diagnostics: row.get(5)?,
-                        ffmpeg_version: row.get(6)?,
-                    },
-                ))
-            })?
-            .collect::<Result<_, _>>()?;
-        drop(statement);
-        let mut statement = tx.prepare("SELECT track_id FROM companion_tracks")?;
-        let remote_tracks = statement
-            .query_map([], |row| Ok(TrackId(row.get(0)?)))?
-            .collect::<Result<_, _>>()?;
-        drop(statement);
-        let evidence = HealthEvidence {
-            tracks: self.tracks()?,
-            roots: self.roots()?,
-            vibes: self.vibes()?,
-            overrides: self.all_field_overrides()?,
-            suggestions: self.suggestions(None, Some(SuggestionStatus::Pending))?,
-            loudness: self.all_loudness()?,
-            waveforms: self.waveform_times()?,
-            import_findings: self.import_checks_with_findings()?,
-            pending_import: self
-                .tracks_needing_import_check(import_version)?
-                .into_iter()
-                .collect(),
-            integrity,
-            remote_tracks,
-        };
-        tx.commit()?;
-        Ok(evidence)
+        self.read_snapshot(|lib| {
+            let mut statement = lib.conn.prepare(
+                "SELECT track_id, file_modified_at, clean, edge_only, error_count, errors, \
+                 ffmpeg_version FROM integrity_checks",
+            )?;
+            let integrity = statement
+                .query_map([], |row| {
+                    Ok((
+                        TrackId(row.get(0)?),
+                        HealthIntegrity {
+                            file_modified_at: row.get(1)?,
+                            clean: row.get(2)?,
+                            edge_only: row.get(3)?,
+                            error_count: row.get(4)?,
+                            diagnostics: row.get(5)?,
+                            ffmpeg_version: row.get(6)?,
+                        },
+                    ))
+                })?
+                .collect::<Result<_, _>>()?;
+            drop(statement);
+            let mut statement = lib.conn.prepare("SELECT track_id FROM companion_tracks")?;
+            let remote_tracks = statement
+                .query_map([], |row| Ok(TrackId(row.get(0)?)))?
+                .collect::<Result<_, _>>()?;
+            drop(statement);
+            Ok(HealthEvidence {
+                tracks: lib.tracks()?,
+                roots: lib.roots()?,
+                vibes: lib.vibes()?,
+                overrides: lib.all_field_overrides()?,
+                suggestions: lib.suggestions(None, Some(SuggestionStatus::Pending))?,
+                loudness: lib.all_loudness()?,
+                waveforms: lib.waveform_times()?,
+                import_findings: lib.import_checks_with_findings()?,
+                pending_import: lib
+                    .tracks_needing_import_check(import_version)?
+                    .into_iter()
+                    .collect(),
+                integrity,
+                remote_tracks,
+            })
+        })
     }
 
     pub fn saved_health_report(&self) -> Result<Option<LibraryHealthReport>, LibraryError> {
-        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Deferred)?;
-        let report = read_report(&tx)?;
-        tx.commit()?;
-        Ok(report)
+        self.read_snapshot(|lib| read_report(&lib.conn))
     }
 
     /// Reserve the refresh order before gathering evidence, independently

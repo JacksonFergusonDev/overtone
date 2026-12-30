@@ -17,7 +17,7 @@ pub fn create(state: &AppState, path: &str) -> Result<Vibe, CommandError> {
     state.with_library(|library| {
         library.transaction(|library| {
             let vibe = library.create_vibe(&path)?;
-            super::companion::record_global_op(
+            overtone_companion::outbox::record_global_op(
                 library,
                 &overtone_companion::CompanionOp::VibeCreate {
                     path: vibe.path.to_string(),
@@ -45,9 +45,9 @@ fn edit_path(
             if old.path == vibe.path {
                 return Ok(vibe);
             }
-            let remote_ids = super::companion::remote_vibe_ids(library, id)?;
+            let remote_ids = overtone_companion::outbox::remote_vibe_ids(library, id)?;
             let old_slug = old.path.slug();
-            super::companion::record_global_vibe_op(
+            overtone_companion::outbox::record_global_vibe_op(
                 library,
                 &overtone_companion::CompanionOp::VibeRename {
                     old_slug,
@@ -66,9 +66,9 @@ pub fn delete(state: &AppState, id: VibeId) -> Result<(), CommandError> {
         library.transaction(|library| {
             let slug = library.vibe(id)?.path.slug();
             // Read first: the mapping goes with the Vibe.
-            let remote_ids = super::companion::remote_vibe_ids(library, id)?;
+            let remote_ids = overtone_companion::outbox::remote_vibe_ids(library, id)?;
             library.delete_vibe(id)?;
-            super::companion::record_global_vibe_op(
+            overtone_companion::outbox::record_global_vibe_op(
                 library,
                 &overtone_companion::CompanionOp::VibeDelete {
                     slug,
@@ -86,11 +86,11 @@ pub fn assign(state: &AppState, tracks: &[TrackId], id: VibeId) -> Result<(), Co
         library.transaction(|library| {
             library.assign_vibe(tracks, id)?;
             let path = library.vibe(id)?.path;
-            super::companion::record_vibe_unknown_to_hosts(library, tracks, id, &path)?;
+            overtone_companion::outbox::record_vibe_unknown_to_hosts(library, tracks, id, &path)?;
             let slug = path.slug();
             for &track_id in tracks {
                 let vibe_slug = slug.clone();
-                super::companion::record_track_vibe_op(
+                overtone_companion::outbox::record_track_vibe_op(
                     library,
                     track_id,
                     Some(id),
@@ -113,7 +113,7 @@ pub fn unassign(state: &AppState, tracks: &[TrackId], id: VibeId) -> Result<(), 
             let slug = library.vibe(id)?.path.slug();
             for &track_id in tracks {
                 let vibe_slug = slug.clone();
-                super::companion::record_track_vibe_op(
+                overtone_companion::outbox::record_track_vibe_op(
                     library,
                     track_id,
                     Some(id),

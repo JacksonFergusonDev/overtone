@@ -16,7 +16,12 @@ import {
 import type { SpectrogramImage, Track, TrackForensics } from "../lib/types";
 import { clamp } from "../lib/waveform";
 import { loadSpectrogram, spectrogramKey, useLibrary } from "../store/library";
-import { playbackClock, playTrackAt, usePlayer } from "../store/player";
+import {
+  playbackClock,
+  playingTrackId,
+  playTrackAt,
+  usePlayer,
+} from "../store/player";
 import { LevelScale, useElementSize } from "./Inspector";
 import { SpectrumProfile } from "./SpectrumProfile";
 
@@ -119,7 +124,7 @@ export function InteractiveSpectrogram({
   const [hoverY, setHoverY] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
 
-  const currentId = usePlayer((s) => s.currentId);
+  const currentId = usePlayer(playingTrackId);
   const playing = usePlayer((s) => s.playing);
   const playerPos = usePlayer((s) => s.position);
   const playerDur = usePlayer((s) => s.duration);

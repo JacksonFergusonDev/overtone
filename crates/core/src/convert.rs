@@ -18,7 +18,7 @@ use overtone_audio::convert::{
 use overtone_ffmpeg::Ffmpeg;
 use overtone_fs::{FsError, ProtectedRoots};
 use overtone_library::Library;
-use overtone_model::{ConversionStatus, TrackId};
+use overtone_model::{AudioFormat, ConversionStatus, TrackId, VibeId};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -73,6 +73,26 @@ pub struct ConvertOptions {
     pub write: bool,
     pub threads: usize,
     pub cancel: Option<Arc<AtomicBool>>,
+}
+
+/// Present WAV and AIFF tracks in `library`, optionally narrowed to `vibe`.
+pub fn convertible_track_ids(
+    library: &Library,
+    vibe: Option<VibeId>,
+) -> Result<Vec<TrackId>, CoreError> {
+    Ok(library
+        .tracks()?
+        .into_iter()
+        .filter(|track| {
+            track.missing_since.is_none()
+                && matches!(
+                    track.properties.format,
+                    Some(AudioFormat::Wav | AudioFormat::Aiff)
+                )
+                && vibe.is_none_or(|vibe_id| track.vibes.contains(&vibe_id))
+        })
+        .map(|track| track.id)
+        .collect())
 }
 
 struct Job {
@@ -161,6 +181,7 @@ pub fn convert_tracks(
     library: &Library,
     ids: &[TrackId],
     options: &ConvertOptions,
+    roots: &ProtectedRoots,
     on_progress: &(dyn Fn(ConvertProgress) + Sync),
 ) -> Result<ConvertReport, CoreError> {
     let mut report = ConvertReport {
@@ -228,7 +249,6 @@ pub fn convert_tracks(
     }
 
     let ffmpeg = Ffmpeg::locate()?;
-    let roots = ProtectedRoots::global();
     let total = u32::try_from(jobs.len()).unwrap_or(u32::MAX);
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(if options.threads == 0 {
@@ -293,7 +313,11 @@ pub fn convert_tracks(
 
 /// Discards a waiting conversion: deletes the FLAC Overtone wrote (never
 /// the original) and records it as discarded.
-pub fn discard_conversion(library: &Library, track: TrackId) -> Result<bool, CoreError> {
+pub fn discard_conversion(
+    library: &Library,
+    track: TrackId,
+    roots: &ProtectedRoots,
+) -> Result<bool, CoreError> {
     let Some(conversion) = library.pending_conversion(track)? else {
         return Ok(false);
     };
@@ -302,7 +326,7 @@ pub fn discard_conversion(library: &Library, track: TrackId) -> Result<bool, Cor
     if path == Path::new(&original) {
         return Ok(false);
     }
-    ProtectedRoots::global().check(path)?;
+    roots.check(path)?;
     match std::fs::remove_file(path) {
         Ok(()) => {}
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
@@ -348,10 +372,12 @@ mod tests {
         let (aiff, aiff_path) = add_wav(&mut temp, "b", Fixture::Aiff { bits: 16 });
         let before = std::fs::read(&wav_path).expect("read");
 
+        let roots = ProtectedRoots::none();
         let preview = convert_tracks(
             &temp.library,
             &[wav, aiff],
             &ConvertOptions::default(),
+            &roots,
             &|_| {},
         )
         .expect("preview");
@@ -368,6 +394,7 @@ mod tests {
                 write: true,
                 ..ConvertOptions::default()
             },
+            &roots,
             &|_| {},
         )
         .expect("convert");
@@ -394,11 +421,12 @@ mod tests {
                 write: true,
                 ..ConvertOptions::default()
             },
+            &roots,
             &|_| {},
         )
         .expect("again");
         assert_eq!(again.skipped.len(), 1);
-        assert!(discard_conversion(&temp.library, wav).expect("discard"));
+        assert!(discard_conversion(&temp.library, wav, &roots).expect("discard"));
         assert!(!wav_path.with_extension("flac").exists());
         assert!(wav_path.exists());
     }
@@ -407,8 +435,14 @@ mod tests {
     fn refuses_float_wav() {
         let mut temp = TempLibrary::new();
         let (id, _) = add_wav(&mut temp, "float", Fixture::Wav { bits: 32 });
-        let report = convert_tracks(&temp.library, &[id], &ConvertOptions::default(), &|_| {})
-            .expect("preview");
+        let report = convert_tracks(
+            &temp.library,
+            &[id],
+            &ConvertOptions::default(),
+            &ProtectedRoots::none(),
+            &|_| {},
+        )
+        .expect("preview");
         assert!(report.planned.is_empty());
         assert!(
             report.skipped[0].reason.contains("floating-point"),
@@ -435,6 +469,7 @@ mod tests {
                 threads: 1,
                 ..ConvertOptions::default()
             },
+            &ProtectedRoots::none(),
             &|progress| {
                 // What a scan running meanwhile would see.
                 let other = Library::open(&library_path).expect("open");
@@ -472,5 +507,43 @@ mod tests {
         assert!(reason.contains("couldn't record"), "{reason}");
         assert!(!output.exists());
         assert!(source.exists());
+    }
+
+    #[test]
+    fn convertible_track_ids_filters_pcm_present_and_optional_vibe() {
+        let library = Library::open_in_memory().expect("open");
+        let add_fmt = |path: &str, format: Option<AudioFormat>| {
+            library
+                .upsert_scanned(&overtone_library::ScannedTrack {
+                    path: path.to_owned(),
+                    properties: overtone_model::AudioProperties {
+                        format,
+                        ..overtone_model::AudioProperties::default()
+                    },
+                    ..overtone_library::ScannedTrack::default()
+                })
+                .expect("insert")
+                .0
+        };
+        let wav = add_fmt("/m/a.wav", Some(AudioFormat::Wav));
+        let aiff = add_fmt("/m/b.aiff", Some(AudioFormat::Aiff));
+        let missing_wav = add_fmt("/m/c.wav", Some(AudioFormat::Wav));
+        let _flac = add_fmt("/m/d.flac", Some(AudioFormat::Flac));
+        library
+            .set_missing(&[missing_wav], Some(1))
+            .expect("missing");
+        let dubs = library
+            .create_vibe(&"Dubs".parse().expect("vibe"))
+            .expect("vibe");
+        library.assign_vibe(&[aiff], dubs.id).expect("assign");
+
+        assert_eq!(
+            convertible_track_ids(&library, None).expect("all"),
+            vec![wav, aiff]
+        );
+        assert_eq!(
+            convertible_track_ids(&library, Some(dubs.id)).expect("vibe"),
+            vec![aiff]
+        );
     }
 }

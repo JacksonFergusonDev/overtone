@@ -4,8 +4,8 @@
 //! crate so the safety rules in `AGENTS.md` are enforced in one place:
 //! protected roots in development builds, timestamped backups, and atomic
 //! replacement. Changes to DJ software data also go through a [`journal`], so
-//! an interrupted one can be finished or undone. Checking that a DJ app is
-//! closed lands with the sync crates that need it.
+//! an interrupted one can be finished or undone. Shared fail-closed process
+//! inspection lives behind the `process` feature for the DJ sync crates.
 
 pub mod backup;
 mod digest;
@@ -13,6 +13,8 @@ mod error;
 pub mod faults;
 pub mod journal;
 pub mod paths;
+#[cfg(feature = "process")]
+pub mod process;
 mod protect;
 mod write;
 
