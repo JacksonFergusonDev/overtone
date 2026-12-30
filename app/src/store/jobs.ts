@@ -19,7 +19,7 @@ export interface JobState<Progress, Report> {
   error: string | null;
 }
 
-/** A lookup, integrity check, export, conversion, or music map pass (see `store/details`). */
+/** A lookup, integrity check, export, conversion, or music map pass. */
 export interface BackgroundJob {
   kind:
     | "lookup"

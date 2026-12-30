@@ -1,0 +1,1101 @@
+{
+  "presets": [
+    {
+      "preset": "breakdown_blend",
+      "anchor": "pre_drop",
+      "duration_bars": 16,
+      "curve": "equal_power",
+      "filter_sweep": 0.35,
+      "filter_resonance": 0.15,
+      "echo_division": "half",
+      "echo_wet": 0,
+      "echo_feedback": 0.4,
+      "reverb_wet": 0.18,
+      "reverb_decay": 0.55,
+      "vocal_ducking": false
+    },
+    {
+      "preset": "drop_switchup",
+      "anchor": "pre_drop",
+      "duration_bars": 4,
+      "curve": "step_cut",
+      "filter_sweep": 0.25,
+      "filter_resonance": 0.25,
+      "echo_division": "half",
+      "echo_wet": 0.18,
+      "echo_feedback": 0.42,
+      "reverb_wet": 0,
+      "reverb_decay": 0.45,
+      "vocal_ducking": false
+    },
+    {
+      "preset": "double_drop",
+      "anchor": "pre_drop",
+      "duration_bars": 8,
+      "curve": "linear",
+      "filter_sweep": 0,
+      "filter_resonance": 0,
+      "echo_division": "three_quarter",
+      "echo_wet": 0,
+      "echo_feedback": 0.45,
+      "reverb_wet": 0,
+      "reverb_decay": 0.5,
+      "vocal_ducking": false
+    },
+    {
+      "preset": "extended_phrase",
+      "anchor": "straddle_drop",
+      "duration_bars": 16,
+      "curve": "s_curve",
+      "filter_sweep": 0.45,
+      "filter_resonance": 0.2,
+      "echo_division": "half",
+      "echo_wet": 0,
+      "echo_feedback": 0.4,
+      "reverb_wet": 0,
+      "reverb_decay": 0.5,
+      "vocal_ducking": false
+    },
+    {
+      "preset": "filter_sweep",
+      "anchor": "pre_drop",
+      "duration_bars": 8,
+      "curve": "exponential",
+      "filter_sweep": 0.78,
+      "filter_resonance": 0.42,
+      "echo_division": "three_quarter",
+      "echo_wet": 0,
+      "echo_feedback": 0.45,
+      "reverb_wet": 0,
+      "reverb_decay": 0.5,
+      "vocal_ducking": false
+    },
+    {
+      "preset": "echo_out_wash",
+      "anchor": "pre_drop",
+      "duration_bars": 4,
+      "curve": "exponential",
+      "filter_sweep": 0.3,
+      "filter_resonance": 0.2,
+      "echo_division": "three_quarter",
+      "echo_wet": 0.65,
+      "echo_feedback": 0.58,
+      "reverb_wet": 0.48,
+      "reverb_decay": 0.72,
+      "vocal_ducking": false
+    }
+  ],
+  "transitions": [
+    {
+      "preset": "breakdown_blend",
+      "progress": 0.0,
+      "bar_rel": -16.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.0,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "breakdown_blend",
+      "progress": 0.25,
+      "bar_rel": -12.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 0.92388,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.127279
+      },
+      "b": {
+        "fader": 0.382683,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.06364
+      }
+    },
+    {
+      "preset": "breakdown_blend",
+      "progress": 0.5,
+      "bar_rel": -8.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 0.707107,
+        "low": 0.5,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.18
+      },
+      "b": {
+        "fader": 0.707107,
+        "low": 0.5,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.09
+      }
+    },
+    {
+      "preset": "breakdown_blend",
+      "progress": 0.75,
+      "bar_rel": -4.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 0.382683,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.127279
+      },
+      "b": {
+        "fader": 0.92388,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.06364
+      }
+    },
+    {
+      "preset": "breakdown_blend",
+      "progress": 1.0,
+      "bar_rel": 0.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 0.0,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "drop_switchup",
+      "progress": 0.0,
+      "bar_rel": -4.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.0,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "drop_switchup",
+      "progress": 0.25,
+      "bar_rel": -3.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0625,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.1375,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "drop_switchup",
+      "progress": 0.5,
+      "bar_rel": -2.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.125,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.275,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "drop_switchup",
+      "progress": 0.75,
+      "bar_rel": -1.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.1875,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.4125,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "drop_switchup",
+      "progress": 1.0,
+      "bar_rel": 0.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.25,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.55,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "double_drop",
+      "progress": 0.0,
+      "bar_rel": -8.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.0,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "double_drop",
+      "progress": 0.25,
+      "bar_rel": -6.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.25,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "double_drop",
+      "progress": 0.5,
+      "bar_rel": -4.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.5,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "double_drop",
+      "progress": 0.75,
+      "bar_rel": -2.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.75,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "double_drop",
+      "progress": 1.0,
+      "bar_rel": 0.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 1.0,
+        "low": 0.0,
+        "mid": 0.749894,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "extended_phrase",
+      "progress": 0.0,
+      "bar_rel": -8.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.0,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "extended_phrase",
+      "progress": 0.25,
+      "bar_rel": -4.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.5,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": -0.225,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "extended_phrase",
+      "progress": 0.5,
+      "bar_rel": 0.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 1.0,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "extended_phrase",
+      "progress": 0.75,
+      "bar_rel": 4.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 0.5,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "extended_phrase",
+      "progress": 1.0,
+      "bar_rel": 8.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 0.0,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "filter_sweep",
+      "progress": 0.0,
+      "bar_rel": -8.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.0,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "filter_sweep",
+      "progress": 0.25,
+      "bar_rel": -6.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 0.9375,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.195,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.0625,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": -0.585,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "filter_sweep",
+      "progress": 0.5,
+      "bar_rel": -4.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 0.75,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.39,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.25,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": -0.39,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "filter_sweep",
+      "progress": 0.75,
+      "bar_rel": -2.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 0.4375,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.585,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.5625,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": -0.195,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "filter_sweep",
+      "progress": 1.0,
+      "bar_rel": 0.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 0.0,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "echo_out_wash",
+      "progress": 0.0,
+      "bar_rel": -4.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.0,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "echo_out_wash",
+      "progress": 0.25,
+      "bar_rel": -3.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 0.965625,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.075,
+        "echo_send": 0.1625,
+        "reverb_send": 0.12
+      },
+      "b": {
+        "fader": 0.0,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "echo_out_wash",
+      "progress": 0.5,
+      "bar_rel": -2.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 0.8625,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.15,
+        "echo_send": 0.325,
+        "reverb_send": 0.24
+      },
+      "b": {
+        "fader": 0.0,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "echo_out_wash",
+      "progress": 0.75,
+      "bar_rel": -1.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 0.690625,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.225,
+        "echo_send": 0.4875,
+        "reverb_send": 0.36
+      },
+      "b": {
+        "fader": 0.0,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "echo_out_wash",
+      "progress": 1.0,
+      "bar_rel": 0.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 0.45,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.3,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.0,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "double_drop",
+      "progress": 1.25,
+      "bar_rel": 2.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "a": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 1.0,
+        "low": 0.0,
+        "mid": 0.749894,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "double_drop",
+      "progress": 1.25,
+      "bar_rel": 2.0,
+      "bar_sec": 2.0,
+      "bass_owner": "b",
+      "solo": null,
+      "a": {
+        "fader": 1.0,
+        "low": 0.0,
+        "mid": 0.749894,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "double_drop",
+      "progress": 0.5,
+      "bar_rel": -4.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": "a",
+      "a": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.0,
+        "low": 0.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    }
+  ],
+  "camelot": [
+    {
+      "a": "8A",
+      "b": "8A",
+      "compatible": true,
+      "same_key": true
+    },
+    {
+      "a": "8A",
+      "b": "9A",
+      "compatible": true,
+      "same_key": false
+    },
+    {
+      "a": "8A",
+      "b": "7A",
+      "compatible": true,
+      "same_key": false
+    },
+    {
+      "a": "12A",
+      "b": "1A",
+      "compatible": true,
+      "same_key": false
+    },
+    {
+      "a": "1B",
+      "b": "12B",
+      "compatible": true,
+      "same_key": false
+    },
+    {
+      "a": "8A",
+      "b": "8B",
+      "compatible": true,
+      "same_key": false
+    },
+    {
+      "a": "08a",
+      "b": "09a",
+      "compatible": true,
+      "same_key": false
+    },
+    {
+      "a": "8A",
+      "b": "10A",
+      "compatible": false,
+      "same_key": false
+    },
+    {
+      "a": "8A",
+      "b": "6A",
+      "compatible": false,
+      "same_key": false
+    },
+    {
+      "a": "8A",
+      "b": "2A",
+      "compatible": false,
+      "same_key": false
+    },
+    {
+      "a": "8A",
+      "b": "9B",
+      "compatible": false,
+      "same_key": false
+    },
+    {
+      "a": "12B",
+      "b": "6A",
+      "compatible": false,
+      "same_key": false
+    }
+  ],
+  "fold_tempo": [
+    {
+      "bpm_a": 128,
+      "bpm_b": 128,
+      "folded_bpm": 128.0,
+      "octave_factor": 1.0,
+      "stretch_pct": 0.0
+    },
+    {
+      "bpm_a": 128,
+      "bpm_b": 130,
+      "folded_bpm": 130.0,
+      "octave_factor": 1.0,
+      "stretch_pct": -1.538462
+    },
+    {
+      "bpm_a": 126,
+      "bpm_b": 122,
+      "folded_bpm": 122.0,
+      "octave_factor": 1.0,
+      "stretch_pct": 3.278689
+    },
+    {
+      "bpm_a": 174,
+      "bpm_b": 87,
+      "folded_bpm": 174.0,
+      "octave_factor": 2.0,
+      "stretch_pct": 0.0
+    },
+    {
+      "bpm_a": 172,
+      "bpm_b": 85,
+      "folded_bpm": 170.0,
+      "octave_factor": 2.0,
+      "stretch_pct": 1.176471
+    },
+    {
+      "bpm_a": 87,
+      "bpm_b": 174,
+      "folded_bpm": 87.0,
+      "octave_factor": 0.5,
+      "stretch_pct": 0.0
+    },
+    {
+      "bpm_a": 85,
+      "bpm_b": 172,
+      "folded_bpm": 86.0,
+      "octave_factor": 0.5,
+      "stretch_pct": -1.162791
+    },
+    {
+      "bpm_a": 128,
+      "bpm_b": 175,
+      "folded_bpm": 175.0,
+      "octave_factor": 1.0,
+      "stretch_pct": -26.857143
+    },
+    {
+      "bpm_a": 175,
+      "bpm_b": 128,
+      "folded_bpm": 128.0,
+      "octave_factor": 1.0,
+      "stretch_pct": 36.71875
+    },
+    {
+      "bpm_a": 140,
+      "bpm_b": 72,
+      "folded_bpm": 144.0,
+      "octave_factor": 2.0,
+      "stretch_pct": -2.777778
+    },
+    {
+      "bpm_a": 70,
+      "bpm_b": 138,
+      "folded_bpm": 69.0,
+      "octave_factor": 0.5,
+      "stretch_pct": 1.449275
+    }
+  ]
+}

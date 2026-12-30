@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
-import { useViewCommands } from "../menu/registry";
+import { useSpectrogramInspection } from "../hooks/useSpectrogramInspection";
 import {
   formatAudio,
   formatBpm,
@@ -22,17 +22,10 @@ import {
   REVIEW_LABEL,
   trackTitle,
 } from "../lib/format";
-import { frequencyFraction, nyquist } from "../lib/frequency";
 import {
-  convertFreqScale,
-  freqZoomFactor,
-  FULL_VIEWPORT,
   highEndViewport,
   isFreqZoomed,
   isViewportZoomed,
-  timeZoomFactor,
-  zoomViewport,
-  type InspectViewport,
 } from "../lib/inspectViewport";
 import type { ReviewStatus, Track } from "../lib/types";
 import { openPalette, reviewTrack, stepInspectedTrack } from "../store/actions";
@@ -65,7 +58,7 @@ import {
   usePlayer,
 } from "../store/player";
 import { useVisibleIds } from "../store/selectors";
-import { closeTrackInspect, useUi, type View } from "../store/ui";
+import { closeTrackInspect, useUi, VIEW_NAMES } from "../store/ui";
 import { VerdictBadge } from "./Badges";
 import {
   DEFAULT_SCRUBBER_LAYERS,
@@ -78,15 +71,6 @@ import { TrackDetailsPanel } from "./TrackDetailsPanel";
 import { InfoButton } from "./InfoButton";
 import { VibeIcon } from "./icons";
 
-const RETURN_LABELS: Partial<Record<View, string>> = {
-  library: "Library",
-  review: "Needs review",
-  duplicates: "Duplicates",
-  visualizer: "Visualizer",
-  sync: "Sync",
-  settings: "Settings",
-};
-
 interface InspectPrefs {
   log: boolean;
   showCutoff: boolean;
@@ -98,7 +82,7 @@ function TrackInspectBody({
   track,
   isActive,
   prefs,
-  onToggleLog,
+  onLogChange,
   onToggleCutoff,
   onToggleGuides,
   onToggleLayer,
@@ -106,27 +90,17 @@ function TrackInspectBody({
   track: Track;
   isActive: boolean;
   prefs: InspectPrefs;
-  onToggleLog: (
-    nextLog: boolean,
-    currentViewport: InspectViewport,
-  ) => InspectViewport;
+  onLogChange: (nextLog: boolean) => void;
   onToggleCutoff: () => void;
   onToggleGuides: () => void;
   onToggleLayer: (layer: keyof ScrubberLayers) => void;
 }) {
-  const [viewport, setViewport] = useState<InspectViewport>(FULL_VIEWPORT);
-  const [hoverSec, setHoverSec] = useState<number | null>(null);
   const flagged = Boolean(
     track.quality &&
     (track.quality.verdict === "warning" ||
       track.quality.verdict === "suspect"),
   );
-  const [evidenceOverride, setEvidenceOverride] = useState<boolean | null>(
-    null,
-  );
-  const [profileOverride, setProfileOverride] = useState<boolean | null>(null);
-  const showEvidence = evidenceOverride ?? flagged;
-  const showProfile = profileOverride ?? flagged;
+  const sampleRate = track.properties.sample_rate_hz ?? 44_100;
 
   const inspectReturnView = useUi((s) => s.inspectReturnView);
   const inspectSourceTable = useUi((s) => s.inspectSourceTable);
@@ -156,6 +130,48 @@ function TrackInspectBody({
   const forensics = useTrackForensics(track.id);
   const forensicsLoading = useTrackForensicsLoading(track.id);
 
+  const layer = (name: keyof ScrubberLayers) => ({
+    run: () => onToggleLayer(name),
+    enabled: map !== undefined,
+    checked: prefs.layers[name],
+  });
+
+  const {
+    setLogScale,
+    showEvidence,
+    toggleEvidence,
+    showProfile,
+    toggleProfile,
+    viewport,
+    setViewport,
+    resetViewport,
+    zoomBy,
+    zoomed,
+    tZoom,
+    fZoom,
+    highEndActive,
+    highEndLabel,
+    hoverSec,
+    setHoverSec,
+  } = useSpectrogramInspection({
+    isActive,
+    sampleRate,
+    hasCutoff: track.quality?.cutoff_hz != null,
+    flagged,
+    log: prefs.log,
+    onLogChange,
+    showCutoff: prefs.showCutoff,
+    onToggleCutoff,
+    showGuides: prefs.showGuides,
+    onToggleGuides,
+    extraCommands: {
+      "layer.sections": layer("sections"),
+      "layer.beats": layer("beats"),
+      "layer.instruments": layer("instruments"),
+      "layer.loudness": layer("loudness"),
+    },
+  });
+
   const analyzed = Boolean(
     track.quality && track.quality.verdict !== "unchecked",
   );
@@ -164,8 +180,6 @@ function TrackInspectBody({
   const mapAnalyzing =
     track.missing_since === null && mapsReady && !map && mapLoading;
   const anyAnalyzing = specLoading || qualityAnalyzing || mapAnalyzing;
-  const sampleRate = track.properties.sample_rate_hz ?? 44_100;
-  const zoomed = isViewportZoomed(viewport);
   const audio = formatAudio(track.properties);
   const bpm = formatBpm(track.key_bpm.bpm);
   const key = formatKey(track.key_bpm);
@@ -203,52 +217,6 @@ function TrackInspectBody({
     void reviewTrack(inspectSourceTable, track.id, review);
   };
 
-  const setLogScale = (nextLog: boolean) => {
-    setViewport((prev) => onToggleLog(nextLog, prev));
-  };
-
-  const zoomBy = (factor: number) => {
-    setViewport((prev) =>
-      zoomViewport(prev, { timeFactor: factor, freqFactor: factor }),
-    );
-  };
-
-  const layer = (name: keyof ScrubberLayers) => ({
-    run: () => onToggleLayer(name),
-    enabled: map !== undefined,
-    checked: prefs.layers[name],
-  });
-  useViewCommands(isActive, {
-    "spectrogram.zoomIn": { run: () => zoomBy(1.5) },
-    "spectrogram.zoomOut": { run: () => zoomBy(1 / 1.5), enabled: zoomed },
-    "spectrogram.reset": {
-      run: () => setViewport(FULL_VIEWPORT),
-      enabled: zoomed,
-    },
-    "spectrogram.log": {
-      run: () => setLogScale(!prefs.log),
-      checked: prefs.log,
-    },
-    "spectrogram.cutoff": {
-      run: onToggleCutoff,
-      enabled: track.quality?.cutoff_hz != null,
-      checked: prefs.showCutoff,
-    },
-    "spectrogram.evidence": {
-      run: () => setEvidenceOverride(!showEvidence),
-      checked: showEvidence,
-    },
-    "spectrogram.profile": {
-      run: () => setProfileOverride(!showProfile),
-      checked: showProfile,
-    },
-    "spectrogram.guides": { run: onToggleGuides, checked: prefs.showGuides },
-    "layer.sections": layer("sections"),
-    "layer.beats": layer("beats"),
-    "layer.instruments": layer("instruments"),
-    "layer.loudness": layer("loudness"),
-  });
-
   useHotkeys("o", () => act("verified_ok"), {
     scopes: "inspector",
     enabled: isActive && analyzed,
@@ -265,7 +233,7 @@ function TrackInspectBody({
     scopes: "inspector",
     enabled: isActive,
   });
-  useHotkeys("0", () => setViewport(FULL_VIEWPORT), {
+  useHotkeys("0", resetViewport, {
     scopes: "inspector",
     enabled: isActive,
   });
@@ -294,7 +262,7 @@ function TrackInspectBody({
   useHotkeys(
     "escape",
     () => {
-      if (isViewportZoomed(viewport)) setViewport(FULL_VIEWPORT);
+      if (isViewportZoomed(viewport)) resetViewport();
       else closeTrackInspect();
     },
     { scopes: "inspector", enabled: isActive },
@@ -305,15 +273,7 @@ function TrackInspectBody({
     else playTrack(track.id);
   };
 
-  const returnLabel = RETURN_LABELS[inspectReturnView] ?? "Back";
-  const tZoom = timeZoomFactor(viewport);
-  const fZoom = freqZoomFactor(viewport);
-  const highEndStart = frequencyFraction(14_000, sampleRate, prefs.log);
-  const highEndActive =
-    isFreqZoomed(viewport) &&
-    viewport.freqEnd >= 0.999 &&
-    Math.abs(viewport.freqStart - highEndStart) < 0.02;
-  const highEndLabel = `14–${Math.round(nyquist(sampleRate) / 1000)} kHz`;
+  const returnLabel = VIEW_NAMES[inspectReturnView] ?? "Back";
 
   // Show step progress when both spectrogram/quality and Music Understanding
   // mapping run for this track; otherwise show an indeterminate bar for the
@@ -589,7 +549,7 @@ function TrackInspectBody({
                 className="chip"
                 aria-pressed={showEvidence}
                 title="Highlight forensic cues on the spectrogram (missing band, shelves, Opus wash, model windows, frame grid)"
-                onClick={() => setEvidenceOverride(!showEvidence)}
+                onClick={toggleEvidence}
               >
                 Evidence
               </button>
@@ -598,7 +558,7 @@ function TrackInspectBody({
                 className="chip"
                 aria-pressed={showProfile}
                 title="Show aligned Mean and 99th-percentile Peak-Hold spectrum profile beside the spectrogram"
-                onClick={() => setProfileOverride(!showProfile)}
+                onClick={toggleProfile}
               >
                 Profile
               </button>
@@ -636,7 +596,7 @@ function TrackInspectBody({
                 className="btn btn-small"
                 disabled={!zoomed}
                 title="Reset zoom (0)"
-                onClick={() => setViewport(FULL_VIEWPORT)}
+                onClick={resetViewport}
               >
                 <RotateCcw size={12} aria-hidden="true" />
                 Reset
@@ -809,24 +769,13 @@ export function TrackInspectView() {
     );
   }
 
-  const sampleRate = track.properties.sample_rate_hz ?? 44_100;
-
   return (
     <TrackInspectBody
       key={track.id}
       track={track}
       isActive={view === "inspect"}
       prefs={{ log, showCutoff, showGuides, layers }}
-      onToggleLog={(nextLog, currentViewport) => {
-        const converted = convertFreqScale(
-          currentViewport,
-          sampleRate,
-          log,
-          nextLog,
-        );
-        setLog(nextLog);
-        return converted;
-      }}
+      onLogChange={setLog}
       onToggleCutoff={() => setShowCutoff((v) => !v)}
       onToggleGuides={() => setShowGuides((v) => !v)}
       onToggleLayer={(layer) =>

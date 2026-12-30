@@ -16,8 +16,13 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
-import { formatDuration, formatHz, formatPercent } from "../lib/format";
-import { frequencyFraction, nyquist } from "../lib/frequency";
+import {
+  formatBytes,
+  formatDuration,
+  formatHz,
+  formatPercent,
+} from "../lib/format";
+import { useSpectrogramInspection } from "../hooks/useSpectrogramInspection";
 import {
   isAndroid,
   listenForAndroidCheckPicks,
@@ -27,15 +32,9 @@ import {
 import { errorMessage } from "../lib/backend";
 import { notifyError } from "../store/toasts";
 import {
-  convertFreqScale,
-  freqZoomFactor,
   FULL_VIEWPORT,
   highEndViewport,
-  isFreqZoomed,
   isViewportZoomed,
-  timeZoomFactor,
-  zoomViewport,
-  type InspectViewport,
 } from "../lib/inspectViewport";
 import type { CheckedFile, Track } from "../lib/types";
 import {
@@ -65,7 +64,6 @@ import {
   togglePlay,
   usePlayer,
 } from "../store/player";
-import { useViewCommands } from "../menu/registry";
 import { useUi } from "../store/ui";
 import { VerdictBadge } from "./Badges";
 import { SecondOpinionFacts } from "./Inspector";
@@ -89,19 +87,6 @@ function formatCheckedAudio(item: CheckedFile): string {
     parts.push(`${item.bitrate_kbps} kbps`);
   }
   return parts.join(" · ") || "—";
-}
-
-function formatFileSize(bytes: number): string {
-  if (bytes >= 1024 * 1024 * 1024) {
-    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-  }
-  if (bytes >= 1024 * 1024) {
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
-  if (bytes >= 1024) {
-    return `${Math.round(bytes / 1024)} KB`;
-  }
-  return `${bytes} B`;
 }
 
 /**
@@ -166,19 +151,36 @@ function CheckInspectBody({
   item: CheckedFile;
   isActive: boolean;
 }) {
-  const [log, setLog] = useState(false);
-  const [showCutoff, setShowCutoff] = useState(true);
-  const [showGuides, setShowGuides] = useState(true);
-  const [viewport, setViewport] = useState<InspectViewport>(FULL_VIEWPORT);
-  const [hoverSec, setHoverSec] = useState<number | null>(null);
-
+  const sampleRate = item.sample_rate_hz ?? 44_100;
   const flagged = isFlaggedVerdict(item.report.verdict);
-  const [evidenceOverride, setEvidenceOverride] = useState<boolean | null>(
-    null,
-  );
-  const [profileOverride, setProfileOverride] = useState<boolean | null>(null);
-  const showEvidence = evidenceOverride ?? flagged;
-  const showProfile = profileOverride ?? flagged;
+  const {
+    log,
+    setLogScale,
+    showCutoff,
+    toggleCutoff,
+    showGuides,
+    toggleGuides,
+    showEvidence,
+    toggleEvidence,
+    showProfile,
+    toggleProfile,
+    viewport,
+    setViewport,
+    resetViewport,
+    zoomBy,
+    zoomed,
+    tZoom,
+    fZoom,
+    highEndActive,
+    highEndLabel,
+    hoverSec,
+    setHoverSec,
+  } = useSpectrogramInspection({
+    isActive,
+    sampleRate,
+    hasCutoff: item.report.cutoff_hz != null,
+    flagged,
+  });
 
   const items = useCheck((s) => s.items);
   const filter = useCheck((s) => s.filter);
@@ -200,17 +202,6 @@ function CheckInspectBody({
   const forensics = useCheck((s) => s.forensics.get(item.id));
   const forensicsLoading = useCheck((s) => s.loadingForensics.has(item.id));
 
-  const sampleRate = item.sample_rate_hz ?? 44_100;
-  const zoomed = isViewportZoomed(viewport);
-  const tZoom = timeZoomFactor(viewport);
-  const fZoom = freqZoomFactor(viewport);
-  const highEndStart = frequencyFraction(14_000, sampleRate, log);
-  const highEndActive =
-    isFreqZoomed(viewport) &&
-    viewport.freqEnd >= 0.999 &&
-    Math.abs(viewport.freqStart - highEndStart) < 0.02;
-  const highEndLabel = `14–${Math.round(nyquist(sampleRate) / 1000)} kHz`;
-
   useEffect(() => {
     void loadCheckWaveform(item.id);
   }, [item.id]);
@@ -221,49 +212,11 @@ function CheckInspectBody({
     }
   }, [item.id, showEvidence, showProfile]);
 
-  const setLogScale = (nextLog: boolean) => {
-    setViewport((prev) => convertFreqScale(prev, sampleRate, log, nextLog));
-    setLog(nextLog);
-  };
-
-  const zoomBy = (factor: number) => {
-    setViewport((prev) =>
-      zoomViewport(prev, { timeFactor: factor, freqFactor: factor }),
-    );
-  };
-
-  useViewCommands(isActive, {
-    "spectrogram.zoomIn": { run: () => zoomBy(1.5) },
-    "spectrogram.zoomOut": { run: () => zoomBy(1 / 1.5), enabled: zoomed },
-    "spectrogram.reset": {
-      run: () => setViewport(FULL_VIEWPORT),
-      enabled: zoomed,
-    },
-    "spectrogram.log": { run: () => setLogScale(!log), checked: log },
-    "spectrogram.cutoff": {
-      run: () => setShowCutoff((v) => !v),
-      enabled: item.report.cutoff_hz != null,
-      checked: showCutoff,
-    },
-    "spectrogram.evidence": {
-      run: () => setEvidenceOverride(!showEvidence),
-      checked: showEvidence,
-    },
-    "spectrogram.profile": {
-      run: () => setProfileOverride(!showProfile),
-      checked: showProfile,
-    },
-    "spectrogram.guides": {
-      run: () => setShowGuides((v) => !v),
-      checked: showGuides,
-    },
-  });
-
   useHotkeys("l", () => setLogScale(!log), {
     scopes: "inspector",
     enabled: isActive,
   });
-  useHotkeys("0", () => setViewport(FULL_VIEWPORT), {
+  useHotkeys("0", resetViewport, {
     scopes: "inspector",
     enabled: isActive,
   });
@@ -292,7 +245,7 @@ function CheckInspectBody({
   useHotkeys(
     "escape",
     () => {
-      if (isViewportZoomed(viewport)) setViewport(FULL_VIEWPORT);
+      if (isViewportZoomed(viewport)) resetViewport();
       else closeCheckInspect();
     },
     { scopes: "inspector", enabled: isActive },
@@ -466,7 +419,7 @@ function CheckInspectBody({
               aria-label="Reset zoom (0)"
               title="Reset zoom (0)"
               disabled={!zoomed}
-              onClick={() => setViewport(FULL_VIEWPORT)}
+              onClick={resetViewport}
             >
               <RotateCcw size={13} aria-hidden="true" />
               Reset
@@ -483,7 +436,7 @@ function CheckInspectBody({
             type="button"
             className={`btn btn-small${showCutoff ? " active" : ""}`}
             aria-pressed={showCutoff}
-            onClick={() => setShowCutoff((v) => !v)}
+            onClick={toggleCutoff}
           >
             Cutoff
           </button>
@@ -491,7 +444,7 @@ function CheckInspectBody({
             type="button"
             className={`btn btn-small${showGuides ? " active" : ""}`}
             aria-pressed={showGuides}
-            onClick={() => setShowGuides((v) => !v)}
+            onClick={toggleGuides}
           >
             Guides
           </button>
@@ -499,7 +452,7 @@ function CheckInspectBody({
             type="button"
             className={`btn btn-small${showEvidence ? " active" : ""}`}
             aria-pressed={showEvidence}
-            onClick={() => setEvidenceOverride(!showEvidence)}
+            onClick={toggleEvidence}
           >
             Evidence
           </button>
@@ -507,7 +460,7 @@ function CheckInspectBody({
             type="button"
             className={`btn btn-small${showProfile ? " active" : ""}`}
             aria-pressed={showProfile}
-            onClick={() => setProfileOverride(!showProfile)}
+            onClick={toggleProfile}
           >
             Profile
           </button>
@@ -563,7 +516,7 @@ function CheckInspectBody({
             <dt>Duration</dt>
             <dd className="num">{formatDuration(item.duration_ms)}</dd>
             <dt>Size</dt>
-            <dd className="num">{formatFileSize(item.file_size)}</dd>
+            <dd className="num">{formatBytes(item.file_size)}</dd>
             {item.decoded_with_ffmpeg && (
               <>
                 <dt>Decoder</dt>

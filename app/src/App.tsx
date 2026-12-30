@@ -38,6 +38,7 @@ import {
 } from "./hooks/useAppHotkeys";
 import { connectMenuBar, hasMenuBar } from "./menu/bridge";
 import { loadAppleFeatures } from "./store/apple";
+import { subscribePlayedOnSelection } from "./store/history";
 import { loadLibrary, useLibrary } from "./store/library";
 import { restoreVolume, subscribeMediaCommands } from "./store/player";
 import { refreshSets, useSets } from "./store/sets";
@@ -114,6 +115,7 @@ function Shell() {
   }, []);
   useGlobalHotkeys();
   useEffect(() => (hasMenuBar() ? connectMenuBar() : undefined), []);
+  useEffect(() => subscribePlayedOnSelection(), []);
   useEffect(() => openStageAfterLaunch(), []);
   const view = useUi((s) => s.view);
   const phone = useMediaQuery(PHONE_LAYOUT);

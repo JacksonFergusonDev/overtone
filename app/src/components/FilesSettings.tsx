@@ -9,7 +9,7 @@ import {
   runIntegrity,
   runLookup,
   writeTagsWithConfirm,
-} from "../store/details";
+} from "../store/jobRunners";
 import { useJobs } from "../store/jobs";
 import { notify, notifyError } from "../store/toasts";
 import { useUi } from "../store/ui";

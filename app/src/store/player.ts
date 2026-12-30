@@ -15,6 +15,8 @@ import {
   isPlayable,
   nextQueued,
   removeQueued,
+  setPlaySource,
+  setPlaySourceIndex,
   sourceFor,
   stepInSource,
   tableSource,
@@ -492,7 +494,7 @@ function startTrack(track: Track, seconds = 0): void {
 export function playTrack(trackId: TrackId, table?: TableKey): void {
   const track = playableTrack(trackId);
   if (!track) return;
-  useQueue.setState({ source: sourceFor(trackId, table) });
+  setPlaySource(sourceFor(trackId, table));
   startTrack(track);
 }
 
@@ -509,7 +511,7 @@ export function playQueued(key: number): void {
 function playInSource(source: PlaySource, index: number): void {
   const track = playableTrack(source.ids[index]);
   if (!track) return;
-  useQueue.setState({ source: { ...source, index } });
+  setPlaySourceIndex(source, index);
   startTrack(track);
 }
 
@@ -586,7 +588,7 @@ export function playTrackAt(trackId: TrackId, seconds: number): void {
   }
   const track = playableTrack(trackId);
   if (!track) return;
-  useQueue.setState({ source: sourceFor(trackId) });
+  setPlaySource(sourceFor(trackId));
   startTrack(track, seconds);
 }
 

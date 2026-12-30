@@ -14,7 +14,7 @@ import {
   parsePairingLink,
   type PairingLink,
 } from "../lib/companion";
-import { formatDateTime } from "../lib/format";
+import { formatDateTime, plural } from "../lib/format";
 import { isAndroid } from "../lib/platform";
 import { vibeSlug } from "../lib/vibes";
 import type {
@@ -51,10 +51,6 @@ function defaultPhoneName(): string {
 
 /** How often the Mac checks whether a phone has used the pairing code. */
 const PAIRING_POLL_MS = 2000;
-
-function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`;
-}
 
 /** Shows what a sync changed. Waveforms may have been recomputed, and the
  * desktop may have mapped tracks already shown. */

@@ -108,7 +108,7 @@ describe("Dedicated track inspection page", () => {
       within(page).getByRole("heading", { name: "Bravo" }),
     ).toBeInTheDocument();
 
-    await user.click(within(page).getByRole("button", { name: "Library" }));
+    await user.click(within(page).getByRole("button", { name: "All Tracks" }));
     expect(useUi.getState().view).toBe("library");
   });
 
@@ -461,7 +461,7 @@ describe("Dedicated track inspection page", () => {
     expect(backend.trackForensics).not.toHaveBeenCalled();
 
     // Return and open flagged Suspect track (Bravo): Evidence and Profile start ON.
-    await user.click(within(page).getByRole("button", { name: "Library" }));
+    await user.click(within(page).getByRole("button", { name: "All Tracks" }));
     await user.click(screen.getByRole("row", { name: /Bravo/ }));
     await user.keyboard("{Shift>}I{/Shift}");
     page = inspectRegion();

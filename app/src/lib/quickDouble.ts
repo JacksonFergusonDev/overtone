@@ -282,8 +282,8 @@ const FULL_DECK: DeckTransitionState = {
 const SILENT_DECK: DeckTransitionState = {
   fader: 0,
   low: 0,
-  mid: 0,
-  high: 0,
+  mid: 1,
+  high: 1,
   filter: 0,
   echoSend: 0,
   reverbSend: 0,

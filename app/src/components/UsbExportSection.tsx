@@ -12,7 +12,7 @@ import type {
   VibeId,
 } from "../lib/types";
 import { confirmAction } from "../store/confirm";
-import { runPlayerExport } from "../store/details";
+import { runPlayerExport } from "../store/jobRunners";
 import { useJobs } from "../store/jobs";
 import { useLibrary } from "../store/library";
 import { notifyError } from "../store/toasts";
