@@ -277,7 +277,7 @@ Known limit, nothing to check: the start time of a set played in another time zo
 - [ ] **B** Find out when Serato marks a track as played: load one and don't play it, play one for 5 seconds, and play one only in the headphones for over a minute. Then look at the three in **Data**, **Log**.
 - [x] Label a set **Ignored**: the numbers change, and it can be found again under **Ignored** in **Sets**. Checked December 30, 2026 (macOS 27.2.1 arm64, bundled debug build fc1cb21): imported a synthetic three-play Serato history into a scratch profile and temporarily lowered the set threshold to three. Ignoring the set removed all counted plays and it appeared under Ignored; clearing the label restored three plays and one set.
 - [x] Turn on the Plays column in **Settings**, **Appearance**, and sort by it. Checked December 30, 2026 (macOS 27.2.1 arm64, bundled debug build fc1cb21): after importing synthetic history into the scratch profile, the enabled column showed one play for each of two matched tracks and zero for the others. Sorting placed the two one-play tracks first. On December 29 the column was absent before history was imported.
-- [ ] **A** Export a table as CSV and open it in Numbers: accents and commas in titles are right.
+- [ ] **A** Export a table as CSV and open it in Numbers: accents and commas in titles are right. Partial check December 30, 2026 (macOS 27.2.1 arm64, bundled debug build fc1cb21): the native save dialog exported the synthetic three-play history to a temporary CSV, which parsed as a header and three rows. Numbers and accented or comma-containing titles remain to be checked.
 
 ## Desktop app commands
 
