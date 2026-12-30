@@ -797,7 +797,7 @@ Only on a ProMotion Mac. See [120 Hz frame pacing](decisions/visualizer-120hz-pa
 On a Mac whose display has EDR headroom, such as a MacBook Pro's built-in display. See [HDR output](decisions/visualizer-hdr-output.md).
 
 - [ ] **B** In a dim room, open **Particles**, **Black Hole**, **Pulsar**, **Fractal** and **Oscilloscope** and toggle **HDR** on each. Glints and cores go past white and the rest looks the same. Judge whether it is better or only brighter, and that nothing glares or flashes on a drop.
-- [ ] **A** Toggle **HDR** while a track plays and while a transition runs: the picture rebuilds within a few seconds and no switch afterwards looks wrong.
+- [ ] **A** Toggle **HDR** while a track plays and while a transition runs: the picture rebuilds within a few seconds and no switch afterwards looks wrong. Partial check December 29, 2026 (macOS 27.2.1 arm64, bundled debug build fc1cb21): while a scratch FLAC played, enabling HDR left Particles drawing, switching to Black Hole produced its picture, and disabling HDR left Black Hole drawing. HDR during an active transition and further scene switches remain open.
 - [ ] **B** With **HDR** on, turn the screen's brightness from low to full while **Black Hole** shows its orange look. Highlights dim toward standard white as the room runs out, and no core turns yellow or flat for more than about a second.
 - [ ] **A** Step **Black Hole** to its third look and toggle **HDR** twice. It stays in that look.
 - [ ] **A** Leave **HDR** on, restart the app, wait a few seconds, then open the Visualizer. The first picture comes as quickly as with **HDR** off, and the log shows the selected visualizer built once.
