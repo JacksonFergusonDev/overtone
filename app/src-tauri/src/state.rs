@@ -294,6 +294,7 @@ impl AppState {
         BeatDirs {
             models: self.model_dir.clone(),
             cache: self.beats_dir.clone(),
+            search_dirs: BeatDirs::bundled_model_dirs(),
         }
     }
 

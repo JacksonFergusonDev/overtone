@@ -191,9 +191,10 @@ pub fn map_tracks_local(
                     message,
                 }
             })?,
-            None => overtone_audio::analysis::beats::analyze_beat_structure(
+            None => overtone_audio::analysis::beats::analyze_beat_structure_with_search_dirs(
                 path,
                 models.yamnet.parent().unwrap_or(Path::new(".")),
+                &BeatDirs::bundled_model_dirs(),
             )?,
         };
         let act = activity::analyze_activity_with_models(path, models)?;

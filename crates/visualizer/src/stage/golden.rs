@@ -35,10 +35,10 @@ use std::time::{Duration, Instant};
 use overtone_model::{BeatStructure, SectionKind, TrackId, TrackSection};
 
 use super::{Sink, Stage, Switch, connect};
-use crate::Visualizer;
 use crate::frame::{DECON_BANDS, Frame, PARTIALS, SPECTRUM_BINS, WAVEFORM_SAMPLES};
 use crate::music::Conductor;
 use crate::pace::Level;
+use crate::{Visualizer, VisualizerKind};
 
 const FPS: f64 = 60.0;
 const STEP: f32 = 1.0 / 60.0;
@@ -549,16 +549,16 @@ impl Target {
     }
 }
 
-/// Every visualizer, by name.
-fn build(
-    name: &str,
+/// Every visualizer, built at the lighter golden-sheet quality.
+fn build_golden(
+    kind: VisualizerKind,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     format: wgpu::TextureFormat,
 ) -> Box<dyn Visualizer> {
     use crate::{black_hole, fractal, ink, oscilloscope, particles, pulsar};
-    match name {
-        "particles" => Box::new(particles::Particles::new(
+    match kind {
+        VisualizerKind::Particles => Box::new(particles::Particles::new(
             device,
             queue,
             format,
@@ -567,7 +567,7 @@ fn build(
                 grid: 40,
             },
         )),
-        "black_hole" => Box::new(black_hole::BlackHole::new(
+        VisualizerKind::BlackHole => Box::new(black_hole::BlackHole::new(
             device,
             queue,
             format,
@@ -576,7 +576,7 @@ fn build(
                 particles: 60_000,
             },
         )),
-        "ink" => Box::new(ink::Ink::new(
+        VisualizerKind::Ink => Box::new(ink::Ink::new(
             device,
             queue,
             format,
@@ -585,14 +585,14 @@ fn build(
                 detail: 2,
             },
         )),
-        "oscilloscope" => Box::new(oscilloscope::Oscilloscope::new(
+        VisualizerKind::Oscilloscope => Box::new(oscilloscope::Oscilloscope::new(
             device,
             queue,
             format,
             oscilloscope::Quality { side: 480 },
         )),
-        "fractal" => Box::new(fractal::Fractal::new(device, queue, format)),
-        "pulsar" => Box::new(pulsar::Pulsar::new(
+        VisualizerKind::Fractal => Box::new(fractal::Fractal::new(device, queue, format)),
+        VisualizerKind::Pulsar => Box::new(pulsar::Pulsar::new(
             device,
             queue,
             format,
@@ -601,29 +601,19 @@ fn build(
                 fog_side: 160,
             },
         )),
-        other => panic!("no visualizer {other}"),
     }
 }
 
-const VISUALIZERS: [&str; 6] = [
-    "particles",
-    "black_hole",
-    "ink",
-    "oscilloscope",
-    "fractal",
-    "pulsar",
-];
-
-/// Draws `name` through the script and returns the sheet of its moments.
+/// Draws `kind` through the script and returns the sheet of its moments.
 fn draw_visualizer(
-    name: &str,
+    kind: VisualizerKind,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     size: (u32, u32),
     late: u64,
 ) -> Picture {
     let target = Target::new(device, size);
-    let mut visualizer = build(name, device, queue, TARGET_FORMAT);
+    let mut visualizer = build_golden(kind, device, queue, TARGET_FORMAT);
     visualizer.resize(device, size.0, size.1);
     visualizer.set_look(0, true);
     visualizer.show();
@@ -706,28 +696,26 @@ fn draw_transitions(instance: &wgpu::Instance) -> Option<Picture> {
     let format = stage.format();
     let (device, queue) = (stage.device().clone(), stage.queue().clone());
     let mut visualizers = [
-        build("pulsar", &device, &queue, format),
-        build("oscilloscope", &device, &queue, format),
+        build_golden(VisualizerKind::Pulsar, &device, &queue, format),
+        build_golden(VisualizerKind::Oscilloscope, &device, &queue, format),
     ];
     for v in &mut visualizers {
         v.resize(&device, SMALL.0, SMALL.1);
         v.set_look(0, true);
         v.show();
     }
-    let names = ["pulsar", "oscilloscope"];
+    let names = [
+        VisualizerKind::Pulsar.snake_id(),
+        VisualizerKind::Oscilloscope.snake_id(),
+    ];
     let mut script = Script::new();
     // The music is well into the groove before anything switches.
     let mut now = Instant::now();
-    stage.frozen = Some(now);
     let mut on = 0;
-    stage.follow(names[on]);
+    stage.follow_at(names[on], now);
     for _ in 0..(3.0 * FPS) as usize {
-        let draw = |script: &mut Script, stage: &mut Stage, v: &mut Box<dyn Visualizer>| {
-            script.next(|moment| stage.draw(v.as_mut(), STEP, moment));
-        };
-        draw(&mut script, &mut stage, &mut visualizers[on]);
+        script.next(|moment| stage.draw_at(visualizers[on].as_mut(), STEP, moment, now));
         now += Duration::from_secs_f64(1.0 / FPS);
-        stage.frozen = Some(now);
     }
     let mut cells = Vec::new();
     for shuffled in [false, true] {
@@ -741,7 +729,7 @@ fn draw_transitions(instance: &wgpu::Instance) -> Option<Picture> {
         } else {
             (&mut second[0], &mut first[0])
         };
-        stage.switch(
+        stage.switch_at(
             old.as_mut(),
             names[to],
             Switch {
@@ -749,6 +737,7 @@ fn draw_transitions(instance: &wgpu::Instance) -> Option<Picture> {
                 beat,
                 live: true,
             },
+            now,
         );
         let began = now;
         let duration = stage.transitions.duration().expect("a transition");
@@ -756,9 +745,8 @@ fn draw_transitions(instance: &wgpu::Instance) -> Option<Picture> {
         let mut next = 0;
         while now < began + duration + Duration::from_millis(80) {
             now += Duration::from_secs_f64(1.0 / FPS);
-            stage.frozen = Some(now);
             script.next(|moment| {
-                stage.draw_with(new.as_mut(), Some(old.as_mut()), STEP, moment);
+                stage.draw_with_at(new.as_mut(), Some(old.as_mut()), STEP, moment, now);
             });
             if next < 3 && now - began >= wanted[next] {
                 cells.push(latest.picture());
@@ -797,9 +785,10 @@ fn every_visualizer_matches_its_golden_picture() {
         return;
     };
     let mut failures = Vec::new();
-    for name in VISUALIZERS {
+    for kind in VisualizerKind::ALL {
+        let name = kind.snake_id();
         let started = Instant::now();
-        let picture = draw_visualizer(name, &device, &queue, CELL, 0);
+        let picture = draw_visualizer(kind, &device, &queue, CELL, 0);
         eprintln!("golden: {name} drawn in {:.2?}", started.elapsed());
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             check(&format!("visualizer-{name}"), &picture);
@@ -844,12 +833,13 @@ fn sensitivity_report() {
             d.psnr, d.ssim, d.max, d.changed
         );
     };
-    for name in VISUALIZERS {
+    for kind in VisualizerKind::ALL {
+        let name = kind.snake_id();
         let golden = read_png(&golden_dir().join(format!("visualizer-{name}.png"))).unwrap();
-        let again = draw_visualizer(name, &device, &queue, CELL, 0);
+        let again = draw_visualizer(kind, &device, &queue, CELL, 0);
         show(&format!("{name}: rerun"), &golden, &again);
         for late in [1, 3] {
-            let moved = draw_visualizer(name, &device, &queue, CELL, late);
+            let moved = draw_visualizer(kind, &device, &queue, CELL, late);
             show(&format!("{name}: {late} frame(s) late"), &golden, &moved);
         }
         for (label, amount, every) in [
@@ -939,42 +929,10 @@ fn reel() {
     for (n, pair) in pairs.split(',').enumerate() {
         let (from, to) = pair.split_once('-').unwrap();
         let make = |name: &str| -> Box<dyn Visualizer> {
-            use crate::{black_hole, ink, oscilloscope, particles, pulsar};
-            let (device, queue) = (&device, &queue);
-            let mut made: Box<dyn Visualizer> = match name {
-                "particles" => Box::new(particles::Particles::new(
-                    device,
-                    queue,
-                    format,
-                    particles::Quality::default(),
-                )),
-                "black_hole" => Box::new(black_hole::BlackHole::new(
-                    device,
-                    queue,
-                    format,
-                    black_hole::Quality::default(),
-                )),
-                "ink" => Box::new(ink::Ink::new(
-                    device,
-                    queue,
-                    format,
-                    ink::Quality::default(),
-                )),
-                "oscilloscope" => Box::new(oscilloscope::Oscilloscope::new(
-                    device,
-                    queue,
-                    format,
-                    oscilloscope::Quality::default(),
-                )),
-                "pulsar" => Box::new(pulsar::Pulsar::new(
-                    device,
-                    queue,
-                    format,
-                    pulsar::Quality::default(),
-                )),
-                other => build(other, device, queue, format),
-            };
-            made.resize(device, size.0, size.1);
+            let kind =
+                VisualizerKind::from_id(name).unwrap_or_else(|| panic!("no visualizer {name}"));
+            let mut made = kind.build(&device, &queue, format);
+            made.resize(&device, size.0, size.1);
             made.set_look(n % made.looks(), true);
             made.show();
             made
@@ -982,25 +940,20 @@ fn reel() {
         let (mut old, mut new) = (make(from), make(to));
         let mut script = Script::new();
         let mut now = Instant::now();
-        stage.frozen = Some(now);
-        stage.follow(from);
+        stage.follow_at(from, now);
         let mut out = std::io::BufWriter::new(
             std::fs::File::create(format!("{folder}/{n}-{from}-{to}.rgb")).unwrap(),
         );
         let mut keep = |latest: &Latest| out.write_all(&latest.picture().rgb).unwrap();
-        let mut tick = |stage: &mut Stage| {
-            now += Duration::from_secs_f64(1.0 / FPS);
-            stage.frozen = Some(now);
-        };
         // The new one has run before, as one you come back to has.
         for _ in 0..90 {
-            stage.follow(to);
-            script.next(|moment| stage.draw(new.as_mut(), STEP, moment));
+            stage.follow_at(to, now);
+            script.next(|moment| stage.draw_at(new.as_mut(), STEP, moment, now));
         }
-        stage.follow(from);
+        stage.follow_at(from, now);
         for step in 0..150 {
-            tick(&mut stage);
-            script.next(|moment| stage.draw(old.as_mut(), STEP, moment));
+            now += Duration::from_secs_f64(1.0 / FPS);
+            script.next(|moment| stage.draw_at(old.as_mut(), STEP, moment, now));
             if step >= 120 {
                 keep(&latest);
             }
@@ -1011,15 +964,15 @@ fn reel() {
             beat,
             live: true,
         };
-        stage.switch(old.as_mut(), to, how);
+        stage.switch_at(old.as_mut(), to, how, now);
         new.show();
         let duration = stage.transitions.duration().unwrap();
         for _ in 0..(duration.as_secs_f64() * FPS) as usize + 40 {
             script.next(|moment| {
-                stage.draw_with(new.as_mut(), Some(old.as_mut()), STEP, moment);
+                stage.draw_with_at(new.as_mut(), Some(old.as_mut()), STEP, moment, now);
             });
             keep(&latest);
-            tick(&mut stage);
+            now += Duration::from_secs_f64(1.0 / FPS);
         }
         eprintln!("reel: {pair} lasted {duration:?}");
     }

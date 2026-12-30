@@ -49,8 +49,8 @@ pub use track::{
 };
 pub use vibe::{MAX_VIBE_PATH_CHARS, VIBE_SEPARATOR, Vibe, VibeId, VibePath, VibePathError};
 pub use visualizer::{
-    BeatStructure, GridReview, OutputDevice, OutputDevices, PlaybackState, SectionKind,
-    TrackSection,
+    BeatStructure, DECON_BANDS, GridReview, OutputDevice, OutputDevices, PARTIALS, PlaybackState,
+    SILENT_LUFS, SPECTRUM_BINS, SectionKind, TrackSection, VisualizerFrame, WAVEFORM_SAMPLES,
 };
 
 use serde::{Deserialize, Serialize};

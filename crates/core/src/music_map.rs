@@ -15,7 +15,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use overtone_audio::analysis::activity::{self, ACTIVITY_MODEL, ActivityResult};
-use overtone_audio::analysis::beats::analyze_beat_structure;
+use overtone_audio::analysis::beats::analyze_beat_structure_with_search_dirs;
 use overtone_library::{Library, MapVersion, StoredMusicMap};
 use overtone_model::{
     BeatStructure, Instrument, InstrumentLane, MusicMap, SectionKind, TimeRange, TrackId,
@@ -314,7 +314,11 @@ pub fn analyze_local(
                 message,
             }
         })?,
-        None => analyze_beat_structure(path, model_dir)?,
+        None => analyze_beat_structure_with_search_dirs(
+            path,
+            model_dir,
+            &BeatDirs::bundled_model_dirs(),
+        )?,
     };
     let inference_start = Cell::new(Instant::now());
     let activity = activity::analyze_activity_with_progress(path, &models, &|done, total| {

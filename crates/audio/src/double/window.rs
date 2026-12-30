@@ -7,10 +7,8 @@
 //! track's bounds so `anchor_sec` always lands at exact frame `pre_frames`.
 
 use std::path::Path;
-use std::time::Duration;
 
 use crate::AudioError;
-use crate::analysis::decode::Decoder;
 use crate::analysis::source::Source;
 use crate::resample::{StereoResampler, downmix_to_stereo};
 
@@ -80,7 +78,7 @@ pub fn decode_deck_window(
     out.reserve(frames_to_decode * 2 + 4096);
 
     if frames_to_decode > 0 {
-        let mut source = open_window_source(path, file_start_sec)?;
+        let mut source = Source::open_with_fallback(path, Some(file_start_sec))?;
         let mut resampler = StereoResampler::new(source.info().sample_rate_hz.max(1), target_sr);
         let mut stereo = Vec::with_capacity(16_384);
 
@@ -107,29 +105,6 @@ pub fn decode_deck_window(
         sample_rate: target_sr,
         anchor_frame: pre_frames,
     })
-}
-
-fn open_window_source(path: &Path, start_sec: f64) -> Result<Source, AudioError> {
-    match Decoder::open(path) {
-        Ok(mut decoder) => {
-            if start_sec > 0.0 {
-                let sr = f64::from(decoder.info().sample_rate_hz.max(1));
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                let start_frame = (start_sec * sr).round() as u64;
-                decoder.seek_to_frame(start_frame)?;
-            }
-            Ok(Source::Symphonia(decoder))
-        }
-        Err(AudioError::UnsupportedCodec { .. }) => {
-            let ffmpeg = overtone_ffmpeg::Ffmpeg::locate().map_err(|err| AudioError::Decode {
-                path: path.to_path_buf(),
-                message: err.to_string(),
-            })?;
-            let start = (start_sec > 0.0).then(|| Duration::from_secs_f64(start_sec));
-            Source::ffmpeg_from(&ffmpeg, path, start)
-        }
-        Err(err) => Err(err),
-    }
 }
 
 #[cfg(test)]

@@ -23,6 +23,29 @@ const SINC_LEN: usize = 256;
 /// -3 dB, the ITU-R BS.775 weight for center and surround channels.
 const MINUS_3_DB: f32 = std::f32::consts::FRAC_1_SQRT_2;
 
+/// Appends `input` (interleaved, `channels` wide) to `out` as mono by
+/// averaging all channels per frame.
+pub(crate) fn downmix_to_mono(input: &[f32], channels: usize, out: &mut Vec<f32>) {
+    match channels {
+        0 => {}
+        1 => out.extend_from_slice(input),
+        2 => {
+            let (pairs, _) = input.as_chunks::<2>();
+            out.reserve(pairs.len());
+            for &[l, r] in pairs {
+                out.push(f32::midpoint(l, r));
+            }
+        }
+        n => {
+            let scale = 1.0 / n as f32;
+            out.reserve(input.len() / n);
+            for frame in input.chunks_exact(n) {
+                out.push(frame.iter().sum::<f32>() * scale);
+            }
+        }
+    }
+}
+
 /// Appends `input` (interleaved, `channels` wide) to `out` as interleaved
 /// stereo. Mono is copied to both sides. More than two channels are mixed
 /// down with the BS.775 weights, assuming the channel order WAV, FLAC,
