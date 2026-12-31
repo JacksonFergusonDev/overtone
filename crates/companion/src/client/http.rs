@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use overtone_library::CompanionAudioQuality;
-use overtone_model::{HostId, RemoteTrackId};
+use overtone_model::{HostId, RemoteTrackId, Secret};
 
 use crate::protocol::{
     CATALOG_FORMATS, CatalogResponse, CompanionOpEnvelope, HealthResponse, IdentityResponse,
@@ -45,17 +45,17 @@ fn agent(read_timeout: Duration) -> ureq::Agent {
 #[derive(Debug, Clone)]
 pub struct CompanionClient {
     base_url: String,
-    token: String,
+    token: Secret,
     agent: ureq::Agent,
     audio_agent: ureq::Agent,
 }
 
 impl CompanionClient {
-    pub fn new(base_url: impl Into<String>, token: impl Into<String>) -> Self {
+    pub fn new(base_url: impl Into<String>, token: &Secret) -> Self {
         let base_url = base_url.into().trim_end_matches('/').to_string();
         Self {
             base_url,
-            token: token.into(),
+            token: token.clone(),
             agent: agent(READ_TIMEOUT),
             audio_agent: agent(AUDIO_READ_TIMEOUT),
         }
@@ -156,7 +156,7 @@ impl CompanionClient {
     }
 
     fn auth_header(&self) -> String {
-        format!("Bearer {}", self.token)
+        format!("Bearer {}", self.token.expose())
     }
 
     pub fn health(&self) -> Result<HealthResponse, CompanionError> {
@@ -480,6 +480,14 @@ mod resumable_tests {
     }
 
     #[test]
+    fn debug_output_hides_the_token() {
+        let client = CompanionClient::new("http://127.0.0.1:9", &Secret::new("hunter2"));
+        let debug = format!("{client:?}");
+        assert!(!debug.contains("hunter2"), "{debug}");
+        assert_eq!(client.auth_header(), "Bearer hunter2");
+    }
+
+    #[test]
     fn resumable_download_stops_after_one_416_retry() {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let addr = listener.local_addr().expect("addr");
@@ -507,7 +515,7 @@ mod resumable_tests {
         std::fs::write(&dest, b"stale-partial").expect("seed partial");
         std::fs::write(version_tag_path(&dest), "\"etag-v1\"").expect("seed etag");
 
-        let client = CompanionClient::new(format!("http://{addr}"), "token");
+        let client = CompanionClient::new(format!("http://{addr}"), &Secret::new("token"));
         let err = client
             .download_original_resumable(RemoteTrackId(7), &dest)
             .expect_err("double 416 must fail without recursing");
@@ -570,7 +578,7 @@ mod resumable_tests {
         std::fs::write(&dest, b"too-long-partial-file").expect("seed partial");
         std::fs::write(version_tag_path(&dest), "\"etag-v1\"").expect("seed etag");
 
-        let client = CompanionClient::new(format!("http://{addr}"), "token");
+        let client = CompanionClient::new(format!("http://{addr}"), &Secret::new("token"));
         let size = client
             .download_original_resumable(RemoteTrackId(7), &dest)
             .expect("retry succeeds");

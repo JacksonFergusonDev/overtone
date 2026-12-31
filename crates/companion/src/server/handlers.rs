@@ -10,7 +10,7 @@ use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use overtone_library::Library;
-use overtone_model::{AudioFormat, DeviceId, RemoteTrackId, TrackId};
+use overtone_model::{AudioFormat, DeviceId, RemoteTrackId, Secret, TrackId};
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
@@ -106,17 +106,18 @@ impl From<tokio::task::JoinError> for ApiError {
     }
 }
 
-fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
+fn extract_bearer_token(headers: &HeaderMap) -> Option<Secret> {
     let raw = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     raw.strip_prefix("Bearer ")
         .map(str::trim)
         .filter(|t| !t.is_empty())
+        .map(Secret::new)
 }
 
 fn authenticate_request(lib: &Library, headers: &HeaderMap) -> Result<DeviceId, ApiError> {
     let token = extract_bearer_token(headers)
         .ok_or_else(|| ApiError::unauthorized("missing bearer token"))?;
-    let hashed = hash_token(token);
+    let hashed = hash_token(&token);
     let server = lib.companion_server();
     let device = server
         .find_active_companion_device_by_token_hash(&hashed)?
@@ -150,7 +151,7 @@ pub(super) async fn handle_pair(
     let token = generate_token();
     let token_hash = hash_token(&token);
     let lib_path = state.config.library_path.clone();
-    let previous_hash = req.previous_token.as_deref().map(hash_token);
+    let previous_hash = req.previous_token.as_ref().map(hash_token);
     let device_id_clone = device_id.clone();
 
     let paired = tokio::task::spawn_blocking(move || -> Result<bool, ApiError> {

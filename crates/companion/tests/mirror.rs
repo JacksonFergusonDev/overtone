@@ -79,7 +79,7 @@ impl World {
         let mirror_root = base.join("Mirror");
         std::fs::create_dir(&mirror_root).expect("mirror folder");
         Self {
-            client: CompanionClient::new(&url, token),
+            client: CompanionClient::new(&url, &token),
             dir,
             server_lib,
             mac_lib_path,

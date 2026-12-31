@@ -76,7 +76,7 @@ pub async fn restore_comments<R: Runtime>(app: AppHandle<R>) -> Result<MirrorRep
 
 #[cfg(test)]
 mod tests {
-    use overtone_core::model::TrackId;
+    use overtone_core::model::{ErrorCode, TrackId};
     use tempfile::TempDir;
 
     use super::*;
@@ -109,19 +109,25 @@ mod tests {
         assert_eq!(plan(&state, Some("Dubs/Deep")).expect("scoped").len(), 1);
         assert_eq!(
             plan(&state, Some("Nope")).expect_err("no vibe").code,
-            "not_found"
+            ErrorCode::NotFound
         );
         assert_eq!(
             plan(&state, Some("a%%b")).expect_err("bad").code,
-            "invalid_vibe"
+            ErrorCode::InvalidVibe
         );
 
         // Another job may be rewriting the same files.
         let file = tracks(&state).expect("tracks")[0].path.clone();
         let before = std::fs::read(&file).expect("read");
         let job = state.start_job("an audit").expect("slot");
-        assert_eq!(apply(&state, None, &none).expect_err("busy").code, "busy");
-        assert_eq!(restore(&state, &none).expect_err("busy").code, "busy");
+        assert_eq!(
+            apply(&state, None, &none).expect_err("busy").code,
+            ErrorCode::Busy
+        );
+        assert_eq!(
+            restore(&state, &none).expect_err("busy").code,
+            ErrorCode::Busy
+        );
         assert_eq!(std::fs::read(&file).expect("read"), before);
         drop(job);
 

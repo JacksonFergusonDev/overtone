@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use overtone_core::model::{
     DoubleLiveControls, DoublePlaybackState, DoublePrepareRequest, DoubleSessionSnapshot,
-    PlaybackState, TrackId,
+    ErrorCode, PlaybackState, TrackId,
 };
 use overtone_core::quick_double::{
     self, CachedDeckWindow, DeckInput, effective_deck_bpm, resolve_anchors,
@@ -177,7 +177,7 @@ fn prepare_sync_with_gen(
 ) -> Result<DoubleSessionSnapshot, CommandError> {
     if request.track_a == request.track_b {
         return Err(CommandError {
-            code: "invalid_pair".into(),
+            code: ErrorCode::InvalidPair,
             message: "Choose two different tracks for Deck A and Deck B.".into(),
         });
     }
@@ -198,7 +198,7 @@ fn prepare_sync_with_gen(
         && state.double_prepare_gen() != expected
     {
         return Err(CommandError {
-            code: "superseded".into(),
+            code: ErrorCode::Superseded,
             message: "Superseded by a newer playback request.".into(),
         });
     }
@@ -413,7 +413,7 @@ mod tests {
             },
         )
         .expect_err("same track must fail");
-        assert_eq!(same_err.code, "invalid_pair");
+        assert_eq!(same_err.code, ErrorCode::InvalidPair);
 
         let snap = prepare_sync(
             &state,

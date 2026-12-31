@@ -157,7 +157,7 @@ mod tests {
 
     use overtone_model::{
         HostId, IntegrityCheck, MetadataField, NewSuggestion, QualityReport, QualityVerdict,
-        ReviewStatus,
+        ReviewStatus, Secret,
     };
 
     use super::*;
@@ -195,7 +195,7 @@ mod tests {
             &HostId::new("host-1"),
             "Server",
             "http://127.0.0.1:1234",
-            "tok",
+            &Secret::new("tok"),
         )
         .expect("host");
 

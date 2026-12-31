@@ -9,6 +9,7 @@ mod companion;
 mod conversion;
 mod dj_set;
 mod double;
+mod error_code;
 mod import_check;
 mod integrity;
 mod key;
@@ -17,6 +18,7 @@ mod metadata;
 mod music_map;
 mod playback;
 mod quality;
+mod secret;
 mod structure;
 mod track;
 mod vibe;
@@ -31,6 +33,7 @@ pub use double::{
     DoubleSessionSnapshot, DoubleStretchMode, DoubleTransitionConfig, DoubleTransitionPreset,
     EchoDivision, TransitionAnchor, TransitionCurve,
 };
+pub use error_code::ErrorCode;
 pub use import_check::{ImportCheck, ImportFinding, ImportIssue, ImportSeverity};
 pub use integrity::IntegrityCheck;
 pub use key::MusicalKey;
@@ -49,6 +52,7 @@ pub use quality::{
     ForensicFrameGrid, ForensicOpusEdge, ForensicWall, LoudnessReport, ModelOpinion,
     ModelWindowScore, QualityReport, QualityVerdict, ReviewStatus, TrackForensics, WallShape,
 };
+pub use secret::Secret;
 pub use structure::{BeatStructure, GridReview, SectionKind, TrackSection};
 pub use track::{
     AUDIO_EXTENSIONS, AudioFormat, AudioProperties, Track, TrackId, TrackTags, is_audio_extension,

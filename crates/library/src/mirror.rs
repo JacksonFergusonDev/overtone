@@ -305,6 +305,8 @@ fn decode_config(row: &rusqlite::Row<'_>) -> rusqlite::Result<MirrorConfig> {
 
 #[cfg(test)]
 mod tests {
+    use overtone_model::Secret;
+
     use super::*;
     use crate::tracks::tests::scanned;
 
@@ -314,7 +316,7 @@ mod tests {
 
     fn library() -> (Library, TrackId, TrackId) {
         let lib = Library::open_in_memory().expect("open");
-        lib.upsert_companion_host(&pi(), "Pi", "http://pi", "t")
+        lib.upsert_companion_host(&pi(), "Pi", "http://pi", &Secret::new("t"))
             .expect("host");
         let mut a = scanned("/m/a.flac");
         a.audio_hash = Some("same".into());
@@ -387,8 +389,13 @@ mod tests {
     #[test]
     fn only_tracks_this_server_could_have_moved_are_candidates() {
         let (lib, a, b) = library();
-        lib.upsert_companion_host(&HostId::new("other"), "Other", "http://other", "t")
-            .expect("host");
+        lib.upsert_companion_host(
+            &HostId::new("other"),
+            "Other",
+            "http://other",
+            &Secret::new("t"),
+        )
+        .expect("host");
         let scan = |path: &str| {
             let mut track = scanned(path);
             track.audio_hash = Some("same".into());

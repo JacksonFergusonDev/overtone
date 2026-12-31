@@ -18,7 +18,7 @@ use overtone_audio::tags::{
 };
 use overtone_fs::ProtectedRoots;
 use overtone_library::Library;
-use overtone_model::{FieldSource, MetadataField, TrackId, TrackTags};
+use overtone_model::{ErrorCode, FieldSource, MetadataField, TrackId, TrackTags};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -157,7 +157,7 @@ pub fn apply_tag_writes(
 
 fn stale(path: &str, what: &str) -> Failure {
     Failure {
-        code: "stale_preview".into(),
+        code: ErrorCode::StalePreview,
         message: format!("{what} in {path} changed since the preview; preview again"),
     }
 }
@@ -170,7 +170,7 @@ fn apply_one(
     let track = library.track(plan.track_id).map_err(core)?;
     if track.path != plan.path {
         return Err(Failure {
-            code: "stale_preview".into(),
+            code: ErrorCode::StalePreview,
             message: format!("{} moved since the preview", plan.path),
         });
     }
@@ -384,8 +384,8 @@ mod tests {
         let protected = ProtectedRoots::new([path.parent().expect("dir").to_path_buf()]);
         let report = apply_tag_writes(lib, &[stale, plan[0].clone()], &protected, None, &|_| {});
         assert_eq!(report.failed.len(), 2);
-        assert_eq!(report.failed[0].code, "stale_preview");
-        assert_eq!(report.failed[1].code, "protected_path");
+        assert_eq!(report.failed[0].code, ErrorCode::StalePreview);
+        assert_eq!(report.failed[1].code, ErrorCode::ProtectedPath);
         assert!(
             tracks_with_original_tags(lib).expect("list").is_empty(),
             "a refused write leaves nothing to restore"

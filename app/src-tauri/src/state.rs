@@ -439,6 +439,7 @@ impl AppState {
 
 #[cfg(test)]
 pub mod tests {
+    use overtone_core::model::ErrorCode;
     use tempfile::TempDir;
 
     use super::*;
@@ -470,7 +471,7 @@ pub mod tests {
         std::fs::write(&blocker, b"").expect("seed");
         let state = AppState::open(Some(&blocker.join("lib.sqlite")), dir.path().join("c"));
         let err = state.status().expect_err("should fail");
-        assert_eq!(err.code, "library");
+        assert_eq!(err.code, ErrorCode::Library);
     }
 
     #[test]
@@ -482,7 +483,7 @@ pub mod tests {
         assert!(slot.is_busy());
 
         let err = slot.try_acquire("an audit").err().expect("busy");
-        assert_eq!(err.code, "busy");
+        assert_eq!(err.code, ErrorCode::Busy);
         assert_eq!(err.message, "a USB export is already running");
 
         slot.cancel();
@@ -508,7 +509,7 @@ pub mod tests {
         let state = state_in(&dir);
         let job = state.start_job("a FLAC conversion").expect("first");
         let err = state.start_job("an audit").err().expect("busy");
-        assert_eq!(err.code, "busy");
+        assert_eq!(err.code, ErrorCode::Busy);
         assert_eq!(err.message, "a FLAC conversion is already running");
 
         state.cancel_audit();

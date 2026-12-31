@@ -786,7 +786,7 @@ fn run_jobs(
 #[cfg(test)]
 mod tests {
     use overtone_library::ScannedTrack;
-    use overtone_model::{AudioProperties, TrackTags};
+    use overtone_model::{AudioProperties, ErrorCode, TrackTags};
     use overtone_testkit::{Fixture, Signal, TempLibrary};
 
     use super::*;
@@ -1050,7 +1050,7 @@ mod tests {
             &|_| {},
         )
         .expect_err("no players");
-        assert_eq!(err.code(), "export_refused");
+        assert_eq!(err.code(), ErrorCode::ExportRefused);
     }
 
     /// ffmpeg reads the tags of an Ogg file as the audio stream's, so an

@@ -309,7 +309,7 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::Ordering;
 
-    use overtone_core::model::QualityVerdict;
+    use overtone_core::model::{ErrorCode, QualityVerdict};
     use tempfile::TempDir;
 
     use super::*;
@@ -355,7 +355,7 @@ mod tests {
             ReviewStatus::VerifiedOk
         );
         let err = mark_review(&state, TrackId(999), ReviewStatus::VerifiedOk).expect_err("unknown");
-        assert_eq!(err.code, "not_found");
+        assert_eq!(err.code, ErrorCode::NotFound);
     }
 
     #[test]
@@ -500,7 +500,7 @@ mod tests {
             false,
         )
         .expect_err("missing");
-        assert_eq!(err.code, "io");
+        assert_eq!(err.code, ErrorCode::Io);
     }
 
     #[test]

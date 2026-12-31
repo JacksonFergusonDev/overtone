@@ -13,8 +13,8 @@ use overtone_companion::{
 use overtone_library::{Library, ScannedTrack};
 use overtone_model::{
     AudioFormat, AudioProperties, DeviceId, EmbeddedKeyBpm, HostId, MetadataField, OpId,
-    QualityReport, QualityVerdict, RemoteTrackId, RemoteVibeId, ReviewStatus, TrackId, TrackTags,
-    VibeId, VibePath,
+    QualityReport, QualityVerdict, RemoteTrackId, RemoteVibeId, ReviewStatus, Secret, TrackId,
+    TrackTags, VibeId, VibePath,
 };
 
 struct Host {
@@ -732,7 +732,12 @@ fn two_hosts_with_a_vibe_of_the_same_name_do_not_take_it_from_each_other() {
         let dubs = host.vibe("Dubs");
         host.lib.assign_vibe(&[host.track], dubs).expect("assign");
         phone
-            .upsert_companion_host(&HostId::new(name), name, "http://host", "token")
+            .upsert_companion_host(
+                &HostId::new(name),
+                name,
+                "http://host",
+                &Secret::new("token"),
+            )
             .expect("host");
         sync(&mut phone, name, host);
     }

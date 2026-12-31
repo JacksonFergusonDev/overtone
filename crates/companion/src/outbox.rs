@@ -178,7 +178,7 @@ mod tests {
     use std::collections::HashSet;
 
     use overtone_library::{MirrorState, ScannedTrack};
-    use overtone_model::{AudioProperties, EmbeddedKeyBpm, ReviewStatus, TrackTags};
+    use overtone_model::{AudioProperties, EmbeddedKeyBpm, ReviewStatus, Secret, TrackTags};
 
     use super::*;
 
@@ -198,7 +198,12 @@ mod tests {
     fn track_ops_record_remote_track_id_for_mirrored_and_companion_tracks_only() {
         let library = Library::open_in_memory().expect("library");
         library
-            .upsert_companion_host(&HostId::new("pi"), "Pi", "http://pi:4242", "token")
+            .upsert_companion_host(
+                &HostId::new("pi"),
+                "Pi",
+                "http://pi:4242",
+                &Secret::new("token"),
+            )
             .expect("host");
         let (mirrored, _) = library
             .upsert_scanned(&scanned("/m/a.flac", "a"))
@@ -252,7 +257,7 @@ mod tests {
                 &HostId::new("mirror-host"),
                 "Home",
                 "http://home:4242",
-                "t1",
+                &Secret::new("t1"),
             )
             .expect("mirror host");
         library
@@ -260,7 +265,7 @@ mod tests {
                 &HostId::new("phone-host"),
                 "Desktop",
                 "http://mac:4242",
-                "t2",
+                &Secret::new("t2"),
             )
             .expect("phone host");
         library

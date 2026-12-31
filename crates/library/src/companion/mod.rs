@@ -7,7 +7,7 @@ mod server;
 
 use std::path::PathBuf;
 
-use overtone_model::{DeviceId, HostId, OpId, RemoteTrackId, TrackId, UnixMillis};
+use overtone_model::{DeviceId, HostId, OpId, RemoteTrackId, Secret, TrackId, UnixMillis};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -63,7 +63,7 @@ pub struct CompanionHost {
     pub base_url: String,
     #[serde(skip_serializing)]
     #[ts(skip)]
-    pub token: String,
+    pub token: Secret,
     pub last_rev: u64,
     pub last_synced_at: Option<UnixMillis>,
     pub audio_quality: CompanionAudioQuality,

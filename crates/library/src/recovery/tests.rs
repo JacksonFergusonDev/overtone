@@ -1,4 +1,4 @@
-use overtone_model::{HostId, RemoteTrackId};
+use overtone_model::{HostId, RemoteTrackId, Secret};
 
 use super::*;
 use tempfile::TempDir;
@@ -268,7 +268,12 @@ fn linked_catalog_changes_are_unavailable_but_local_track_edits_can_be_recovered
     let (_dir, library) = fixture();
     let vibe = library.create_vibe(&"Shared".parse().unwrap()).unwrap();
     library
-        .upsert_companion_host(&HostId::new("host"), "Server", "http://host", "fixture")
+        .upsert_companion_host(
+            &HostId::new("host"),
+            "Server",
+            "http://host",
+            &Secret::new("fixture"),
+        )
         .unwrap();
     library
         .upsert_companion_track(TrackId(1), &HostId::new("host"), RemoteTrackId(4), None)

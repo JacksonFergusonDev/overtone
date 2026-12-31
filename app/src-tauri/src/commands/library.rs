@@ -262,6 +262,7 @@ pub fn allow_startup_directories<R: Runtime>(app: &AppHandle<R>, state: &AppStat
 pub mod tests {
     use std::sync::Mutex;
 
+    use overtone_core::model::ErrorCode;
     use overtone_testkit::{Fixture, Signal, write_fixture};
     use tempfile::TempDir;
 
@@ -331,7 +332,7 @@ pub mod tests {
         let dir = TempDir::new().expect("tempdir");
         let state = scanned_state(&dir, 1);
         let err = add_library_root(&state, &dir.path().join("nope")).expect_err("missing folder");
-        assert_eq!(err.code, "invalid_root");
+        assert_eq!(err.code, ErrorCode::InvalidRoot);
         let id = roots(&state).expect("roots")[0].id;
         let removed = forget_root(&state, id).expect("remove").expect("existed");
         assert_eq!(removed.id, id);

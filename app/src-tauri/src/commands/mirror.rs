@@ -501,7 +501,8 @@ pub(crate) fn unlink(state: &AppState, host_id: &HostId) -> Result<(), CommandEr
 mod tests {
     use overtone_core::library::ScannedTrack;
     use overtone_core::model::{
-        AudioProperties, EmbeddedKeyBpm, OpId, RemoteTrackId, RemoteVibeId, TrackTags, VibePath,
+        AudioProperties, EmbeddedKeyBpm, ErrorCode, OpId, RemoteTrackId, RemoteVibeId, Secret,
+        TrackTags, VibePath,
     };
     use tauri::async_runtime::block_on;
     use tempfile::TempDir;
@@ -541,7 +542,7 @@ mod tests {
 
         assert!(mac.companion_server().lock().expect("lock").is_none());
         let refused = block_on(start_host(&mac, Some(0))).expect_err("one role at a time");
-        assert_eq!(refused.code, "unavailable");
+        assert_eq!(refused.code, ErrorCode::Unavailable);
         block_on(resume_host(&mac));
         assert!(mac.companion_server().lock().expect("lock").is_none());
 
@@ -560,7 +561,7 @@ mod tests {
                     &HostId::new("pi"),
                     "Pi",
                     "http://pi:4242",
-                    "token",
+                    &Secret::new("token"),
                 )?;
                 library.set_mirror_config(&MirrorConfig {
                     host_id: HostId::new("pi"),
@@ -605,7 +606,12 @@ mod tests {
     fn an_edit_to_a_mirrored_track_is_queued_for_its_server() {
         let library = Library::open_in_memory().expect("library");
         library
-            .upsert_companion_host(&HostId::new("pi"), "Pi", "http://pi:4242", "token")
+            .upsert_companion_host(
+                &HostId::new("pi"),
+                "Pi",
+                "http://pi:4242",
+                &Secret::new("token"),
+            )
             .expect("host");
         let scanned = |path: &str, hash: &str| ScannedTrack {
             path: path.to_owned(),
@@ -850,13 +856,13 @@ mod tests {
         let paired =
             CompanionClient::pair(&format!("http://{other_address}"), &other_code, "Check")
                 .expect("unspent");
-        assert!(!paired.token.is_empty());
+        assert!(!paired.token.expose().is_empty());
 
         // While a pass runs, the server must not change under it.
         let address = format!("localhost:{}", port(&server));
         let pass = mac.begin_mirror().expect("a pass");
         let busy = reconnect_mirror(&mac, &host_id, &address, None).expect_err("busy");
-        assert_eq!(busy.code, "busy");
+        assert_eq!(busy.code, ErrorCode::Busy);
         drop(pass);
         reconnect_mirror(&mac, &host_id, &address, None).expect("after the pass");
     }

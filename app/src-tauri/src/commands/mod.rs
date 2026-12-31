@@ -80,6 +80,8 @@ impl Throttle {
 
 #[cfg(test)]
 mod tests {
+    use overtone_core::model::ErrorCode;
+
     use super::*;
 
     #[test]
@@ -96,7 +98,7 @@ mod tests {
     fn bad_vibe_paths_report_invalid_vibe() {
         assert_eq!(
             parse_vibe("a%%b").expect_err("invalid").code,
-            "invalid_vibe"
+            ErrorCode::InvalidVibe
         );
         assert!(parse_vibe("Dubs/Deep").is_ok());
     }

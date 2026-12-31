@@ -4,6 +4,7 @@
  * (path relative to the test file), then configure `backend.*` per test.
  */
 import { vi } from "vitest";
+import type { CommandError } from "../api";
 import type { Backend } from "../lib/backend";
 import { defaultTransitionConfig } from "../lib/quickDouble";
 import type {
@@ -747,9 +748,7 @@ export function errorMessage(error: unknown): string {
   return String(error);
 }
 
-export function isCommandError(
-  value: unknown,
-): value is { code: string; message: string } {
+export function isCommandError(value: unknown): value is CommandError {
   return (
     typeof value === "object" &&
     value !== null &&

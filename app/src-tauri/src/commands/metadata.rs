@@ -11,7 +11,7 @@ use overtone_core::lookup::{
     self, LookupConfig, LookupOptions, LookupProgress, LookupReport, SETTING_CONTACT,
 };
 use overtone_core::model::{
-    FieldValue, MetadataField, MetadataSuggestion, SuggestionId, SuggestionStatus, TrackId,
+    FieldValue, MetadataField, MetadataSuggestion, Secret, SuggestionId, SuggestionStatus, TrackId,
 };
 use overtone_core::tags::MirrorReport;
 use overtone_core::writeback::{self, TagWritePlan, TagWriteProgress};
@@ -139,14 +139,14 @@ pub fn settings(library: &Library) -> Result<LookupSettings, CoreError> {
 /// string removes it.
 pub fn save_settings(
     library: &Library,
-    acoustid_key: Option<String>,
-    discogs_token: Option<String>,
+    acoustid_key: Option<Secret>,
+    discogs_token: Option<Secret>,
     contact: Option<String>,
 ) -> Result<LookupSettings, CoreError> {
     lookup::save_settings(
         library,
-        acoustid_key.as_deref(),
-        discogs_token.as_deref(),
+        acoustid_key.as_ref(),
+        discogs_token.as_ref(),
         contact.as_deref(),
     )?;
     settings(library)
@@ -293,8 +293,8 @@ pub fn lookup_settings(state: State<'_, AppState>) -> Result<LookupSettings, Com
 #[tauri::command(async)]
 pub fn set_lookup_settings(
     state: State<'_, AppState>,
-    acoustid_key: Option<String>,
-    discogs_token: Option<String>,
+    acoustid_key: Option<Secret>,
+    discogs_token: Option<Secret>,
     contact: Option<String>,
 ) -> Result<LookupSettings, CommandError> {
     state.with_library(|library| save_settings(library, acoustid_key, discogs_token, contact))
@@ -368,8 +368,8 @@ mod tests {
             .expect("title");
         assert_eq!(title.source, FieldSource::File);
 
-        let saved =
-            save_settings(&library, Some("key".into()), None, Some(" ".into())).expect("save");
+        let saved = save_settings(&library, Some(Secret::new("key")), None, Some(" ".into()))
+            .expect("save");
         assert!(saved.acoustid_key_set && !saved.discogs_token_set);
         assert_eq!(saved.contact, None);
     }

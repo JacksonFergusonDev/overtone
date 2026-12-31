@@ -537,6 +537,7 @@ pub(crate) fn finish_single_file(db: MasterDb, copy: &Path) -> Result<(), CoreEr
 #[cfg(test)]
 mod tests {
     use overtone_library::{ScannedTrack, SyncStatus};
+    use overtone_model::ErrorCode;
     use overtone_sync_rekordbox::master_db::fixture;
     use tempfile::TempDir;
 
@@ -721,14 +722,14 @@ mod tests {
                     app: true,
                     agent: false,
                 },
-                "dj_app_running",
+                ErrorCode::DjAppRunning,
             ),
             (
                 RunningState {
                     app: false,
                     agent: true,
                 },
-                "dj_app_running",
+                ErrorCode::DjAppRunning,
             ),
         ] {
             let err = apply_rekordbox_tags_with(
@@ -775,7 +776,7 @@ mod tests {
             },
         )
         .expect_err("stale");
-        assert_eq!(err.code(), "rekordbox_db_changed");
+        assert_eq!(err.code(), ErrorCode::RekordboxDbChanged);
         assert!(sidecar(&setup.db, "-wal").exists(), "live WAL untouched");
         assert!(sidecar(&setup.db, "-shm").exists());
         assert!(tag_names(&setup.db).is_empty(), "live db unchanged");
@@ -793,7 +794,7 @@ mod tests {
                 Ok(())
             })
             .expect_err("protected");
-        assert_eq!(err.code(), "protected_path");
+        assert_eq!(err.code(), ErrorCode::ProtectedPath);
         assert!(!folders.backups.exists());
     }
 

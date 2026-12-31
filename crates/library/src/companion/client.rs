@@ -5,7 +5,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use overtone_model::{HostId, OpId, RemoteTrackId, RemoteVibeId, TrackId, UnixMillis, VibeId};
+use overtone_model::{
+    HostId, OpId, RemoteTrackId, RemoteVibeId, Secret, TrackId, UnixMillis, VibeId,
+};
 use rusqlite::{OptionalExtension, params};
 
 use super::{
@@ -23,7 +25,7 @@ fn decode_host(row: &rusqlite::Row<'_>) -> rusqlite::Result<CompanionHost> {
         host_id: HostId::new(row.get::<_, String>(0)?),
         name: row.get(1)?,
         base_url: row.get(2)?,
-        token: row.get(3)?,
+        token: Secret::new(row.get::<_, String>(3)?),
         last_rev: row.get::<_, u64>(4)?,
         last_synced_at: row.get(5)?,
         audio_quality,
@@ -78,7 +80,7 @@ impl<'a> CompanionClientRepo<'a> {
         host_id: &HostId,
         name: &str,
         base_url: &str,
-        token: &str,
+        token: &Secret,
     ) -> Result<CompanionHost, LibraryError> {
         let now = now_millis();
         self.library.conn.execute(
@@ -89,7 +91,7 @@ impl<'a> CompanionClientRepo<'a> {
                 base_url = excluded.base_url, \
                 token = excluded.token, \
                 last_rev = 0",
-            params![host_id.as_str(), name, base_url, token, now],
+            params![host_id.as_str(), name, base_url, token.expose(), now],
         )?;
         self.companion_host(host_id)?
             .ok_or_else(|| LibraryError::Corrupt {
@@ -823,7 +825,7 @@ impl Library {
         host_id: &HostId,
         name: &str,
         base_url: &str,
-        token: &str,
+        token: &Secret,
     ) -> Result<CompanionHost, LibraryError> {
         self.companion_client()
             .upsert_companion_host(host_id, name, base_url, token)

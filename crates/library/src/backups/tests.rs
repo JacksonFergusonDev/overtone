@@ -1,4 +1,4 @@
-use overtone_model::{DeviceId, HostId};
+use overtone_model::{DeviceId, HostId, Secret};
 
 use super::*;
 use tempfile::TempDir;
@@ -298,7 +298,7 @@ fn portable_copies_and_full_restores_require_pairing_again() {
             &HostId::new("other-host"),
             "Mac",
             "http://mac",
-            "fixture-archive-bearer-token",
+            &Secret::new("fixture-archive-bearer-token"),
         )
         .unwrap();
     source
