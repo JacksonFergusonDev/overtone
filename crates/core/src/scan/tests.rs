@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use overtone_library::Library;
-use overtone_model::AudioFormat;
+use overtone_model::{AudioFormat, ErrorCode};
 use overtone_testkit::{Fixture, Signal, write_fixture};
 use tempfile::TempDir;
 
@@ -267,9 +267,9 @@ fn add_root_stores_the_canonical_folder_and_scan_library_uses_it() {
     assert_eq!(report.added, 3);
 
     let err = add_root(&setup.library, &setup.outside.join("nope")).expect_err("missing");
-    assert_eq!(err.code(), "invalid_root");
+    assert_eq!(err.code(), ErrorCode::InvalidRoot);
     let err = add_root(&setup.library, &setup.music.join("a.flac")).expect_err("file");
-    assert_eq!(err.code(), "invalid_root");
+    assert_eq!(err.code(), ErrorCode::InvalidRoot);
 }
 
 #[test]

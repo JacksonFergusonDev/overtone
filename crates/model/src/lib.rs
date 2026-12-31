@@ -9,6 +9,7 @@ mod companion;
 mod conversion;
 mod dj_set;
 mod double;
+mod error_code;
 mod import_check;
 mod integrity;
 mod key;
@@ -31,6 +32,7 @@ pub use double::{
     DoubleSessionSnapshot, DoubleStretchMode, DoubleTransitionConfig, DoubleTransitionPreset,
     EchoDivision, TransitionAnchor, TransitionCurve,
 };
+pub use error_code::ErrorCode;
 pub use import_check::{ImportCheck, ImportFinding, ImportIssue, ImportSeverity};
 pub use integrity::IntegrityCheck;
 pub use key::MusicalKey;

@@ -17,7 +17,7 @@ use overtone_audio::tags::{
 };
 use overtone_fs::ProtectedRoots;
 use overtone_library::{COMMENT_FIELD, Library, LibraryError, ScannedTrack};
-use overtone_model::{MetadataField, Track, TrackId, UnixMillis, VibeId, VibePath};
+use overtone_model::{ErrorCode, MetadataField, Track, TrackId, UnixMillis, VibeId, VibePath};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -40,9 +40,8 @@ pub struct CommentChange {
 pub struct MirrorFailure {
     pub track_id: TrackId,
     pub path: String,
-    /// Stable category: a `CoreError::code`, or `stale_preview`,
-    /// `write_refused`, `verification_failed`, `unsupported_format`.
-    pub code: String,
+    /// Stable category the UI and scripts can branch on.
+    pub code: ErrorCode,
     pub message: String,
 }
 
@@ -188,20 +187,22 @@ pub(crate) fn record(
 }
 
 pub(crate) struct Failure {
-    pub code: String,
+    pub code: ErrorCode,
     pub message: String,
 }
 
 impl From<CoreError> for Failure {
     fn from(err: CoreError) -> Self {
         let code = match &err {
-            CoreError::Audio(AudioError::WriteRefused { .. }) => "write_refused",
-            CoreError::Audio(AudioError::VerificationFailed { .. }) => "verification_failed",
-            CoreError::Audio(AudioError::UnsupportedFormat(_)) => "unsupported_format",
+            CoreError::Audio(AudioError::WriteRefused { .. }) => ErrorCode::WriteRefused,
+            CoreError::Audio(AudioError::VerificationFailed { .. }) => {
+                ErrorCode::VerificationFailed
+            }
+            CoreError::Audio(AudioError::UnsupportedFormat(_)) => ErrorCode::UnsupportedFormat,
             other => other.code(),
         };
         Self {
-            code: code.to_string(),
+            code,
             message: err.to_string(),
         }
     }
@@ -223,7 +224,7 @@ fn apply_one(
     let track = library.track(change.track_id).map_err(core)?;
     if track.path != change.path {
         return Err(Failure {
-            code: "stale_preview".into(),
+            code: ErrorCode::StalePreview,
             message: format!("{} moved since the preview", change.path),
         });
     }
@@ -231,7 +232,7 @@ fn apply_one(
     let current = read_metadata(path).map_err(core)?.tags.comment;
     if shown_value(path, MetadataField::Comment, current.clone()) != change.before {
         return Err(Failure {
-            code: "stale_preview".into(),
+            code: ErrorCode::StalePreview,
             message: format!(
                 "the Comment in {} changed since the preview; preview again",
                 change.path
@@ -289,7 +290,7 @@ pub(crate) fn refresh(
     let path = Path::new(&track.path);
     let metadata = read_metadata(path).map_err(core)?;
     let stat = std::fs::metadata(path).map_err(|err| Failure {
-        code: "io".into(),
+        code: ErrorCode::Io,
         message: format!("couldn't stat {}: {err}", track.path),
     })?;
     let audio_hash = if as_scanned {
@@ -431,8 +432,8 @@ mod tests {
         let protected = ProtectedRoots::new([path.parent().expect("dir").to_path_buf()]);
         let report = apply_vibe_mirroring(lib, &[stale, plan[0].clone()], &protected);
         assert_eq!(report.failed.len(), 2);
-        assert_eq!(report.failed[0].code, "stale_preview");
-        assert_eq!(report.failed[1].code, "protected_path");
+        assert_eq!(report.failed[0].code, ErrorCode::StalePreview);
+        assert_eq!(report.failed[1].code, ErrorCode::ProtectedPath);
         assert_eq!(read_metadata(&path).expect("read").tags.comment, None);
 
         let report = apply_vibe_mirroring(lib, &plan, &ProtectedRoots::none());
@@ -509,13 +510,13 @@ mod tests {
             tracks_for_vibe(&library, Some("Nope"))
                 .expect_err("missing vibe")
                 .code(),
-            "not_found"
+            ErrorCode::NotFound
         );
         assert_eq!(
             tracks_for_vibe(&library, Some("a%%b"))
                 .expect_err("invalid vibe")
                 .code(),
-            "invalid_vibe"
+            ErrorCode::InvalidVibe
         );
     }
 }

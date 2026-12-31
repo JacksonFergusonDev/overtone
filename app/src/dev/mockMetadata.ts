@@ -2,6 +2,7 @@ import type {
   Conversion,
   ConvertProgress,
   ConvertReport,
+  ErrorCode,
   ExportProgress,
   ExportReport,
   ExportSettings,
@@ -125,7 +126,7 @@ export interface MockContext {
   tracks: () => Track[];
   vibes: () => Vibe[];
   find: (id: TrackId) => Track;
-  fail: (code: string, message: string) => never;
+  fail: (code: ErrorCode, message: string) => never;
   sleep: (ms: number) => Promise<void>;
   jobs: MockJobs;
   now: () => number;

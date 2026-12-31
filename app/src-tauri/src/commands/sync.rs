@@ -408,6 +408,7 @@ pub fn sync_history(state: State<'_, AppState>, limit: u32) -> Result<Vec<SyncRu
 
 #[cfg(all(test, desktop))]
 mod tests {
+    use overtone_core::model::ErrorCode;
     use tempfile::TempDir;
 
     use super::*;
@@ -460,6 +461,6 @@ mod tests {
         assert!(!plan_rekordbox(&state, Some(&xml)).expect("again").changed);
         assert_eq!(history(&state, 10).expect("history").len(), 1);
         let err = plan_backup_restore(&state, 1).expect_err("it replaced nothing");
-        assert_eq!(err.code, "restore");
+        assert_eq!(err.code, ErrorCode::Restore);
     }
 }

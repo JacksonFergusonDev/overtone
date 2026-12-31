@@ -501,7 +501,8 @@ pub(crate) fn unlink(state: &AppState, host_id: &HostId) -> Result<(), CommandEr
 mod tests {
     use overtone_core::library::ScannedTrack;
     use overtone_core::model::{
-        AudioProperties, EmbeddedKeyBpm, OpId, RemoteTrackId, RemoteVibeId, TrackTags, VibePath,
+        AudioProperties, EmbeddedKeyBpm, ErrorCode, OpId, RemoteTrackId, RemoteVibeId, TrackTags,
+        VibePath,
     };
     use tauri::async_runtime::block_on;
     use tempfile::TempDir;
@@ -541,7 +542,7 @@ mod tests {
 
         assert!(mac.companion_server().lock().expect("lock").is_none());
         let refused = block_on(start_host(&mac, Some(0))).expect_err("one role at a time");
-        assert_eq!(refused.code, "unavailable");
+        assert_eq!(refused.code, ErrorCode::Unavailable);
         block_on(resume_host(&mac));
         assert!(mac.companion_server().lock().expect("lock").is_none());
 
@@ -856,7 +857,7 @@ mod tests {
         let address = format!("localhost:{}", port(&server));
         let pass = mac.begin_mirror().expect("a pass");
         let busy = reconnect_mirror(&mac, &host_id, &address, None).expect_err("busy");
-        assert_eq!(busy.code, "busy");
+        assert_eq!(busy.code, ErrorCode::Busy);
         drop(pass);
         reconnect_mirror(&mac, &host_id, &address, None).expect("after the pass");
     }

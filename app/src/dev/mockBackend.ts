@@ -37,6 +37,7 @@ import type {
   CommentChange,
   DjApp,
   DoublePlaybackState,
+  ErrorCode,
   LibraryRoot,
   MirrorReport,
   OutputDevice,
@@ -218,7 +219,7 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function fail(code: string, message: string): never {
+function fail(code: ErrorCode, message: string): never {
   const error: CommandError = { code, message };
   throw error;
 }

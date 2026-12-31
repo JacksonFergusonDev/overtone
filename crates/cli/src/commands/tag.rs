@@ -2,7 +2,7 @@ use clap::{Args, Subcommand};
 use overtone_core::CoreError;
 use overtone_core::fs::ProtectedRoots;
 use overtone_core::library::Library;
-use overtone_core::model::TrackId;
+use overtone_core::model::{ErrorCode, TrackId};
 use overtone_core::tags::{self, MirrorReport};
 
 use super::resolve_track;
@@ -103,7 +103,7 @@ pub(crate) fn print_report(out: &Output, report: &MirrorReport, verb: &str) {
         let partly = report
             .failed
             .iter()
-            .filter(|f| f.code == "restore_incomplete")
+            .filter(|f| f.code == ErrorCode::RestoreIncomplete)
             .count();
         let untouched = report.failed.len() - partly;
         print!(

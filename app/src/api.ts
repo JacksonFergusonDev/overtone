@@ -47,6 +47,7 @@ export type { DoubleStretchMode } from "./bindings/DoubleStretchMode";
 export type { DoubleTransitionConfig } from "./bindings/DoubleTransitionConfig";
 export type { DoubleTransitionPreset } from "./bindings/DoubleTransitionPreset";
 export type { EchoDivision } from "./bindings/EchoDivision";
+export type { ErrorCode } from "./bindings/ErrorCode";
 export type { ExportFormat } from "./bindings/ExportFormat";
 export type { ExportProgress } from "./bindings/ExportProgress";
 export type { ExportReport } from "./bindings/ExportReport";

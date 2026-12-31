@@ -9,7 +9,7 @@ use overtone_audio::tags::{
 };
 use overtone_fs::ProtectedRoots;
 use overtone_library::Library;
-use overtone_model::{MetadataField, TrackId, TrackTags};
+use overtone_model::{ErrorCode, MetadataField, TrackId, TrackTags};
 
 use crate::tags::{Done, Failure, core, is_as_scanned, refresh};
 
@@ -398,12 +398,12 @@ fn report(mut progress: Progress) -> Result<Done, Failure> {
         parts.push("the other fields are restored".to_string());
     }
     let code = if progress.restored.is_empty() && !progress.kept.is_empty() {
-        "changed_since"
+        ErrorCode::ChangedSince
     } else {
-        "restore_incomplete"
+        ErrorCode::RestoreIncomplete
     };
     Err(Failure {
-        code: code.into(),
+        code,
         message: parts.join("; "),
     })
 }
@@ -630,7 +630,7 @@ mod tests {
         let [failure] = report.failed.as_slice() else {
             panic!("{report:?}");
         };
-        assert_eq!(failure.code, "restore_incomplete");
+        assert_eq!(failure.code, ErrorCode::RestoreIncomplete);
         assert!(
             failure.message.starts_with("couldn't restore bpm: ")
                 && failure.message.ends_with("; the other fields are restored"),
@@ -722,7 +722,7 @@ mod tests {
         let theirs = fs::read(&path).expect("read");
 
         let report = restore_original_tags(&mut temp.library, &[id], &ProtectedRoots::none());
-        assert_eq!(report.failed[0].code, "changed_since", "{report:?}");
+        assert_eq!(report.failed[0].code, ErrorCode::ChangedSince, "{report:?}");
         assert_eq!(fs::read(&path).expect("read"), theirs);
     }
 
@@ -778,7 +778,7 @@ mod tests {
         let [failure] = report.failed.as_slice() else {
             panic!("{report:?}");
         };
-        assert_eq!(failure.code, "restore_incomplete");
+        assert_eq!(failure.code, ErrorCode::RestoreIncomplete);
         assert!(
             failure
                 .message
@@ -807,7 +807,7 @@ mod tests {
 
         // Nothing else to do, and it says why.
         let report = restore_original_tags(&mut temp.library, &[id], &ProtectedRoots::none());
-        assert_eq!(report.failed[0].code, "changed_since");
+        assert_eq!(report.failed[0].code, ErrorCode::ChangedSince);
 
         // Put back by hand, it counts as restored.
         flac_holding(&temp, &["TITLE=Old"]);
@@ -866,7 +866,7 @@ mod tests {
         flac_holding(&temp, &["DATE=2015-01-01"]);
 
         let report = restore_original_tags(&mut temp.library, &[id], &ProtectedRoots::none());
-        assert_eq!(report.failed[0].code, "changed_since", "{report:?}");
+        assert_eq!(report.failed[0].code, ErrorCode::ChangedSince, "{report:?}");
         assert_eq!(entries(&path), ["DATE=2015-01-01"]);
         assert!(
             temp.library

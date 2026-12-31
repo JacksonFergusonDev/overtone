@@ -585,7 +585,7 @@ pub(crate) fn backed_up_file(folder: &Path, path: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use overtone_library::{ScannedTrack, SyncStatus};
-    use overtone_model::{AudioFormat, AudioProperties, TrackTags};
+    use overtone_model::{AudioFormat, AudioProperties, ErrorCode, TrackTags};
     use tempfile::TempDir;
 
     use super::*;
@@ -879,7 +879,7 @@ mod tests {
             &|_| Ok(()),
         )
         .expect_err("the first is protected");
-        assert_eq!(err.code(), "protected_path");
+        assert_eq!(err.code(), ErrorCode::ProtectedPath);
         assert!(folders[1].join("Subcrates/Overtone%%Dubs.crate").exists());
 
         let checks = std::cell::Cell::new(0);
@@ -897,7 +897,7 @@ mod tests {
             },
         )
         .expect_err("Serato started");
-        assert_eq!(err.code(), "dj_app_running");
+        assert_eq!(err.code(), ErrorCode::DjAppRunning);
         assert!(!folders[0].exists());
     }
 }

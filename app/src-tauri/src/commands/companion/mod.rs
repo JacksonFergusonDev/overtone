@@ -99,7 +99,8 @@ pub(crate) mod tests {
     use overtone_companion::sync_with_host;
     use overtone_core::library::{MapVersion, ScannedTrack};
     use overtone_core::model::{
-        AudioProperties, EmbeddedKeyBpm, HostId, MetadataField, NewSuggestion, TrackTags, VibePath,
+        AudioProperties, EmbeddedKeyBpm, ErrorCode, HostId, MetadataField, NewSuggestion,
+        TrackTags, VibePath,
     };
     use overtone_core::music_map;
     use tauri::async_runtime::block_on;
@@ -479,7 +480,7 @@ pub(crate) mod tests {
                 Ok(library.update_companion_host_address(&host_id, "http://127.0.0.1:1")?)
             })
             .expect("address");
-        assert_eq!(peaks().expect_err("unreachable").code, "io");
+        assert_eq!(peaks().expect_err("unreachable").code, ErrorCode::Io);
     }
 
     #[cfg(desktop)]
@@ -638,7 +639,7 @@ pub(crate) mod tests {
         };
         assert_eq!(
             original(&track).expect_err("not analyzed").code,
-            "unavailable"
+            ErrorCode::Unavailable
         );
 
         track.quality = Some(overtone_core::model::QualityReport {
@@ -666,6 +667,9 @@ pub(crate) mod tests {
                 )?)
             })
             .expect("prefs");
-        assert_eq!(original(&track).expect_err("compact").code, "unavailable");
+        assert_eq!(
+            original(&track).expect_err("compact").code,
+            ErrorCode::Unavailable
+        );
     }
 }

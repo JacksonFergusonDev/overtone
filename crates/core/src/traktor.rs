@@ -305,6 +305,7 @@ pub(crate) fn collection_changed(err: CoreError) -> CoreError {
 #[cfg(test)]
 mod tests {
     use overtone_library::ScannedTrack;
+    use overtone_model::ErrorCode;
     use tempfile::TempDir;
 
     use super::*;
@@ -495,12 +496,12 @@ mod tests {
             &|_| Err(TraktorError::AppRunning.into()),
         )
         .expect_err("running");
-        assert_eq!(err.code(), "dj_app_running");
+        assert_eq!(err.code(), ErrorCode::DjAppRunning);
 
         let roots = ProtectedRoots::new([s.dir.path().join("Traktor 4.1.0")]);
         let err = apply_traktor_sync_with(&s.library, Some(&s.nml), &folders, &roots, &|_| Ok(()))
             .expect_err("protected");
-        assert_eq!(err.code(), "protected_path");
+        assert_eq!(err.code(), ErrorCode::ProtectedPath);
         assert_eq!(std::fs::read(&s.nml).expect("read"), original);
         assert!(!folders.backups.exists());
     }
@@ -514,7 +515,7 @@ mod tests {
             explicit
         );
         let err = resolve_collection(None, Some(dir.path())).expect_err("none");
-        assert_eq!(err.code(), "traktor_collection");
+        assert_eq!(err.code(), ErrorCode::TraktorCollection);
 
         let ni = dir.path().join("Native Instruments");
         for version in ["Traktor 3.11.1", "Traktor 4.1.0"] {
@@ -528,7 +529,7 @@ mod tests {
             }
         }
         let err = resolve_collection(None, Some(dir.path())).expect_err("several");
-        assert_eq!(err.code(), "traktor_collection");
+        assert_eq!(err.code(), ErrorCode::TraktorCollection);
     }
 
     #[test]
@@ -551,7 +552,7 @@ mod tests {
             },
         )
         .expect_err("started meanwhile");
-        assert_eq!(err.code(), "dj_app_running");
+        assert_eq!(err.code(), ErrorCode::DjAppRunning);
         assert_eq!(std::fs::read(&s.nml).expect("read"), original);
         assert!(!folders.backups.exists());
     }

@@ -184,6 +184,7 @@ pub fn unassign_vibe(
 
 #[cfg(test)]
 mod tests {
+    use overtone_core::model::ErrorCode;
     use tempfile::TempDir;
 
     use super::*;
@@ -208,7 +209,7 @@ mod tests {
         );
         assert_eq!(
             create(&state, "bad%%name").expect_err("bad").code,
-            "invalid_vibe"
+            ErrorCode::InvalidVibe
         );
 
         assign(&state, &ids, deep.id).expect("assign");
@@ -235,7 +236,7 @@ mod tests {
         assert_eq!(renamed.path.to_string(), "Rollers/Deep");
         assert_eq!(
             rename(&state, VibeId(999), "X").expect_err("unknown").code,
-            "not_found"
+            ErrorCode::NotFound
         );
 
         delete(&state, renamed.id).expect("delete");
