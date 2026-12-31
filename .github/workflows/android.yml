@@ -102,6 +102,9 @@ jobs:
         uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
         with:
           key: aarch64-linux-android
+          # Nothing here runs cargo install, so drop obsolete .crate files and
+          # unpacked registry sources when saving.
+          cache-all-crates: 'false'
 
       - name: Configure Android SDK and NDK
         run: |
@@ -344,3 +347,13 @@ jobs:
               gh release delete "$old_tag" --yes
               gh api --method DELETE "repos/${GH_REPO}/git/refs/tags/${old_tag}" >/dev/null 2>&1 || true
             done
+
+  # Prune right after the Android cache is saved on main instead of leaving
+  # both copies around until ci.yml finishes its Intel macOS build.
+  prune-rust-caches:
+    name: Prune superseded Rust caches
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    needs: [android]
+    permissions:
+      actions: write
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/prune-rust-caches.yml@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
