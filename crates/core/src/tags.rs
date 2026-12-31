@@ -209,11 +209,7 @@ impl From<CoreError> for Failure {
 }
 
 pub(crate) fn core<E: Into<CoreError>>(err: E) -> Failure {
-    match err.into() {
-        // Surface guarded-write errors under their own codes.
-        CoreError::Audio(AudioError::Fs(fs)) => Failure::from(CoreError::Fs(fs)),
-        other => Failure::from(other),
-    }
+    Failure::from(err.into())
 }
 
 fn apply_one(
