@@ -52,6 +52,8 @@ pub(crate) fn write_previewed(
         current.push((*field, value));
     }
     let (before, added) = record_before(library, id, path, &current)?;
+    // Asked right before the write, so a file replaced while the originals
+    // were being recorded is hashed again.
     let as_scanned = is_as_scanned(&track);
     let outcome = write(path);
     // Snapshots this write added are dropped again if nothing got written, so
@@ -1231,6 +1233,34 @@ mod tests {
             Some("Old".into())
         );
         assert_eq!(original(&temp, id, MetadataField::Title), None);
+    }
+
+    #[test]
+    fn a_write_that_fails_its_checks_drops_only_the_original_it_added() {
+        for (field, other) in [(CALLERS[0], CALLERS[1]), (CALLERS[1], CALLERS[0])] {
+            let (mut temp, id, path) = holding_old();
+            let first = (Some("Old"), Some("One"));
+            let report = apply(&mut temp, id, &path, field, first, &ProtectedRoots::none());
+            assert_eq!(report.written, vec![id], "{report:?}");
+
+            let result = write_previewed(
+                &mut temp.library,
+                id,
+                &path.display().to_string(),
+                &[(field, Some("One")), (other, Some("Old"))],
+                |path| {
+                    Err(AudioError::VerificationFailed {
+                        path: path.to_path_buf(),
+                        check: "re-read",
+                        detail: "tags changed".into(),
+                    })
+                },
+            );
+            let failure = result.err().expect("fails");
+            assert_eq!(failure.code, ErrorCode::VerificationFailed);
+            assert_eq!(original(&temp, id, field), Some("Old".into()));
+            assert_eq!(original(&temp, id, other), None);
+        }
     }
 
     #[test]
