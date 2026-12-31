@@ -28,7 +28,7 @@ pub enum HealthCategory {
 }
 
 impl HealthCategory {
-    const ALL: [Self; 7] = [
+    pub const ALL: [Self; 7] = [
         Self::Audio,
         Self::Metadata,
         Self::Files,
@@ -49,6 +49,12 @@ impl HealthCategory {
             Self::Analysis => "analysis",
         }
     }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|category| category.as_str() == value)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
@@ -61,12 +67,20 @@ pub enum HealthSeverity {
 }
 
 impl HealthSeverity {
+    pub const ALL: [Self; 3] = [Self::Notice, Self::Warning, Self::Error];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Notice => "notice",
             Self::Warning => "warning",
             Self::Error => "error",
         }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|severity| severity.as_str() == value)
     }
 }
 

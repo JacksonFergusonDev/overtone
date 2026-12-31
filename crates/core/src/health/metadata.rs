@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use overtone_library::HealthEvidence;
-use overtone_model::{MetadataField, MetadataSuggestion, Track, TrackId};
+use overtone_model::{KeyBpmReading, MetadataField, MetadataSuggestion, Track, TrackId};
 
 use super::{Action, Category, HealthFinding, Severity, effective_field, track_finding};
 use crate::genre::comparison_label;
@@ -74,36 +74,44 @@ pub(super) fn collect(
 }
 
 fn key_bpm(track: &Track, findings: &mut Vec<HealthFinding>) {
-    let key_bpm = &track.key_bpm;
-    for (disagrees, label) in [
-        (key_bpm.key_disagrees, "Key"),
-        (key_bpm.bpm_disagrees, "BPM"),
-    ] {
-        if !disagrees {
-            continue;
-        }
-        let values: Vec<_> = key_bpm
-            .readings
-            .iter()
-            .filter_map(|reading| {
-                let value = if label == "Key" {
-                    reading.key.clone()
-                } else {
-                    reading.bpm.map(|bpm| format!("{bpm:.2}"))
-                }?;
-                Some(format!("{} ({})", value, reading.source.display_name()))
-            })
-            .collect();
-        findings.push(track_finding(
-            track,
-            label,
-            Category::Metadata,
-            Severity::Warning,
-            &format!("{label} sources disagree"),
-            values.join(", "),
-            Action::Metadata,
-        ));
+    if track.key_bpm.key_disagrees {
+        findings.push(sources_disagree(track, "Key", |reading| {
+            reading.key.clone()
+        }));
     }
+    if track.key_bpm.bpm_disagrees {
+        findings.push(sources_disagree(track, "BPM", |reading| {
+            reading.bpm.map(|bpm| format!("{bpm:.2}"))
+        }));
+    }
+}
+
+fn sources_disagree(
+    track: &Track,
+    label: &str,
+    value: impl Fn(&KeyBpmReading) -> Option<String>,
+) -> HealthFinding {
+    let values: Vec<_> = track
+        .key_bpm
+        .readings
+        .iter()
+        .filter_map(|reading| {
+            Some(format!(
+                "{} ({})",
+                value(reading)?,
+                reading.source.display_name()
+            ))
+        })
+        .collect();
+    track_finding(
+        track,
+        label,
+        Category::Metadata,
+        Severity::Warning,
+        &format!("{label} sources disagree"),
+        values.join(", "),
+        Action::Metadata,
+    )
 }
 
 fn conflicting_suggestions(

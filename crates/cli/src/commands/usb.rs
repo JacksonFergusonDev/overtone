@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
-use clap::builder::PossibleValuesParser;
 use clap::{Args, Subcommand, ValueEnum};
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use overtone_core::CoreError;
@@ -9,7 +8,7 @@ use overtone_core::export::usb::{self, UsbAction, UsbLayout, UsbPlan, UsbProfile
 use overtone_core::library::{Library, LibraryError};
 use overtone_core::players::Player;
 
-use super::{find_vibe, parse_vibe, resolve_track};
+use super::{find_vibe, named, parse_vibe, resolve_track};
 use crate::output::Output;
 
 #[derive(Debug, Subcommand)]
@@ -46,8 +45,8 @@ pub struct ProfileArgs {
     #[arg(long, value_name = "FOLDER")]
     to: PathBuf,
     /// Repeat for several player models.
-    #[arg(long, required = true, value_parser = PossibleValuesParser::new(Player::ALL.map(Player::id)))]
-    player: Vec<String>,
+    #[arg(long, required = true, value_parser = named(Player::ALL.map(Player::id), Player::parse))]
+    player: Vec<Player>,
     /// Include nested vibes when exporting a vibe.
     #[arg(long)]
     recursive: bool,
@@ -184,11 +183,7 @@ pub fn run(library: &Library, command: &UsbCommand, out: &Output) -> Result<(), 
                 UsbProfile {
                     name: args.name.clone(),
                     folder: args.to.display().to_string(),
-                    players: args
-                        .player
-                        .iter()
-                        .filter_map(|player| Player::parse(player))
-                        .collect(),
+                    players: args.player.clone(),
                     recursive: args.recursive,
                     layout: match args.layout {
                         Layout::Flat => UsbLayout::Flat,

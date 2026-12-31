@@ -1,9 +1,10 @@
 use clap::{Args, Subcommand, ValueEnum};
 use overtone_core::CoreError;
 use overtone_core::health::{self, HealthFinding};
-use overtone_core::library::Library;
+use overtone_core::library::{HealthCategory, HealthSeverity, Library};
 use serde::Serialize;
 
+use super::named;
 use crate::output::{Output, table};
 
 #[derive(Debug, Args)]
@@ -11,10 +12,10 @@ pub struct HealthArgs {
     /// Recheck current library evidence and record a trend point.
     #[arg(long)]
     refresh: bool,
-    #[arg(long, value_parser = ["audio", "metadata", "files", "compatibility", "organization", "artwork", "analysis"])]
-    category: Option<String>,
-    #[arg(long, value_parser = ["notice", "warning", "error"])]
-    severity: Option<String>,
+    #[arg(long, value_parser = named(HealthCategory::ALL.map(HealthCategory::as_str), HealthCategory::parse))]
+    category: Option<HealthCategory>,
+    #[arg(long, value_parser = named(HealthSeverity::ALL.map(HealthSeverity::as_str), HealthSeverity::parse))]
+    severity: Option<HealthSeverity>,
     #[arg(long, value_enum, default_value = "open")]
     status: ReviewState,
     /// Search the finding, track, or path.
@@ -113,12 +114,10 @@ fn matches(args: &HealthArgs, query: Option<&str>, finding: &HealthFinding) -> b
     status
         && args
             .category
-            .as_deref()
-            .is_none_or(|value| value == finding.category.as_str())
+            .is_none_or(|category| category == finding.category)
         && args
             .severity
-            .as_deref()
-            .is_none_or(|value| value == finding.severity.as_str())
+            .is_none_or(|severity| severity == finding.severity)
         && query.is_none_or(|query| {
             [&finding.subject, &finding.title, &finding.detail]
                 .into_iter()
