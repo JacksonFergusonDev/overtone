@@ -47,7 +47,7 @@ Spectrogram, beat, and artwork caches are not capped. On the maintainer's Mac th
 
 ## TypeScript bindings
 
-Decided November 26, 2026. Rust types that cross the IPC boundary derive `ts_rs::TS` with `#[ts(export)]`, and `cargo test` writes them to `app/src/bindings/` (configured in `.cargo/config.toml`). `TS_RS_LARGE_INT = "number"` maps `i64` and `u64` to `number`, which is exact for SQLite row ids, byte sizes, and millisecond timestamps below 2^53. Commands get thin hand-written wrappers in `app/src/api.ts`. A pre-push hook and CI fail when committed bindings differ from what `cargo test` generates.
+Decided November 26, 2026. Rust types that cross the IPC boundary derive `ts_rs::TS` with `#[ts(export)]`, and `cargo test` writes them to `app/src/bindings/` (configured in `.cargo/config.toml`). `TS_RS_LARGE_INT = "number"` maps `i64` and `u64` to `number`, which is exact for SQLite row ids, byte sizes, and millisecond timestamps below 2^53. ts-rs exports types only, so a test in `crates/model/src/track.rs` writes the one shared list, `audioExtensions.ts`, the same way. Commands get thin hand-written wrappers in `app/src/api.ts`. A pre-push hook and CI fail when committed bindings differ from what `cargo test` generates.
 
 `tauri-specta` was spiked and rejected for now: its newest release is `2.0.0-rc.29`, the TypeScript exporter refuses `i64`/`u64` unless every field is annotated or a still-changing runtime BigInt layer is enabled, and full command discovery needs an unreleased Tauri version. Revisit when it ships a stable 2.0.
 

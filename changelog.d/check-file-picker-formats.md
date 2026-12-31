@@ -1,0 +1,1 @@
+- **Check audio files or archives** now lets you pick every audio file Check can read, including `.wave`, `.aifc`, `.mp4` and `.oga`. It no longer offers `.wma` files, which Check always refused.
