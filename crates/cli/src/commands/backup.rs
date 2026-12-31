@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand, ValueEnum};
 use overtone_core::library::{BackupPolicy, BackupReason, Library, OrganizationKind};
+use overtone_core::players::human_bytes;
 use overtone_core::{CoreError, backups};
 
 use crate::output::Output;
@@ -151,10 +152,10 @@ fn run_in_library(
                 println!("{}", status.directory);
                 for snapshot in &status.snapshots {
                     println!(
-                        "{}  {}  {} bytes",
+                        "{}  {}  {}",
                         snapshot.id,
                         label(snapshot.reason),
-                        snapshot.bytes
+                        human_bytes(snapshot.bytes, f64::round)
                     );
                 }
             });

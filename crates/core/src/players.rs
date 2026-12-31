@@ -660,14 +660,17 @@ fn build_plan_with_layout(
 /// A size as the app's `formatBytes` shows it. Pass `f64::ceil` for space
 /// needed and `f64::floor` for space free, so a drive that is slightly too
 /// small never looks big enough.
-pub(crate) fn human_bytes(bytes: u64, round: fn(f64) -> f64) -> String {
+pub fn human_bytes(bytes: u64, round: fn(f64) -> f64) -> String {
     let b = bytes as f64;
-    if b >= 1e9 {
+    // Rounding comes first, so 999,999,999 bytes is 1.0 GB, not 1000.0 MB.
+    let kb = round(b / 1e3);
+    let mb = round(b / 1e5) / 10.0;
+    if mb >= 1000.0 {
         format!("{:.1} GB", round(b / 1e8) / 10.0)
-    } else if b >= 1e5 {
-        format!("{:.1} MB", round(b / 1e5) / 10.0)
+    } else if kb >= 100.0 {
+        format!("{mb:.1} MB")
     } else {
-        format!("{:.0} KB", round(b / 1e3))
+        format!("{kb:.0} KB")
     }
 }
 
@@ -937,6 +940,16 @@ mod tests {
         assert_eq!(human_bytes(52_000_000, f64::ceil), "52.0 MB");
         assert_eq!(human_bytes(1_200, f64::ceil), "2 KB");
         assert_eq!(human_bytes(0, f64::floor), "0 KB");
+    }
+
+    #[test]
+    fn a_size_that_rounds_up_to_the_next_unit_is_shown_in_it() {
+        assert_eq!(human_bytes(999_949_999, f64::round), "999.9 MB");
+        assert_eq!(human_bytes(999_950_000, f64::round), "1.0 GB");
+        assert_eq!(human_bytes(999_999_999, f64::floor), "999.9 MB");
+        assert_eq!(human_bytes(99_499, f64::round), "99 KB");
+        assert_eq!(human_bytes(99_500, f64::round), "0.1 MB");
+        assert_eq!(human_bytes(99_999, f64::floor), "99 KB");
     }
 
     #[test]

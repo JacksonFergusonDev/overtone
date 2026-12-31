@@ -268,7 +268,10 @@ export function formatBytes(
   bytes: number,
   round: (value: number) => number = Math.round,
 ): string {
-  if (bytes >= 1e9) return `${(round(bytes / 1e8) / 10).toFixed(1)} GB`;
-  if (bytes >= 1e5) return `${(round(bytes / 1e5) / 10).toFixed(1)} MB`;
-  return `${round(bytes / 1e3)} KB`;
+  // Rounding comes first, so 999,999,999 bytes is 1.0 GB, not 1000.0 MB.
+  const kb = round(bytes / 1e3);
+  const mb = round(bytes / 1e5) / 10;
+  if (mb >= 1000) return `${(round(bytes / 1e8) / 10).toFixed(1)} GB`;
+  if (kb >= 100) return `${mb.toFixed(1)} MB`;
+  return `${kb} KB`;
 }

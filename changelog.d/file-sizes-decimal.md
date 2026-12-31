@@ -1,3 +1,3 @@
-- File sizes now count 1 MB as 1,000,000 bytes everywhere outside **Library backups**, so they match Finder and the label on your drive. Before, some screens showed the same file about 5% smaller than others.
+- File sizes now count 1 MB as 1,000,000 bytes everywhere outside **Library backups**, so they match Finder and the label on your drive. Before, some screens showed the same file about 5% smaller than others. Oversized covers in library health and `overtone-cli backup list` now show a size in KB, MB or GB instead of a long count of bytes.
 - Space needed on a USB stick or for a mirror is rounded up and free space is rounded down, so a drive that is slightly too small never looks big enough.
 - The phone's **Cache limit** uses the same units, so 4 GB is now 4,000,000,000 bytes, about 7% less than before. If your cache is fuller than that, Overtone removes the tracks you played longest ago, but never ones in pinned Vibes.
