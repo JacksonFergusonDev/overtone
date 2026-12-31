@@ -214,8 +214,8 @@ mod tests {
     fn too_old_error_explains_how_to_fix_it() {
         assert!(major_version("6.1").is_some_and(|m| m < MIN_MAJOR_VERSION));
         assert!(major_version("8.1.3").is_some_and(|m| m < MIN_MAJOR_VERSION));
-        assert!(!major_version("9.0.2").is_some_and(|m| m < MIN_MAJOR_VERSION));
-        assert!(!major_version("N-117000-gabc").is_some_and(|m| m < MIN_MAJOR_VERSION));
+        assert!(major_version("9.0.2").is_none_or(|m| m >= MIN_MAJOR_VERSION));
+        assert!(major_version("N-117000-gabc").is_none_or(|m| m >= MIN_MAJOR_VERSION));
         let err = FfmpegError::TooOld {
             path: PathBuf::from("/usr/bin/ffmpeg"),
             found: "6.1".into(),
