@@ -128,13 +128,7 @@ pub async fn import_collection(
             &approved,
             &backup,
             |library, created, assigned| {
-                for vibe in created {
-                    edits::record_vibe_created(library, vibe)?;
-                }
-                for &(track_id, vibe_id) in assigned {
-                    edits::record_vibe_assigned(library, &[track_id], vibe_id)?;
-                }
-                Ok(())
+                Ok(edits::record_collection_import(library, created, assigned)?)
             },
         )
         .map_err(CommandError::from)

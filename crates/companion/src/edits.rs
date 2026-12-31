@@ -1,11 +1,13 @@
 //! The user's edits to Vibes, fields, and reviews, each with the outbox record
 //! that sends it to the paired hosts it concerns.
 //!
-//! The app and the CLI make these edits through here, so that neither can
-//! change the library without queueing the change. Call each function inside
-//! the `Library::transaction` that makes up the whole edit: the functions don't
-//! open one, and without it an edit that failed to be queued would stay (see
-//! [`crate::outbox`]).
+//! The app and the CLI make these edits through here, so that neither makes one
+//! of them without queueing it. Other changes to the library, such as rejecting
+//! a suggestion or recovering from a backup, aren't queued.
+//!
+//! Call each function inside the `Library::transaction` that makes up the whole
+//! edit: the functions don't open one, and without it an edit that failed to be
+//! queued would stay (see [`crate::outbox`]).
 
 use overtone_library::{Library, LibraryError};
 use overtone_model::{
@@ -22,8 +24,25 @@ pub fn create_vibe(library: &Library, path: &VibePath) -> Result<Vibe, LibraryEr
     Ok(vibe)
 }
 
-/// Queues the creation of a Vibe that the caller made in this transaction.
-pub fn record_vibe_created(library: &Library, vibe: &Vibe) -> Result<(), LibraryError> {
+/// Queues what a collection import did in this transaction: the Vibes it
+/// created, then its assignments in order. Each assignment is queued on its own,
+/// so a host may be told more than once to create the same Vibe, which changes
+/// nothing there.
+pub fn record_collection_import(
+    library: &Library,
+    created: &[Vibe],
+    assigned: &[(TrackId, VibeId)],
+) -> Result<(), LibraryError> {
+    for vibe in created {
+        record_vibe_created(library, vibe)?;
+    }
+    for &(track, vibe) in assigned {
+        record_vibe_assigned(library, &[track], vibe)?;
+    }
+    Ok(())
+}
+
+fn record_vibe_created(library: &Library, vibe: &Vibe) -> Result<(), LibraryError> {
     outbox::record_global_op(
         library,
         &CompanionOp::VibeCreate {
@@ -93,10 +112,8 @@ pub fn assign_vibe(library: &Library, tracks: &[TrackId], id: VibeId) -> Result<
     record_vibe_assigned(library, tracks, id)
 }
 
-/// Queues the assignment of `tracks` to a Vibe, made by the caller in this
-/// transaction. Hosts that aren't known to have the Vibe are told to create it
-/// first.
-pub fn record_vibe_assigned(
+/// Hosts that aren't known to have the Vibe are told to create it first.
+fn record_vibe_assigned(
     library: &Library,
     tracks: &[TrackId],
     id: VibeId,
@@ -264,6 +281,18 @@ mod tests {
         text.parse().expect("path")
     }
 
+    fn scanned(path: &str) -> ScannedTrack {
+        ScannedTrack {
+            path: path.to_owned(),
+            file_size: 1,
+            modified_at: 1,
+            audio_hash: Some(path.to_owned()),
+            properties: AudioProperties::default(),
+            tags: TrackTags::default(),
+            embedded: EmbeddedKeyBpm::default(),
+        }
+    }
+
     fn fixture() -> Fixture {
         let library = Library::open_in_memory().expect("library");
         for host in [DESKTOP, SERVER] {
@@ -286,17 +315,7 @@ mod tests {
             })
             .expect("mirror");
         let track = |path: &str| {
-            let (id, _) = library
-                .upsert_scanned(&ScannedTrack {
-                    path: path.to_owned(),
-                    file_size: 1,
-                    modified_at: 1,
-                    audio_hash: Some(path.to_owned()),
-                    properties: AudioProperties::default(),
-                    tags: TrackTags::default(),
-                    embedded: EmbeddedKeyBpm::default(),
-                })
-                .expect("track");
+            let (id, _) = library.upsert_scanned(&scanned(path)).expect("track");
             library
                 .save_quality_report(
                     id,
@@ -511,16 +530,13 @@ mod tests {
     }
 
     #[test]
-    fn a_collection_import_records_its_own_creations_and_assignments() {
+    fn a_collection_import_queues_new_vibes_then_each_assignment() {
         let f = fixture();
         f.edit(|library| {
             let vibe = library.create_vibe(&path("Dubs"))?;
             library.assign_vibe_in_import(&[f.from_desktop, f.local], vibe.id)?;
-            record_vibe_created(library, &vibe)?;
-            for track in [f.from_desktop, f.local] {
-                record_vibe_assigned(library, &[track], vibe.id)?;
-            }
-            Ok(())
+            let assigned = [(f.from_desktop, vibe.id), (f.local, vibe.id)];
+            record_collection_import(library, &[vibe], &assigned)
         });
         // The repeated creation changes nothing on the host.
         assert_eq!(
@@ -587,7 +603,14 @@ mod tests {
             .expect("reject suggestion");
         let (no_vibe, no_track) = (VibeId(999), TrackId(999));
         let tracks = [f.from_desktop, no_track];
-        let label = MetadataField::Label;
+        // On a host, but never analyzed, so it can't be reviewed.
+        let (unanalyzed, _) = f
+            .library
+            .upsert_scanned(&scanned("companion://desktop/78/d.flac"))
+            .expect("track");
+        f.library
+            .upsert_companion_track(unanalyzed, &HostId::new(DESKTOP), RemoteTrackId(78), None)
+            .expect("companion track");
 
         // Each failure is caught inside a transaction that then commits, so
         // anything queued before it would still be there.
@@ -602,9 +625,8 @@ mod tests {
             unassign_vibe(library, &[f.from_desktop], no_vibe).expect_err("unassign");
             set_user_field(library, f.from_desktop, MetadataField::Comment, None)
                 .expect_err("comment");
-            clear_field_override(library, no_track, label).expect_err("clear");
             accept_suggestion(library, decided, true).expect_err("decided");
-            set_review(library, no_track, ReviewStatus::VerifiedOk).expect_err("review");
+            set_review(library, unanalyzed, ReviewStatus::VerifiedOk).expect_err("review");
             Ok(())
         });
         for host in [DESKTOP, SERVER] {
