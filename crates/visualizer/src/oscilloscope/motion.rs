@@ -19,6 +19,7 @@
 use super::LOOKS;
 use crate::frame::{DECON_BANDS, Frame, PARTIALS, WAVEFORM_SAMPLES};
 use crate::levels::smoothstep;
+use crate::look_blend::LookBlend;
 
 /// Rows of traces: the live waveform, its smoothed trail, and the bands.
 pub const ROWS: usize = 2 + DECON_BANDS;
@@ -27,9 +28,6 @@ pub const ROWS: usize = 2 + DECON_BANDS;
 /// phosphor of a real scope: a trace that repeats builds up, one that changes
 /// every sweep stays faint.
 pub const PHOSPHOR_SECONDS: f32 = 0.12;
-
-/// Seconds one look takes to turn into the next.
-const CHANGE_SECONDS: f32 = 1.2;
 
 const INITIAL_PEEL_START_SECONDS: f32 = 0.25;
 const INITIAL_PEEL_END_SECONDS: f32 = 1.65;
@@ -189,34 +187,25 @@ impl Trace {
 #[derive(Debug, Clone)]
 pub struct Motion {
     pub trace: Trace,
-    /// Weights of the three looks, adding up to 1: the waveform peeled into
-    /// its bands, the bands as pure sines, and one classic trace.
-    pub variants: [f32; 3],
+    /// How much of each look shows: the waveform peeled into its bands, the
+    /// bands as pure sines, and one classic trace.
+    pub blend: LookBlend,
     /// How much of the last glow survives this frame.
     pub keep: f32,
     /// Seconds in this frame.
     pub dt: f32,
     /// Seconds since the start, for the film grain.
     pub time: f64,
-    look: usize,
-    next_look: usize,
-    change: f32,
-    /// The weights the change started from.
-    from: [f32; 3],
 }
 
 impl Default for Motion {
     fn default() -> Self {
         Self {
             trace: Trace::default(),
-            variants: [1.0, 0.0, 0.0],
+            blend: LookBlend::default(),
             keep: 0.0,
             dt: 0.0,
             time: 0.0,
-            look: 0,
-            next_look: 0,
-            change: 0.0,
-            from: [1.0, 0.0, 0.0],
         }
     }
 }
@@ -225,17 +214,7 @@ impl Motion {
     /// Turns into look `look`, from wherever the last change had come, or
     /// jumps there at once.
     pub fn set_look(&mut self, look: usize, jump: bool) {
-        let look = look % LOOKS;
-        if jump {
-            self.look = look;
-            self.change = 1.0;
-        } else if look != self.next_look {
-            self.look = self.next_look;
-            self.change = 0.0;
-            self.from = self.variants;
-        }
-        self.next_look = look;
-        self.blend_looks(0.0);
+        self.blend.set(look % LOOKS, jump);
     }
 
     /// The glass starts over with a flat trace, and the bands peel apart
@@ -244,35 +223,19 @@ impl Motion {
         self.trace = Trace::default();
     }
 
-    fn blend_looks(&mut self, dt: f32) {
-        if self.next_look != self.look {
-            self.change = (self.change + dt / CHANGE_SECONDS).min(1.0);
-            if self.change >= 1.0 {
-                self.look = self.next_look;
-            }
-        }
-        let blend = smoothstep(0.0, 1.0, self.change);
-        if self.next_look == self.look {
-            self.variants = [0.0; 3];
-            self.variants[self.look] = 1.0;
-        } else {
-            self.variants = self.from.map(|weight| weight * (1.0 - blend));
-            self.variants[self.next_look] += blend;
-        }
-    }
-
     pub fn update(&mut self, dt: f32, frame: &Frame) {
         self.dt = dt;
         self.time += f64::from(dt);
         self.keep = phosphor_keep(dt);
-        self.blend_looks(dt);
-        self.trace.update(dt, frame, self.variants[2] > 0.99);
+        self.blend.update(dt);
+        self.trace.update(dt, frame, self.blend.weights.z > 0.99);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gpu::Vec3;
 
     fn playing() -> Frame {
         Frame {
@@ -403,17 +366,17 @@ mod tests {
     #[test]
     fn looks_turn_into_each_other_and_always_add_up_to_one() {
         let mut motion = Motion::default();
-        assert_eq!(motion.variants, [1.0, 0.0, 0.0]);
+        assert_eq!(motion.blend.weights, Vec3::X);
         motion.set_look(1, false);
         let frame = Frame::default();
         motion.update(0.6, &frame);
-        let [a, b, c] = motion.variants;
+        let [a, b, c] = motion.blend.weights.to_array();
         assert!(a > 0.0 && b > 0.0 && c.abs() < f32::EPSILON);
         assert!((a + b - 1.0).abs() < 1e-5);
         motion.update(1.0, &frame);
-        assert_eq!(motion.variants, [0.0, 1.0, 0.0]);
+        assert_eq!(motion.blend.weights, Vec3::Y);
         motion.set_look(2, true);
-        assert_eq!(motion.variants, [0.0, 0.0, 1.0]);
+        assert_eq!(motion.blend.weights, Vec3::Z);
         // The classic look holds the bands apart for the look after it.
         motion.update(0.1, &frame);
         assert!((motion.trace.spread - 1.0).abs() < f32::EPSILON);
@@ -423,31 +386,26 @@ mod tests {
     fn a_look_picked_during_a_change_starts_from_what_shows() {
         let mut motion = Motion::default();
         let frame = playing();
-        let moved = |a: [f32; 3], b: [f32; 3]| {
-            a.iter()
-                .zip(&b)
-                .map(|(a, b)| (a - b).abs())
-                .fold(0.0, f32::max)
-        };
+        let moved = |a: Vec3, b: Vec3| (a - b).abs().max_element();
         motion.set_look(1, false);
         for _ in 0..18 {
             motion.update(1.0 / 60.0, &frame);
         }
-        let before = motion.variants;
+        let before = motion.blend.weights;
         assert!(before[0] > 0.5 && before[1] > 0.05);
         // The same look again carries on with the change.
         motion.set_look(1, false);
-        assert_eq!(motion.variants, before);
+        assert_eq!(motion.blend.weights, before);
         motion.set_look(2, false);
-        assert_eq!(motion.variants, before);
+        assert_eq!(motion.blend.weights, before);
         let mut last = before;
         for _ in 0..90 {
             motion.update(1.0 / 60.0, &frame);
-            let v = motion.variants;
-            assert!((v.iter().sum::<f32>() - 1.0).abs() < 1e-5);
+            let v = motion.blend.weights;
+            assert!((v.element_sum() - 1.0).abs() < 1e-5);
             assert!(moved(v, last) < 0.05);
             last = v;
         }
-        assert_eq!(last, [0.0, 0.0, 1.0]);
+        assert_eq!(last, Vec3::Z);
     }
 }

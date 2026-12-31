@@ -15,6 +15,7 @@ mod gpu;
 mod hits;
 pub mod ink;
 pub mod levels;
+mod look_blend;
 pub mod music;
 mod noise;
 pub mod oscilloscope;
@@ -30,6 +31,17 @@ pub mod tint;
 pub mod transition;
 
 use music::Moment;
+
+/// The seconds a frame moves things on by, given the `dt` measured: never
+/// backwards, and by a tenth at most however long the app stalled. Most
+/// visualizers then cap it further.
+pub(crate) const fn frame_step(dt: f32) -> f32 {
+    if dt.is_finite() {
+        dt.clamp(0.0, 0.1)
+    } else {
+        0.0
+    }
+}
 
 /// What every visualizer in this crate can do.
 pub trait Visualizer: Send {

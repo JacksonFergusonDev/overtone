@@ -31,6 +31,7 @@ use crate::frame::{Frame, SPECTRUM_BINS, WAVEFORM_SAMPLES};
 use crate::gpu::{Vec2, Vec3, Vec4};
 use crate::hits::{Hits, Random, SPENT};
 use crate::levels::{ease, envelope, smoothstep};
+use crate::look_blend::LookBlend;
 use crate::music::{Moment, Palette};
 
 pub const KICKS: usize = 6;
@@ -45,8 +46,6 @@ const BARS_PER_HALF_TURN: usize = 2;
 const BUILD_SPIN: f32 = 2.0;
 /// Seconds the drop's light takes to swell in.
 const DROP_RISE: f32 = 0.15;
-/// Seconds a change of look takes, as on the page.
-const CHANGE_SECONDS: f32 = 1.2;
 /// The latest drop is this old at most, as far as the shaders know.
 const OLDEST_DROP: f32 = 60.0;
 /// Where the camera sits for one look.
@@ -105,13 +104,7 @@ struct Lean {
 #[derive(Debug, Clone)]
 pub struct Motion {
     pub time: f32,
-    /// Weights of the three looks, adding up to 1.
-    pub variants: Vec3,
-    look: usize,
-    next_look: usize,
-    change: f32,
-    /// The weights the change started from.
-    from: Vec3,
+    pub blend: LookBlend,
     /// Age, strength, and seed of the last drop.
     pub drop: Vec3,
     /// Per kick: ring radius, brightness (0 when spent), ripple, and width.
@@ -177,11 +170,7 @@ impl Default for Motion {
         let palette = Palette::default();
         Self {
             time: 0.0,
-            variants: Vec3::X,
-            look: 0,
-            next_look: 0,
-            change: 0.0,
-            from: Vec3::X,
+            blend: LookBlend::default(),
             drop: Vec3::new(SPENT, 0.0, 0.0),
             rings: [Vec4::ZERO; KICKS],
             shapes: [[0.5; WAVEFORM_SAMPLES]; KICKS],
@@ -228,20 +217,10 @@ impl Motion {
     /// angle near the look's own so that a return differs, or jumps straight
     /// to its own angle.
     pub fn set_look(&mut self, look: usize, jump: bool) {
-        let look = look % LOOKS;
-        if jump {
-            self.look = look;
-            self.change = 1.0;
-        } else {
-            if look != self.next_look {
-                self.look = self.next_look;
-                self.change = 0.0;
-                self.from = self.variants;
-            }
+        self.blend.set(look % LOOKS, jump);
+        if !jump {
             self.reseed();
         }
-        self.next_look = look;
-        self.blend_looks(0.0);
     }
 
     /// Picks a new camera angle near the current look's own.
@@ -251,28 +230,6 @@ impl Motion {
             roll: self.random.between(-12.0, 12.0),
             obliquity: self.random.between(-8.0, 8.0),
         };
-    }
-
-    fn blend_looks(&mut self, dt: f32) {
-        if self.next_look != self.look {
-            self.change = (self.change + dt / CHANGE_SECONDS).min(1.0);
-            if self.change >= 1.0 {
-                self.look = self.next_look;
-            }
-        }
-        let blend = smoothstep(0.0, 1.0, self.change);
-        if self.next_look == self.look {
-            self.variants = Vec3::ZERO;
-            self.variants[self.look] = 1.0;
-        } else {
-            self.variants = self.from * (1.0 - blend);
-            self.variants[self.next_look] += blend;
-        }
-    }
-
-    /// Which look is showing, and which it is heading for.
-    pub const fn looks(&self) -> [usize; 2] {
-        [self.look, self.next_look]
     }
 
     /// Whether any snare's plasma still shows.
@@ -312,7 +269,7 @@ impl Motion {
             levels,
         } = *moment;
         self.time += dt;
-        self.blend_looks(dt);
+        self.blend.update(dt);
         self.listen(dt, moment);
         self.hit(dt, events, frame);
 
@@ -438,7 +395,7 @@ impl Motion {
 
     fn aim(&mut self, dt: f32) {
         let blend = 1.0 - (-dt / 2.5).exp();
-        let weights = self.variants.to_array();
+        let weights = self.blend.weights.to_array();
         let lean = &mut self.lean;
         let target = self.lean_target;
         lean.inclination += (target.inclination - lean.inclination) * blend;
@@ -880,7 +837,7 @@ mod tests {
                     assert!((axis.length() - 1.0).abs() < 1e-4);
                 }
                 assert!(s.motion.spin_axis.z > 0.3);
-                assert!((s.motion.variants.element_sum() - 1.0).abs() < 1e-5);
+                assert!((s.motion.blend.weights.element_sum() - 1.0).abs() < 1e-5);
             }
         }
     }
@@ -889,15 +846,15 @@ mod tests {
     fn changes_look_smoothly_or_jumps() {
         let mut s = Setup::new();
         s.motion.set_look(2, false);
-        let mut last = s.motion.variants;
+        let mut last = s.motion.blend.weights;
         for _ in 0..90 {
             s.step(1);
-            assert!(s.motion.variants.distance(last) < 0.1);
-            last = s.motion.variants;
+            assert!(s.motion.blend.weights.distance(last) < 0.1);
+            last = s.motion.blend.weights;
         }
-        assert_eq!(s.motion.variants, Vec3::Z);
+        assert_eq!(s.motion.blend.weights, Vec3::Z);
         s.motion.set_look(1, true);
-        assert_eq!(s.motion.variants, Vec3::Y);
+        assert_eq!(s.motion.blend.weights, Vec3::Y);
     }
 
     #[test]
@@ -908,17 +865,17 @@ mod tests {
         for _ in 0..18 {
             s.step(1);
         }
-        let before = s.motion.variants;
+        let before = s.motion.blend.weights;
         assert!(before[0] > 0.5 && before[1] > 0.05);
         // The same look again carries on with the change.
         s.motion.set_look(1, false);
-        assert_eq!(s.motion.variants, before);
+        assert_eq!(s.motion.blend.weights, before);
         s.motion.set_look(2, false);
-        assert_eq!(s.motion.variants, before);
+        assert_eq!(s.motion.blend.weights, before);
         let mut last = before;
         for _ in 0..90 {
             s.step(1);
-            let v = s.motion.variants;
+            let v = s.motion.blend.weights;
             assert!((v.element_sum() - 1.0).abs() < 1e-5);
             assert!(moved(v, last) < 0.05);
             last = v;
