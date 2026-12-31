@@ -158,28 +158,35 @@ describe.each(PAGES)(
       expectUntouched();
     });
 
-    it("ignores keys while hidden", async () => {
+    // [ can only act on the second item, and ] only on the first.
+    it.each([
+      { position: "first", index: 0 },
+      { position: "second", index: 1 },
+    ])("ignores keys while hidden on the $position item", async ({ index }) => {
       const { user } = await renderApp();
       open();
-      const hidden = page(name);
+      if (index === 1) await user.keyboard("]");
       await user.keyboard("=");
+      const hidden = page(name);
       const zoom = hidden.zoom();
       expect(zoom).not.toBeNull();
-      const expectUntouched = () => {
-        expect(hidden.isLog()).toBe(false);
-        expect(hidden.zoom()).toBe(zoom);
-        expect(hidden.title()).toBe(titles[0]);
+      // Checked after each key, so that two of them can't cancel out.
+      const pressEach = async (keys: string[]) => {
+        for (const key of keys) {
+          await user.keyboard(key);
+          expect(hidden.isLog(), key).toBe(false);
+          expect(hidden.zoom(), key).toBe(zoom);
+          expect(hidden.title(), key).toBe(titles[index]);
+        }
       };
 
       // Both pages are mounted now, and only the other one is shown.
       other.open();
-      await user.keyboard("l=]");
+      await pressEach(["l", "=", "-", "0", "[[", "]"]);
       expect(page(other.name).title()).toBe(other.next);
-      expectUntouched();
 
       act(() => setView("sync"));
-      await user.keyboard("l=]0{Escape}");
-      expectUntouched();
+      await pressEach(["l", "=", "-", "0", "[[", "]", "{Escape}"]);
       expect(useUi.getState().view).toBe("sync");
       expect(useCheck.getState().inspectedId).not.toBeNull();
     });
