@@ -1,22 +1,81 @@
-//! Recording what a tag write changes, and putting it back, one field's
-//! failure never holding up the others.
+//! Writing previewed tag values, recording what each write changes, and
+//! putting it back, one field's failure never holding up the others.
 
 use std::path::Path;
 
+use overtone_audio::AudioError;
 use overtone_audio::tags::{
     FieldEdit, FieldState, Original, WriteOutcome, capture_fields, read_metadata, reads_as,
-    restore_originals, restore_values, write_comment,
+    restore_originals, restore_values, shown_value, write_comment,
 };
 use overtone_fs::ProtectedRoots;
 use overtone_library::Library;
 use overtone_model::{ErrorCode, MetadataField, TrackId, TrackTags};
 
-use crate::tags::{Done, Failure, core, is_as_scanned, refresh};
+use crate::tags::{Done, Failure, MirrorReport, core, is_as_scanned, record, refresh};
+
+/// Writes one file's previewed values with `write`. The file must still be at
+/// `planned_path`, and each of `fields` must still read as the preview's
+/// value given with it. The first original of each field is recorded before
+/// the write, so [`restore_tracks`] can undo it.
+pub(crate) fn write_previewed(
+    library: &mut Library,
+    id: TrackId,
+    planned_path: &str,
+    fields: &[(MetadataField, Option<&str>)],
+    write: impl FnOnce(&Path) -> Result<WriteOutcome, AudioError>,
+) -> Result<Done, Failure> {
+    let track = library.track(id).map_err(core)?;
+    if track.path != planned_path {
+        return Err(Failure {
+            code: ErrorCode::StalePreview,
+            message: format!("{planned_path} moved since the preview"),
+        });
+    }
+    let path = Path::new(&track.path);
+    let tags = read_metadata(path).map_err(core)?.tags;
+    let mut current = Vec::new();
+    for (field, before) in fields {
+        let value = field.file_value(&tags);
+        if shown_value(path, *field, value.clone()).as_deref() != *before {
+            let what = match field {
+                MetadataField::Comment => "the Comment",
+                _ => field.as_str(),
+            };
+            return Err(Failure {
+                code: ErrorCode::StalePreview,
+                message: format!(
+                    "{what} in {planned_path} changed since the preview; preview again"
+                ),
+            });
+        }
+        current.push((*field, value));
+    }
+    let (before, added) = record_before(library, id, path, &current)?;
+    let as_scanned = is_as_scanned(&track);
+    let outcome = write(path);
+    // Snapshots this write added are dropped again if nothing got written, so
+    // only files Overtone changed are offered for restoring.
+    if !matches!(outcome, Ok(WriteOutcome::Written(_))) {
+        for field in &added {
+            library.clear_tag_snapshot(id, *field).map_err(core)?;
+        }
+    }
+    let outcome = outcome.map_err(core)?;
+    if matches!(outcome, WriteOutcome::Written(_)) {
+        record_after(library, id, path, &before)?;
+    }
+    refresh(library, &track, as_scanned)?;
+    Ok(match outcome {
+        WriteOutcome::Written(_) => Done::Written,
+        WriteOutcome::Unchanged => Done::Unchanged,
+    })
+}
 
 /// Takes a snapshot of each field before a write, unless there is one.
 /// Returns what the file holds, for [`record_after`], and the fields this
 /// added a snapshot for.
-pub(crate) fn record_before(
+fn record_before(
     library: &Library,
     id: TrackId,
     path: &Path,
@@ -40,7 +99,7 @@ pub(crate) fn record_before(
 /// Records what the write that followed [`record_before`] changed. A file
 /// that can't be read back keeps its earlier records, so a restore leaves
 /// what it can't account for.
-pub(crate) fn record_after(
+fn record_after(
     library: &Library,
     id: TrackId,
     path: &Path,
@@ -103,9 +162,28 @@ struct Progress {
     kept: Vec<(MetadataField, String, Option<String>)>,
 }
 
+/// Restores `fields` on each track with [`restore_fields`]. One track failing
+/// never stops the others.
+pub(crate) fn restore_tracks(
+    library: &mut Library,
+    track_ids: &[TrackId],
+    fields: &[MetadataField],
+    roots: &ProtectedRoots,
+) -> MirrorReport {
+    let mut report = MirrorReport::default();
+    for id in track_ids {
+        let path = library
+            .track(*id)
+            .map_or_else(|_| String::new(), |t| t.path);
+        let result = restore_fields(library, *id, fields, roots);
+        record(&mut report, *id, &path, result);
+    }
+    report
+}
+
 /// Restores whichever of `fields` have a snapshot, and forgets the snapshots
 /// of those that are back.
-pub(crate) fn restore_fields(
+fn restore_fields(
     library: &mut Library,
     id: TrackId,
     fields: &[MetadataField],
@@ -424,9 +502,7 @@ mod tests {
     use super::files::{flac_with_blocks, id3_tag, mp3, text, vorbis_block};
     use super::*;
     use crate::modified_millis;
-    use crate::tags::{
-        CommentChange, MirrorReport, apply_vibe_mirroring, restore_original_comments,
-    };
+    use crate::tags::{CommentChange, apply_vibe_mirroring, restore_original_comments};
     use crate::writeback::{
         FieldWrite, TagWritePlan, apply_tag_writes, plan_tag_writes, restore_original_tags,
         tracks_with_original_tags,
@@ -1016,11 +1092,12 @@ mod tests {
         (temp, id, path)
     }
 
-    fn original(temp: &TempLibrary, id: TrackId, field: MetadataField) -> Option<Option<String>> {
+    /// The recorded original of a field that held a value.
+    fn original(temp: &TempLibrary, id: TrackId, field: MetadataField) -> Option<String> {
         temp.library
             .tag_snapshot(id, field)
             .expect("get")
-            .map(|snapshot| snapshot.original_value)
+            .map(|snapshot| snapshot.original_value.expect("held a value"))
     }
 
     fn holds(path: &Path, field: MetadataField) -> Option<String> {
@@ -1120,16 +1197,16 @@ mod tests {
             let second = (Some("One"), Some("Two"));
             let report = apply(&mut temp, id, &path, field, second, &protecting(&path));
             assert_eq!(report.failed[0].code, ErrorCode::ProtectedPath);
-            assert_eq!(original(&temp, id, field), Some(Some("Old".into())));
+            assert_eq!(original(&temp, id, field), Some("Old".into()));
 
             let same = (Some("One"), Some("One"));
             let report = apply(&mut temp, id, &path, field, same, &none);
             assert_eq!(report.unchanged, vec![id], "{report:?}");
-            assert_eq!(original(&temp, id, field), Some(Some("Old".into())));
+            assert_eq!(original(&temp, id, field), Some("Old".into()));
 
             let report = apply(&mut temp, id, &path, field, second, &none);
             assert_eq!(report.written, vec![id], "{report:?}");
-            assert_eq!(original(&temp, id, field), Some(Some("Old".into())));
+            assert_eq!(original(&temp, id, field), Some("Old".into()));
         }
     }
 
@@ -1151,7 +1228,7 @@ mod tests {
         assert_eq!(report.failed[0].code, ErrorCode::ProtectedPath);
         assert_eq!(
             original(&temp, id, MetadataField::Label),
-            Some(Some("Old".into()))
+            Some("Old".into())
         );
         assert_eq!(original(&temp, id, MetadataField::Title), None);
     }
@@ -1174,7 +1251,7 @@ mod tests {
                 assert_eq!(report.failed.len(), 1, "{table}: {report:?}");
                 assert!(report.failed[0].message.contains("broken"), "{report:?}");
                 assert_eq!(holds(&path, field).as_deref(), Some("New"));
-                assert_eq!(original(&temp, id, field), Some(Some("Old".into())));
+                assert_eq!(original(&temp, id, field), Some("Old".into()));
                 let stored = temp.library.track(id).expect("track").tags;
                 assert_eq!(scanned(field, &stored).as_deref(), Some("Old"));
 
@@ -1206,7 +1283,7 @@ mod tests {
             let report = apply(&mut temp, id, &path, field, values, &protecting(&path));
             assert!(report.failed[0].message.contains("broken"), "{report:?}");
             assert_eq!(holds(&path, field).as_deref(), Some("Old"));
-            assert_eq!(original(&temp, id, field), Some(Some("Old".into())));
+            assert_eq!(original(&temp, id, field), Some("Old".into()));
         }
     }
 

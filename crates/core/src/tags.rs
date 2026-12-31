@@ -12,9 +12,7 @@ use std::path::Path;
 
 use overtone_audio::AudioError;
 use overtone_audio::hash::hash_payload;
-use overtone_audio::tags::{
-    WriteOutcome, apply_vibes_to_comment, read_metadata, shown_value, write_comment,
-};
+use overtone_audio::tags::{apply_vibes_to_comment, read_metadata, shown_value, write_comment};
 use overtone_fs::ProtectedRoots;
 use overtone_library::{Library, LibraryError, ScannedTrack};
 use overtone_model::{ErrorCode, MetadataField, Track, TrackId, VibeId, VibePath};
@@ -22,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::CoreError;
-use crate::tag_restore::{record_after, record_before, restore_fields};
+use crate::tag_restore::{restore_tracks, write_previewed};
 
 /// One file's Comment before and after mirroring, for the preview.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS, Deserialize)]
@@ -139,7 +137,10 @@ pub fn apply_vibe_mirroring(
 ) -> MirrorReport {
     let mut report = MirrorReport::default();
     for change in changes {
-        let result = apply_one(library, change, roots);
+        let fields = [(MetadataField::Comment, change.before.as_deref())];
+        let result = write_previewed(library, change.track_id, &change.path, &fields, |path| {
+            write_comment(roots, path, change.after.as_deref())
+        });
         record(&mut report, change.track_id, &change.path, result);
     }
     report
@@ -152,15 +153,7 @@ pub fn restore_original_comments(
     track_ids: &[TrackId],
     roots: &ProtectedRoots,
 ) -> MirrorReport {
-    let mut report = MirrorReport::default();
-    for id in track_ids {
-        let path = library
-            .track(*id)
-            .map_or_else(|_| String::new(), |t| t.path);
-        let result = restore_fields(library, *id, &[MetadataField::Comment], roots);
-        record(&mut report, *id, &path, result);
-    }
-    report
+    restore_tracks(library, track_ids, &[MetadataField::Comment], roots)
 }
 
 pub(crate) enum Done {
@@ -210,54 +203,6 @@ impl From<CoreError> for Failure {
 
 pub(crate) fn core<E: Into<CoreError>>(err: E) -> Failure {
     Failure::from(err.into())
-}
-
-fn apply_one(
-    library: &mut Library,
-    change: &CommentChange,
-    roots: &ProtectedRoots,
-) -> Result<Done, Failure> {
-    let track = library.track(change.track_id).map_err(core)?;
-    if track.path != change.path {
-        return Err(Failure {
-            code: ErrorCode::StalePreview,
-            message: format!("{} moved since the preview", change.path),
-        });
-    }
-    let path = Path::new(&track.path);
-    let current = read_metadata(path).map_err(core)?.tags.comment;
-    if shown_value(path, MetadataField::Comment, current.clone()) != change.before {
-        return Err(Failure {
-            code: ErrorCode::StalePreview,
-            message: format!(
-                "the Comment in {} changed since the preview; preview again",
-                change.path
-            ),
-        });
-    }
-    let as_scanned = is_as_scanned(&track);
-    let (before, added) = record_before(
-        library,
-        track.id,
-        path,
-        &[(MetadataField::Comment, current)],
-    )?;
-    let outcome = write_comment(roots, path, change.after.as_deref());
-    // Only files Overtone changed are offered for restoring.
-    if !added.is_empty() && !matches!(outcome, Ok(WriteOutcome::Written(_))) {
-        library
-            .clear_tag_snapshot(track.id, MetadataField::Comment)
-            .map_err(core)?;
-    }
-    let outcome = outcome.map_err(core)?;
-    if matches!(outcome, WriteOutcome::Written(_)) {
-        record_after(library, track.id, path, &before)?;
-    }
-    refresh(library, &track, as_scanned)?;
-    Ok(match outcome {
-        WriteOutcome::Written(_) => Done::Written,
-        WriteOutcome::Unchanged => Done::Unchanged,
-    })
 }
 
 /// Whether the file is still the one the last scan read. Ask before writing.
