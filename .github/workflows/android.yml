@@ -98,26 +98,39 @@ jobs:
       - name: Add Android Rust target
         run: rustup target add aarch64-linux-android
 
+      - name: Read the pinned NDK version
+        id: ndk
+        # scripts/android.sh pins it for local builds; use the same one here.
+        run: |
+          version="$(sed -n 's/^NDK_VERSION="\(.*\)"$/\1/p' scripts/android.sh)"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Restore Rust cache
         uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@47eaf4818abb55d37eed0ac1561fa29293e8ca2b # v1.6.1
         with:
-          key: aarch64-linux-android
+          # Crates built with one NDK are rebuilt under another, so each NDK
+          # version gets a cache of its own.
+          key: aarch64-linux-android-ndk-${{ steps.ndk.outputs.version }}
           # Nothing here runs cargo install, so drop obsolete .crate files and
           # unpacked registry sources when saving.
           cache-all-crates: 'false'
 
       - name: Configure Android SDK and NDK
+        env:
+          NDK_VERSION: ${{ steps.ndk.outputs.version }}
         run: |
           if [ -n "${JAVA_HOME_21_X64:-}" ]; then
             echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
           elif [ -n "${JAVA_HOME_17_X64:-}" ]; then
             echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
           fi
-          NDK_DIR="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
-          if [ -z "$NDK_DIR" ] && [ -d "$ANDROID_HOME/ndk" ]; then
-            NDK_DIR="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          # The runner image has other NDK versions, and they change over time.
+          NDK_DIR="$ANDROID_HOME/ndk/$NDK_VERSION"
+          if [ ! -f "$NDK_DIR/source.properties" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION"
           fi
-          test -n "$NDK_DIR"
+          test -f "$NDK_DIR/source.properties"
           echo "NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
 
