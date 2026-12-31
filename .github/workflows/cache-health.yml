@@ -17,7 +17,7 @@ jobs:
     name: Check Actions caches
     permissions:
       actions: write
-    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/cache-health.yml@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/cache-health.yml@47eaf4818abb55d37eed0ac1561fa29293e8ca2b # v1.6.1
     with:
       targets: >-
         [

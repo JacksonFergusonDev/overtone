@@ -90,7 +90,7 @@ jobs:
           cache-dependency-path: app/pnpm-lock.yaml
 
       - name: Install Rust toolchain
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@47eaf4818abb55d37eed0ac1561fa29293e8ca2b # v1.6.1
         with:
           toolchain: 1.100.1
           components: clippy
@@ -99,7 +99,7 @@ jobs:
         run: rustup target add aarch64-linux-android
 
       - name: Restore Rust cache
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@47eaf4818abb55d37eed0ac1561fa29293e8ca2b # v1.6.1
         with:
           key: aarch64-linux-android
           # Nothing here runs cargo install, so drop obsolete .crate files and
@@ -356,4 +356,4 @@ jobs:
     needs: [android]
     permissions:
       actions: write
-    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/prune-rust-caches.yml@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/prune-rust-caches.yml@47eaf4818abb55d37eed0ac1561fa29293e8ca2b # v1.6.1

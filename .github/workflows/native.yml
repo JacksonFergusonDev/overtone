@@ -31,7 +31,7 @@ jobs:
           persist-credentials: false
 
       - name: Install native Rust toolchain
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@47eaf4818abb55d37eed0ac1561fa29293e8ca2b # v1.6.1
         with:
           toolchain: 1.100.1-${{ matrix.target }}
           components: clippy
@@ -47,7 +47,7 @@ jobs:
       # repository, and a whole macOS target directory saved on each push to
       # main evicted the others.
       - name: Restore Rust dependencies
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@47eaf4818abb55d37eed0ac1561fa29293e8ca2b # v1.6.1
         with:
           key: ${{ matrix.target }}
           # Tools use taiki-e/install-action rather than cargo install, so drop
@@ -57,7 +57,7 @@ jobs:
       - name: Install Linux system libraries
         if: runner.os == 'Linux'
         timeout-minutes: 5
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/apt-install@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/apt-install@47eaf4818abb55d37eed0ac1561fa29293e8ca2b # v1.6.1
         with:
           packages: >-
             libasound2-dev libclang-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev mesa-vulkan-drivers
