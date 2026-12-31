@@ -60,6 +60,12 @@ export interface QuickDoubleStore {
   tuneOpen: boolean;
 }
 
+const NO_FILTERS: CandidateFilters = {
+  harmonicOnly: false,
+  withinSixPct: false,
+  query: "",
+};
+
 const initialState: QuickDoubleStore = {
   trackAId: null,
   trackBId: null,
@@ -80,11 +86,7 @@ const initialState: QuickDoubleStore = {
   duration: 0,
   dropSec: 0,
   error: null,
-  filters: {
-    harmonicOnly: false,
-    withinSixPct: false,
-    query: "",
-  },
+  filters: NO_FILTERS,
   sheetOpen: false,
   tuneOpen: false,
 };
@@ -203,12 +205,11 @@ export function setCandidateFilters(patch: Partial<CandidateFilters>): void {
   }));
 }
 
-/** Current ranked Deck B candidates for the active Deck A track. */
-export function currentCandidatesForDeckA(
-  trackAId: TrackId | null = useQuickDouble.getState().trackAId,
-  filters: CandidateFilters = useQuickDouble.getState().filters,
+/** Ranked Deck B candidates for a Deck A track. */
+function candidatesForDeckA(
+  trackAId: TrackId,
+  filters: CandidateFilters,
 ): CandidateMatch[] {
-  if (trackAId === null) return [];
   const lib = useLibrary.getState();
   const trackA = lib.tracks.get(trackAId);
   if (!trackA) return [];
@@ -224,6 +225,24 @@ export function currentCandidatesForDeckA(
     resolvedBpmA,
     lib.vibes,
   );
+}
+
+/**
+ * The track to pair with one that has no partner yet: its best match, whatever
+ * the candidate list's filters say, or any other playable track. Says so and
+ * returns null when there is none.
+ */
+export function findPartner(trackId: TrackId): TrackId | null {
+  const partner =
+    candidatesForDeckA(trackId, NO_FILTERS)[0]?.track.id ??
+    useLibrary
+      .getState()
+      .order.find((id) => id !== trackId && unplayableReason(id) === null) ??
+    null;
+  if (partner === null) {
+    notify("Quick Double needs at least two playable tracks in your library.");
+  }
+  return partner;
 }
 
 interface PrepareOverrides {
@@ -455,6 +474,21 @@ export async function loadDoublePair(
     }
     notifyError(`Couldn't prepare Quick Double: ${msg}`);
   }
+}
+
+/** Loads two tracks from the start, keeping no anchor, bar shift or nudge. */
+export function loadNewPair(
+  trackAId: TrackId,
+  trackBId: TrackId,
+  autoplay: boolean,
+): void {
+  void loadDoublePair(trackAId, trackBId, {
+    anchorAId: null,
+    anchorBId: null,
+    barOffsetB: 0,
+    nudgeMs: null,
+    autoplay,
+  });
 }
 
 function pushLiveControls(next: DoubleLiveControls): void {
@@ -767,20 +801,8 @@ export function replaceQuickDoubleDeck(
       swapDoubleDecks();
       return;
     }
-    const other =
-      s.trackBId ??
-      currentCandidatesForDeckA(trackId, {
-        harmonicOnly: false,
-        withinSixPct: false,
-        query: "",
-      })[0]?.track.id ??
-      null;
-    if (other === null) {
-      notify(
-        "Quick Double needs at least two playable tracks in your library.",
-      );
-      return;
-    }
+    const other = s.trackBId ?? findPartner(trackId);
+    if (other === null) return;
     void loadDoublePair(trackId, other, {
       anchorAId: null,
       barOffsetB: 0,
@@ -795,18 +817,8 @@ export function replaceQuickDoubleDeck(
     swapDoubleDecks();
     return;
   }
-  const other =
-    s.trackAId ??
-    currentCandidatesForDeckA(trackId, {
-      harmonicOnly: false,
-      withinSixPct: false,
-      query: "",
-    })[0]?.track.id ??
-    null;
-  if (other === null) {
-    notify("Quick Double needs at least two playable tracks in your library.");
-    return;
-  }
+  const other = s.trackAId ?? findPartner(trackId);
+  if (other === null) return;
   void loadDoublePair(other, trackId, {
     anchorBId: null,
     barOffsetB: 0,
@@ -819,7 +831,7 @@ export function replaceQuickDoubleDeck(
 export function stepCandidateB(direction: 1 | -1): void {
   const s = useQuickDouble.getState();
   if (s.trackAId === null) return;
-  const candidates = currentCandidatesForDeckA(s.trackAId, s.filters);
+  const candidates = candidatesForDeckA(s.trackAId, s.filters);
   if (candidates.length === 0) return;
   const currentIdx =
     s.trackBId === null
