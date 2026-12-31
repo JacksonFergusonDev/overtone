@@ -5,11 +5,10 @@ import {
   Pause,
   Play,
   RotateCcw,
-  ZoomIn,
-  ZoomOut,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
+import { useSpectrogramHotkeys } from "../hooks/useSpectrogramHotkeys";
 import { useSpectrogramInspection } from "../hooks/useSpectrogramInspection";
 import {
   formatAudio,
@@ -22,11 +21,7 @@ import {
   REVIEW_LABEL,
   trackTitle,
 } from "../lib/format";
-import {
-  highEndViewport,
-  isFreqZoomed,
-  isViewportZoomed,
-} from "../lib/inspectViewport";
+import { highEndViewport, isFreqZoomed } from "../lib/inspectViewport";
 import type { ReviewStatus, Track } from "../lib/types";
 import { openPalette, reviewTrack, stepInspectedTrack } from "../store/actions";
 import { useDetails } from "../store/details";
@@ -69,6 +64,7 @@ import { REVIEW_ACTIONS, SecondOpinionFacts } from "./Inspector";
 import { InteractiveSpectrogram } from "./InteractiveSpectrogram";
 import { TrackDetailsPanel } from "./TrackDetailsPanel";
 import { InfoButton } from "./InfoButton";
+import { SpectrogramZoomButtons } from "./SpectrogramZoomButtons";
 import { VibeIcon } from "./icons";
 
 interface InspectPrefs {
@@ -136,24 +132,7 @@ function TrackInspectBody({
     checked: prefs.layers[name],
   });
 
-  const {
-    setLogScale,
-    showEvidence,
-    toggleEvidence,
-    showProfile,
-    toggleProfile,
-    viewport,
-    setViewport,
-    resetViewport,
-    zoomBy,
-    zoomed,
-    tZoom,
-    fZoom,
-    highEndActive,
-    highEndLabel,
-    hoverSec,
-    setHoverSec,
-  } = useSpectrogramInspection({
+  const inspection = useSpectrogramInspection({
     isActive,
     sampleRate,
     hasCutoff: track.quality?.cutoff_hz != null,
@@ -171,6 +150,24 @@ function TrackInspectBody({
       "layer.loudness": layer("loudness"),
     },
   });
+  const {
+    setLogScale,
+    showEvidence,
+    toggleEvidence,
+    showProfile,
+    toggleProfile,
+    viewport,
+    setViewport,
+    resetViewport,
+    zoomBy,
+    zoomed,
+    tZoom,
+    fZoom,
+    highEndActive,
+    highEndLabel,
+    hoverSec,
+    setHoverSec,
+  } = inspection;
 
   const analyzed = Boolean(
     track.quality && track.quality.verdict !== "unchecked",
@@ -229,44 +226,14 @@ function TrackInspectBody({
     scopes: "inspector",
     enabled: isActive && analyzed,
   });
-  useHotkeys("l", () => setLogScale(!prefs.log), {
-    scopes: "inspector",
-    enabled: isActive,
+  useSpectrogramHotkeys({
+    isActive,
+    inspection,
+    hasPrev,
+    hasNext,
+    onStep: stepInspectedTrack,
+    onClose: closeTrackInspect,
   });
-  useHotkeys("0", resetViewport, {
-    scopes: "inspector",
-    enabled: isActive,
-  });
-  useHotkeys(["+", "="], () => zoomBy(1.5), {
-    scopes: "inspector",
-    enabled: isActive,
-    useKey: true,
-    preventDefault: true,
-  });
-  useHotkeys("-", () => zoomBy(1 / 1.5), {
-    scopes: "inspector",
-    enabled: isActive,
-    useKey: true,
-    preventDefault: true,
-  });
-  useHotkeys("[", () => stepInspectedTrack(-1), {
-    scopes: "inspector",
-    enabled: isActive && hasPrev,
-    useKey: true,
-  });
-  useHotkeys("]", () => stepInspectedTrack(1), {
-    scopes: "inspector",
-    enabled: isActive && hasNext,
-    useKey: true,
-  });
-  useHotkeys(
-    "escape",
-    () => {
-      if (isViewportZoomed(viewport)) resetViewport();
-      else closeTrackInspect();
-    },
-    { scopes: "inspector", enabled: isActive },
-  );
 
   const handlePlayToggle = () => {
     if (currentId === track.id) togglePlay();
@@ -572,25 +539,11 @@ function TrackInspectBody({
                 Guides
               </button>
               <span className="toolbar-sep" aria-hidden="true" />
-              <button
-                type="button"
+              <SpectrogramZoomButtons
                 className="icon-button small"
-                aria-label="Zoom out (-)"
-                title="Zoom out (-)"
-                disabled={!zoomed}
-                onClick={() => zoomBy(1 / 1.5)}
-              >
-                <ZoomOut size={14} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className="icon-button small"
-                aria-label="Zoom in (+)"
-                title="Zoom in (+)"
-                onClick={() => zoomBy(1.5)}
-              >
-                <ZoomIn size={14} aria-hidden="true" />
-              </button>
+                zoomed={zoomed}
+                zoomBy={zoomBy}
+              />
               <button
                 type="button"
                 className="btn btn-small"
