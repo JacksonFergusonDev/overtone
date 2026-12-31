@@ -12,7 +12,7 @@ pub trait Named: Copy {
 }
 
 /// Defines an enum from one list of values and their names, so each name is
-/// written once. Databases and other devices hold these names, so never
+/// written once. Databases, scripts and other devices rely on these names, so never
 /// change an existing one.
 macro_rules! named_enum {
     ($(#[$meta:meta])* $enum:ident { $($(#[$value_meta:meta])* $value:ident => $name:literal,)+ }) => {
