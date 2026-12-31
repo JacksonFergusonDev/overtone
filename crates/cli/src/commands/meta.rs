@@ -218,7 +218,7 @@ fn source_label(value: &FieldValue) -> String {
     match value.source {
         FieldSource::File => "file".into(),
         FieldSource::User => "you".into(),
-        FieldSource::Lookup => format!("lookup: {}", or_blank(value.provider.as_deref())),
+        FieldSource::Lookup => format!("lookup: {}", or_blank(value.provider.as_ref())),
     }
 }
 
@@ -380,7 +380,7 @@ fn print_suggestions(list: &[MetadataSuggestion]) {
             s.field.to_string(),
             s.value.clone(),
             current,
-            s.provider.clone(),
+            s.provider.to_string(),
             s.status.as_str().to_string(),
         ]);
     }

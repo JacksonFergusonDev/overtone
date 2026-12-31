@@ -296,7 +296,7 @@ fn forensics_from_source(
     let frame_grid = match (&frame_grid_check, frame_grid_check.found()) {
         (frame_grid::FrameGridCheck::Searched { segments, .. }, Some(g)) => {
             Some(ForensicFrameGrid {
-                codec: g.codec.name().to_string(),
+                codec: g.codec,
                 hits: g.hits,
                 segments: *segments,
                 hit_times_sec: g.hit_times_sec.clone(),

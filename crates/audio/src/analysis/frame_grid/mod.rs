@@ -51,6 +51,7 @@ mod mdct;
 mod resample;
 
 use overtone_model::AudioFormat;
+pub use overtone_model::LossyCodec;
 
 use hybrid::{FIRST_ROW, GRANULE, Hybrid};
 use mdct::{Mdct, WindowShape};
@@ -120,22 +121,6 @@ pub const MIN_HITS: u32 = 3;
 /// a chance candidate never confirmed in more than 2 segments, while
 /// decoded files confirmed in 5 to 16.
 pub const MAX_SEGMENTS_PER_HIT: u32 = 3;
-
-/// The lossy codec whose frame grid was found.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LossyCodec {
-    Mp3,
-    Aac,
-}
-
-impl LossyCodec {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Mp3 => "MP3",
-            Self::Aac => "AAC",
-        }
-    }
-}
 
 /// The strongest frame-grid candidate in a track.
 #[derive(Debug, Clone, PartialEq)]

@@ -16,7 +16,7 @@ use overtone_audio::tags::{
     WriteOutcome, apply_vibes_to_comment, read_metadata, shown_value, write_comment,
 };
 use overtone_fs::ProtectedRoots;
-use overtone_library::{COMMENT_FIELD, Library, LibraryError, ScannedTrack};
+use overtone_library::{Library, LibraryError, ScannedTrack};
 use overtone_model::{ErrorCode, MetadataField, Track, TrackId, UnixMillis, VibeId, VibePath};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -250,7 +250,7 @@ fn apply_one(
     // Only files Overtone changed are offered for restoring.
     if !added.is_empty() && !matches!(outcome, Ok(WriteOutcome::Written(_))) {
         library
-            .clear_tag_snapshot(track.id, COMMENT_FIELD)
+            .clear_tag_snapshot(track.id, MetadataField::Comment)
             .map_err(core)?;
     }
     let outcome = outcome.map_err(core)?;
@@ -406,7 +406,7 @@ mod tests {
         assert_eq!(plan[0].after.as_deref(), Some("#dubs/deep"));
         apply_vibe_mirroring(lib, &plan, &roots);
         let snapshot = lib
-            .tag_snapshot(id, COMMENT_FIELD)
+            .tag_snapshot(id, MetadataField::Comment)
             .expect("snapshot")
             .expect("exists");
         assert_eq!(snapshot.original_value, None, "first original kept");
@@ -414,7 +414,10 @@ mod tests {
         let report = restore_original_comments(lib, &[id], &roots);
         assert_eq!(report.written, vec![id]);
         assert_eq!(read_metadata(&path).expect("read").tags.comment, None);
-        assert_eq!(lib.tag_snapshot(id, COMMENT_FIELD).expect("get"), None);
+        assert_eq!(
+            lib.tag_snapshot(id, MetadataField::Comment).expect("get"),
+            None
+        );
         let report = restore_original_comments(lib, &[id], &roots);
         assert_eq!(report.unchanged, vec![id]);
     }
@@ -449,7 +452,10 @@ mod tests {
         let plan = plan_vibe_mirroring(lib, &[id]).expect("plan");
         let protected = ProtectedRoots::new([path.parent().expect("dir").to_path_buf()]);
         apply_vibe_mirroring(lib, &plan, &protected);
-        assert_eq!(lib.tag_snapshot(id, COMMENT_FIELD).expect("get"), None);
+        assert_eq!(
+            lib.tag_snapshot(id, MetadataField::Comment).expect("get"),
+            None
+        );
 
         // An earlier successful write's original survives a later failure.
         apply_vibe_mirroring(lib, &plan, &ProtectedRoots::none());
@@ -457,7 +463,11 @@ mod tests {
         let plan = plan_vibe_mirroring(lib, &[id]).expect("plan");
         let report = apply_vibe_mirroring(lib, &plan, &protected);
         assert_eq!(report.failed.len(), 1);
-        assert!(lib.tag_snapshot(id, COMMENT_FIELD).expect("get").is_some());
+        assert!(
+            lib.tag_snapshot(id, MetadataField::Comment)
+                .expect("get")
+                .is_some()
+        );
     }
 
     #[test]

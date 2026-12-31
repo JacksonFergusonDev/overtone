@@ -1,5 +1,10 @@
 import type { HostId } from "../bindings/HostId";
-import type { PairingPayload, Track } from "./types";
+import type {
+  CompanionOpKind,
+  MaybeKnown,
+  PairingPayload,
+  Track,
+} from "./types";
 
 /** Whether the track's file is on a paired desktop, not on this device. */
 export function isDesktopTrack(track: Track): boolean {
@@ -41,7 +46,10 @@ export function parsePairingLink(text: string): PairingLink | null {
 }
 
 /** What a turned-down edit was, in words. `payload` is the edit as JSON. */
-export function describeEdit(kind: string, payload: string): string {
+export function describeEdit(
+  kind: MaybeKnown<CompanionOpKind>,
+  payload: string,
+): string {
   let edit: Record<string, unknown> = {};
   try {
     edit = JSON.parse(payload) as Record<string, unknown>;
@@ -50,7 +58,9 @@ export function describeEdit(kind: string, payload: string): string {
   }
   const text = (key: string) =>
     typeof edit[key] === "string" ? edit[key] : "a Vibe";
-  switch (kind) {
+  // The cast checks the names below. A kind from a newer version still gets
+  // the default.
+  switch (kind as CompanionOpKind) {
     case "vibe_assign":
       return `Add a track to ${text("vibe_slug")}`;
     case "vibe_unassign":

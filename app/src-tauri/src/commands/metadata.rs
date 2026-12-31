@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 
 use overtone_core::CoreError;
 use overtone_core::fs::ProtectedRoots;
-use overtone_core::library::{Library, LibraryError};
+use overtone_core::library::Library;
 use overtone_core::lookup::{
     self, LookupConfig, LookupOptions, LookupProgress, LookupReport, SETTING_CONTACT,
 };
@@ -175,15 +175,6 @@ pub fn run_lookup(
     )?)
 }
 
-fn parse_field(name: &str) -> Result<MetadataField, CommandError> {
-    MetadataField::parse(name).ok_or_else(|| {
-        CommandError::from(LibraryError::NotFoundByName {
-            kind: "metadata field",
-            name: name.to_string(),
-        })
-    })
-}
-
 #[tauri::command(async)]
 pub fn track_details(
     state: State<'_, AppState>,
@@ -196,10 +187,9 @@ pub fn track_details(
 pub fn set_track_field(
     state: State<'_, AppState>,
     track_id: TrackId,
-    field: String,
+    field: MetadataField,
     value: Option<String>,
 ) -> Result<FieldValue, CommandError> {
-    let field = parse_field(&field)?;
     state.with_library(|library| {
         library.transaction(|library| {
             let updated = library.set_user_field(track_id, field, value.as_deref())?;
@@ -220,9 +210,8 @@ pub fn set_track_field(
 pub fn reset_track_field(
     state: State<'_, AppState>,
     track_id: TrackId,
-    field: String,
+    field: MetadataField,
 ) -> Result<FieldValue, CommandError> {
-    let field = parse_field(&field)?;
     state.with_library(|library| {
         library.transaction(|library| {
             library.clear_field_override(track_id, field)?;
@@ -324,7 +313,7 @@ pub async fn lookup_tracks(
 #[cfg(test)]
 mod tests {
     use overtone_core::library::ScannedTrack;
-    use overtone_core::model::{AudioProperties, FieldSource, NewSuggestion, TrackTags};
+    use overtone_core::model::{AudioProperties, FieldSource, NewSuggestion, Provider, TrackTags};
     use tempfile::TempDir;
 
     use super::*;
@@ -353,7 +342,7 @@ mod tests {
                 &[NewSuggestion {
                     field: MetadataField::Label,
                     value: "Hospital".into(),
-                    provider: "musicbrainz".into(),
+                    provider: Provider::MusicBrainz,
                     provider_ref: None,
                     confidence: Some(1.0),
                 }],

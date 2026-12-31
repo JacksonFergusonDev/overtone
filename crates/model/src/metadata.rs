@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{TrackId, TrackTags, UnixMillis};
+use crate::{MaybeKnown, TrackId, TrackTags, UnixMillis};
 
 /// A metadata field Overtone tracks provenance for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, TS, Deserialize)]
@@ -136,6 +136,15 @@ fn format_bpm(bpm: f64) -> String {
     text.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
+named_enum! {
+    /// A metadata source.
+    Provider {
+        AcoustId => "acoustid",
+        MusicBrainz => "musicbrainz",
+        Discogs => "discogs",
+    }
+}
+
 /// Where a field's current value came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, TS, Deserialize)]
 #[ts(export)]
@@ -177,7 +186,7 @@ pub struct FieldValue {
     pub value: Option<String>,
     pub source: FieldSource,
     /// For `Lookup`: the provider, such as `musicbrainz`.
-    pub provider: Option<String>,
+    pub provider: Option<MaybeKnown<Provider>>,
     /// For `Lookup`: the provider's record ID, for tracing the value back.
     pub provider_ref: Option<String>,
     /// When the DJ set or accepted the value. `None` for file values.
@@ -228,7 +237,7 @@ pub struct MetadataSuggestion {
     pub track_id: TrackId,
     pub field: MetadataField,
     pub value: String,
-    pub provider: String,
+    pub provider: MaybeKnown<Provider>,
     pub provider_ref: Option<String>,
     /// The provider match's confidence, 0 to 1.
     pub confidence: Option<f64>,
@@ -256,7 +265,7 @@ impl MetadataSuggestion {
 pub struct NewSuggestion {
     pub field: MetadataField,
     pub value: String,
-    pub provider: String,
+    pub provider: Provider,
     pub provider_ref: Option<String>,
     pub confidence: Option<f64>,
 }

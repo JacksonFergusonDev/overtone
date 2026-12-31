@@ -66,7 +66,7 @@ pub use play_history::{
 };
 pub use recovery::{OrganizationEvent, OrganizationKind, RecoveryChange, RecoveryResult};
 pub use roots::LibraryRoot;
-pub use snapshots::{COMMENT_FIELD, TagSnapshot};
+pub use snapshots::TagSnapshot;
 pub use steady_clock::{SteadyTime, on_todays_clock};
 pub use sync_runs::{SyncRun, SyncStatus};
 pub use tracks::{ScannedTrack, StoredFileState, TracksRepo, UpsertOutcome};

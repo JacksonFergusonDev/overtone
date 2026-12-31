@@ -501,8 +501,8 @@ pub(crate) fn unlink(state: &AppState, host_id: &HostId) -> Result<(), CommandEr
 mod tests {
     use overtone_core::library::ScannedTrack;
     use overtone_core::model::{
-        AudioProperties, EmbeddedKeyBpm, ErrorCode, OpId, RemoteTrackId, RemoteVibeId, Secret,
-        TrackTags, VibePath,
+        AudioProperties, CompanionOpKind, EmbeddedKeyBpm, ErrorCode, OpId, RemoteTrackId,
+        RemoteVibeId, Secret, TrackTags, VibePath,
     };
     use tauri::async_runtime::block_on;
     use tempfile::TempDir;
@@ -593,13 +593,16 @@ mod tests {
         let vibe = vibes::vibes(&mac).expect("vibes")[0].id;
         vibes::assign(&mac, &[track], vibe).expect("assign");
         vibes::delete(&mac, vibe).expect("delete");
-        let queued: Vec<String> = mac
+        let queued: Vec<_> = mac
             .with_library(|library| Ok(library.list_companion_outbox(&HostId::new("pi"))?))
             .expect("outbox")
             .into_iter()
             .map(|entry| entry.kind)
             .collect();
-        assert_eq!(queued, ["vibe_create", "vibe_assign"]);
+        assert_eq!(
+            queued,
+            [CompanionOpKind::VibeCreate, CompanionOpKind::VibeAssign].map(Into::into)
+        );
     }
 
     #[test]
@@ -723,7 +726,7 @@ mod tests {
             library.enqueue_companion_op(
                 &OpId::new("op-1"),
                 &host_id,
-                "set_review",
+                CompanionOpKind::SetReview,
                 Some(RemoteTrackId(42)),
                 "{}",
             )?;

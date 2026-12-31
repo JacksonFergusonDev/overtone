@@ -109,8 +109,14 @@ mod imp {
                 path.display(),
                 field(tract, &|o| o.transcode_probability.to_string()),
                 field(coreml, &|o| o.transcode_probability.to_string()),
-                field(tract, &|o| o.encoder.clone().unwrap_or_default()),
-                field(coreml, &|o| o.encoder.clone().unwrap_or_default()),
+                field(tract, &|o| o
+                    .encoder
+                    .as_ref()
+                    .map_or_else(String::new, ToString::to_string)),
+                field(coreml, &|o| o
+                    .encoder
+                    .as_ref()
+                    .map_or_else(String::new, ToString::to_string)),
                 field(tract, &|o| o
                     .bitrate_kbps
                     .map_or_else(String::new, |k| k.to_string())),

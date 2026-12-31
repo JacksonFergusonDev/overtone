@@ -11,7 +11,7 @@ mod metrics;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use overtone_library::Library;
-use overtone_model::{MusicalKey, QualityVerdict, Track};
+use overtone_model::{DjApp, MusicalKey, QualityVerdict, Track};
 
 use super::matching::{MatchMethod, fold};
 use super::plays::{History, HistoryQuery, NotCounted, Play, Run, Scope, date_of, parse_date};
@@ -219,7 +219,7 @@ impl History {
             |at: usize| date_of(&self.local(self.entries[at].entry.loaded_at, self.session_of[at]));
         Ok(HistoryRecord {
             sources: library
-                .play_history_sources(super::import::SERATO)?
+                .play_history_sources(DjApp::Serato)?
                 .into_iter()
                 .map(|source| HistorySourceInfo {
                     path: source.path,

@@ -28,7 +28,7 @@ pub(crate) fn record_before(
     for (field, value) in fields {
         let original = Original::new(*field).encode();
         if library
-            .record_tag_original(id, field.as_str(), value.as_deref(), &original)
+            .record_tag_original(id, *field, value.as_deref(), &original)
             .map_err(core)?
         {
             added.push(*field);
@@ -51,7 +51,7 @@ pub(crate) fn record_after(
         return Ok(());
     };
     for (before, after) in before.iter().zip(&after) {
-        let field = before.field().as_str();
+        let field = before.field();
         let original = library
             .tag_original_raw(id, field)
             .map_err(core)?
@@ -114,8 +114,8 @@ pub(crate) fn restore_fields(
     let track = library.track(id).map_err(core)?;
     let mut snapshots = Vec::new();
     for &field in fields {
-        if let Some(snapshot) = library.tag_snapshot(id, field.as_str()).map_err(core)? {
-            let stored = match library.tag_original_raw(id, field.as_str()).map_err(core)? {
+        if let Some(snapshot) = library.tag_snapshot(id, field).map_err(core)? {
+            let stored = match library.tag_original_raw(id, field).map_err(core)? {
                 None => Stored::Nothing,
                 Some(raw) => Original::decode(&raw)
                     .filter(|original| original.field() == field)
@@ -159,9 +159,7 @@ pub(crate) fn restore_fields(
         refresh(library, &track, as_scanned)?;
     }
     for field in &progress.restored {
-        library
-            .clear_tag_snapshot(id, field.as_str())
-            .map_err(core)?;
+        library.clear_tag_snapshot(id, *field).map_err(core)?;
     }
     report(progress)
 }
@@ -602,8 +600,8 @@ mod tests {
             (MetadataField::Label, "Mine"),
         ]);
         for (field, value) in [
-            ("release_date", "2015-06-04T07:00:00Z"),
-            ("label", "Theirs"),
+            (MetadataField::ReleaseDate, "2015-06-04T07:00:00Z"),
+            (MetadataField::Label, "Theirs"),
         ] {
             temp.library
                 .record_tag_snapshot(id, field, Some(value))
@@ -621,7 +619,10 @@ mod tests {
     #[test]
     fn a_field_that_cannot_be_restored_does_not_hold_up_the_others() {
         let (mut temp, id, path) = flac(&[(MetadataField::Label, "Mine")]);
-        for (field, value) in [("bpm", "fast"), ("label", "Theirs")] {
+        for (field, value) in [
+            (MetadataField::Bpm, "fast"),
+            (MetadataField::Label, "Theirs"),
+        ] {
             temp.library
                 .record_tag_snapshot(id, field, Some(value))
                 .expect("record");
@@ -646,7 +647,12 @@ mod tests {
             tracks_with_original_tags(&temp.library).expect("list"),
             vec![id]
         );
-        assert_eq!(temp.library.tag_snapshot(id, "label").expect("get"), None);
+        assert_eq!(
+            temp.library
+                .tag_snapshot(id, MetadataField::Label)
+                .expect("get"),
+            None
+        );
     }
 
     #[test]
@@ -797,10 +803,15 @@ mod tests {
             ]
         );
         // Only the kept field is still on record.
-        assert_eq!(temp.library.tag_snapshot(id, "label").expect("get"), None);
+        assert_eq!(
+            temp.library
+                .tag_snapshot(id, MetadataField::Label)
+                .expect("get"),
+            None
+        );
         assert!(
             temp.library
-                .tag_snapshot(id, "title")
+                .tag_snapshot(id, MetadataField::Title)
                 .expect("get")
                 .is_some()
         );
@@ -870,7 +881,7 @@ mod tests {
         assert_eq!(entries(&path), ["DATE=2015-01-01"]);
         assert!(
             temp.library
-                .tag_snapshot(id, "year")
+                .tag_snapshot(id, MetadataField::Year)
                 .expect("get")
                 .is_some()
         );
@@ -898,7 +909,7 @@ mod tests {
         write_mine(&mut temp, id, &[(MetadataField::Grouping, "Mine")]);
         assert!(
             temp.library
-                .update_tag_original_raw(id, "grouping", "{}")
+                .update_tag_original_raw(id, MetadataField::Grouping, "{}")
                 .expect("damage")
         );
         let report = restore_original_tags(&mut temp.library, &[id], &ProtectedRoots::none());
@@ -934,13 +945,13 @@ mod tests {
         // An album record that would put back a broken item.
         let raw = temp
             .library
-            .tag_original_raw(id, "album")
+            .tag_original_raw(id, MetadataField::Album)
             .expect("get")
             .expect("raw");
         let mut raw: serde_json::Value = serde_json::from_str(&raw).expect("json");
         raw["written"]["changes"][0]["before"][0]["bytes"] = "00".into();
         temp.library
-            .update_tag_original_raw(id, "album", &raw.to_string())
+            .update_tag_original_raw(id, MetadataField::Album, &raw.to_string())
             .expect("damage");
 
         let report = restore_original_tags(&mut temp.library, &[id], &ProtectedRoots::none());

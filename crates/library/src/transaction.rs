@@ -156,8 +156,8 @@ mod tests {
     use std::collections::BTreeMap;
 
     use overtone_model::{
-        HostId, IntegrityCheck, MetadataField, NewSuggestion, QualityReport, QualityVerdict,
-        ReviewStatus, Secret,
+        HostId, IntegrityCheck, MetadataField, NewSuggestion, Provider, QualityReport,
+        QualityVerdict, ReviewStatus, Secret,
     };
 
     use super::*;
@@ -231,7 +231,7 @@ mod tests {
                 waveform: Some(vec![5, 6, 7]),
                 loudness: None,
             }])?;
-            lib.record_tag_original(track_a, "comment", Some("old"), "raw")?;
+            lib.record_tag_original(track_a, MetadataField::Comment, Some("old"), "raw")?;
             lib.save_integrity_checks(&[IntegrityCheck {
                 track_id: track_a,
                 clean: true,
@@ -247,7 +247,7 @@ mod tests {
                 &[NewSuggestion {
                     field: MetadataField::Label,
                     value: "Hospital".to_owned(),
-                    provider: "discogs".to_owned(),
+                    provider: Provider::Discogs,
                     provider_ref: Some("rel/1".to_owned()),
                     confidence: Some(0.9),
                 }],

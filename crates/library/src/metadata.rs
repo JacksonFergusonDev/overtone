@@ -14,8 +14,8 @@
 use std::collections::HashMap;
 
 use overtone_model::{
-    FieldSource, FieldValue, MetadataField, MetadataSuggestion, NewSuggestion, SuggestionId,
-    SuggestionStatus, TrackId, TrackTags, UnixMillis,
+    FieldSource, FieldValue, MaybeKnown, MetadataField, MetadataSuggestion, NewSuggestion,
+    Provider, SuggestionId, SuggestionStatus, TrackId, TrackTags, UnixMillis,
 };
 use rusqlite::{OptionalExtension, params};
 
@@ -27,7 +27,7 @@ pub type FieldOverrides = Vec<(MetadataField, Option<String>)>;
 struct Override {
     value: Option<String>,
     source: FieldSource,
-    provider: Option<String>,
+    provider: Option<MaybeKnown<Provider>>,
     provider_ref: Option<String>,
     set_at: i64,
 }
@@ -100,7 +100,7 @@ impl Library {
                 Ok(Override {
                     value,
                     source: parse_source(source)?,
-                    provider,
+                    provider: provider.map(MaybeKnown::from_name),
                     provider_ref,
                     set_at,
                 })
@@ -273,7 +273,7 @@ impl Library {
                     track.0,
                     suggestion.field.as_str(),
                     value,
-                    suggestion.provider,
+                    suggestion.provider.as_str(),
                     suggestion.provider_ref,
                     suggestion.confidence,
                     now
@@ -341,7 +341,7 @@ impl Library {
                 Some(source) => Some(Override {
                     value: row.get(28)?,
                     source: parse_source(source)?,
-                    provider: row.get(29)?,
+                    provider: row.get::<_, Option<String>>(29)?.map(MaybeKnown::from_name),
                     provider_ref: row.get(30)?,
                     set_at: row.get(31)?,
                 }),
@@ -352,7 +352,7 @@ impl Library {
                 track_id: TrackId(row.get(1)?),
                 field,
                 value: row.get(3)?,
-                provider: row.get(4)?,
+                provider: MaybeKnown::from_name(row.get(4)?),
                 provider_ref: row.get(5)?,
                 confidence: row.get(6)?,
                 fetched_at: row.get(7)?,
@@ -423,7 +423,7 @@ impl Library {
                 suggestion.track_id.0,
                 suggestion.field.as_str(),
                 suggestion.value,
-                suggestion.provider,
+                suggestion.provider.as_str(),
                 suggestion.provider_ref,
                 id.0,
                 now
@@ -463,19 +463,19 @@ impl Library {
     pub fn record_lookup(
         &self,
         track: TrackId,
-        provider: &str,
+        provider: Provider,
         matched: bool,
     ) -> Result<(), LibraryError> {
         self.conn.execute(
             "INSERT OR REPLACE INTO lookup_runs (track_id, provider, looked_up_at, matched) \
              VALUES (?1, ?2, ?3, ?4)",
-            params![track.0, provider, now_millis(), i64::from(matched)],
+            params![track.0, provider.as_str(), now_millis(), i64::from(matched)],
         )?;
         Ok(())
     }
 
     /// Present tracks never looked up with `provider`.
-    pub fn tracks_needing_lookup(&self, provider: &str) -> Result<Vec<TrackId>, LibraryError> {
+    pub fn tracks_needing_lookup(&self, provider: Provider) -> Result<Vec<TrackId>, LibraryError> {
         let mut stmt = self.conn.prepare(
             "SELECT t.id FROM tracks t \
              LEFT JOIN lookup_runs l ON l.track_id = t.id AND l.provider = ?1 \
@@ -484,7 +484,7 @@ impl Library {
              ORDER BY t.path",
         )?;
         let ids = stmt
-            .query_map([provider], |row| row.get::<_, i64>(0))?
+            .query_map([provider.as_str()], |row| row.get::<_, i64>(0))?
             .map(|id| id.map(TrackId))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(ids)
@@ -557,10 +557,50 @@ mod tests {
         NewSuggestion {
             field,
             value: value.into(),
-            provider: "musicbrainz".into(),
+            provider: Provider::MusicBrainz,
             provider_ref: Some("mbid-1".into()),
             confidence: Some(0.9),
         }
+    }
+
+    /// Another version's provider doesn't make the library unreadable, and
+    /// its suggestions can still be accepted.
+    #[test]
+    fn an_unknown_provider_is_kept() {
+        let (lib, id) = library_with_track(TrackTags::default());
+        lib.add_suggestions(
+            id,
+            &[
+                suggestion(MetadataField::Label, "Hospital"),
+                suggestion(MetadataField::Year, "2015"),
+            ],
+        )
+        .expect("add");
+        lib.conn
+            .execute(
+                "UPDATE metadata_suggestions SET provider = 'beatport' WHERE field = 'label'",
+                [],
+            )
+            .expect("other version");
+        let list = lib.suggestions(None, None).expect("list");
+        assert_eq!(list.len(), 2);
+        let beatport = MaybeKnown::Unknown("beatport".to_owned());
+        assert_eq!(list[0].provider, beatport);
+        assert_eq!(list[1].provider, Provider::MusicBrainz.into());
+
+        let accepted = lib.accept_suggestion(list[0].id, false).expect("accept");
+        assert_eq!(accepted.provider, Some(beatport.clone()));
+        let values = lib.field_values(id).expect("values");
+        assert!(values.iter().any(|v| v.provider == Some(beatport.clone())));
+        let current = &lib.suggestion(list[0].id).expect("get").current;
+        assert_eq!(current.provider, Some(beatport));
+        let stored: String = lib
+            .conn
+            .query_row("SELECT provider FROM track_field_overrides", [], |row| {
+                row.get(0)
+            })
+            .expect("stored");
+        assert_eq!(stored, "beatport");
     }
 
     #[test]
@@ -635,7 +675,7 @@ mod tests {
 
         let accepted = lib.accept_suggestion(pending[0].id, false).expect("accept");
         assert_eq!(accepted.source, FieldSource::Lookup);
-        assert_eq!(accepted.provider.as_deref(), Some("musicbrainz"));
+        assert_eq!(accepted.provider, Some(Provider::MusicBrainz.into()));
         assert_eq!(accepted.provider_ref.as_deref(), Some("mbid-1"));
         assert_eq!(accepted.value.as_deref(), Some("Hospital"));
         assert!(
@@ -729,14 +769,22 @@ mod tests {
     #[test]
     fn remembers_which_tracks_were_looked_up() {
         let (lib, id) = library_with_track(TrackTags::default());
-        assert_eq!(lib.tracks_needing_lookup("musicbrainz").expect("ids"), [id]);
-        lib.record_lookup(id, "musicbrainz", false).expect("record");
+        assert_eq!(
+            lib.tracks_needing_lookup(Provider::MusicBrainz)
+                .expect("ids"),
+            [id]
+        );
+        lib.record_lookup(id, Provider::MusicBrainz, false)
+            .expect("record");
         assert!(
-            lib.tracks_needing_lookup("musicbrainz")
+            lib.tracks_needing_lookup(Provider::MusicBrainz)
                 .expect("ids")
                 .is_empty()
         );
-        assert_eq!(lib.tracks_needing_lookup("discogs").expect("ids"), [id]);
+        assert_eq!(
+            lib.tracks_needing_lookup(Provider::Discogs).expect("ids"),
+            [id]
+        );
     }
 
     #[test]

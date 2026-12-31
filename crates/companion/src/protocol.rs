@@ -2,9 +2,9 @@
 
 use overtone_library::CompanionAudioQuality;
 use overtone_model::{
-    AudioProperties, DeviceId, GridReview, HostId, KeyBpmReading, LoudnessReport, MetadataField,
-    MusicSummary, OpId, QualityReport, RemoteTrackId, RemoteVibeId, ReviewStatus, Secret,
-    TrackTags, UnixMillis,
+    AudioProperties, CompanionOpKind, DeviceId, GridReview, HostId, KeyBpmReading, LoudnessReport,
+    MetadataField, MusicSummary, OpId, QualityReport, RemoteTrackId, RemoteVibeId, ReviewStatus,
+    Secret, TrackTags, UnixMillis,
 };
 use serde::{Deserialize, Serialize, Serializer};
 use ts_rs::TS;
@@ -278,16 +278,17 @@ impl CompanionOp {
         self
     }
 
-    pub const fn kind_str(&self) -> &'static str {
+    #[must_use]
+    pub const fn kind(&self) -> CompanionOpKind {
         match self {
-            Self::VibeCreate { .. } => "vibe_create",
-            Self::VibeRename { .. } => "vibe_rename",
-            Self::VibeDelete { .. } => "vibe_delete",
-            Self::VibeAssign { .. } => "vibe_assign",
-            Self::VibeUnassign { .. } => "vibe_unassign",
-            Self::SetReview { .. } => "set_review",
-            Self::SetFieldOverride { .. } => "set_field_override",
-            Self::ClearFieldOverride { .. } => "clear_field_override",
+            Self::VibeCreate { .. } => CompanionOpKind::VibeCreate,
+            Self::VibeRename { .. } => CompanionOpKind::VibeRename,
+            Self::VibeDelete { .. } => CompanionOpKind::VibeDelete,
+            Self::VibeAssign { .. } => CompanionOpKind::VibeAssign,
+            Self::VibeUnassign { .. } => CompanionOpKind::VibeUnassign,
+            Self::SetReview { .. } => CompanionOpKind::SetReview,
+            Self::SetFieldOverride { .. } => CompanionOpKind::SetFieldOverride,
+            Self::ClearFieldOverride { .. } => CompanionOpKind::ClearFieldOverride,
         }
     }
 
@@ -387,6 +388,29 @@ mod tests {
             code: "654321".to_owned(),
             expires_at: 0,
         }
+    }
+
+    /// The name stored in the queue is the one the edit is sent with.
+    #[test]
+    fn an_edits_kind_matches_its_json() {
+        let track = r#""remote_track_id":1"#;
+        let ops = [
+            r#"{"kind":"vibe_create","path":"a"}"#.to_owned(),
+            r#"{"kind":"vibe_rename","old_slug":"a","new_path":"b"}"#.to_owned(),
+            r#"{"kind":"vibe_delete","slug":"a"}"#.to_owned(),
+            format!(r#"{{"kind":"vibe_assign",{track},"vibe_slug":"a"}}"#),
+            format!(r#"{{"kind":"vibe_unassign",{track},"vibe_slug":"a"}}"#),
+            format!(r#"{{"kind":"set_review",{track},"review":"verified_ok"}}"#),
+            format!(r#"{{"kind":"set_field_override",{track},"field":"title","value":null}}"#),
+            format!(r#"{{"kind":"clear_field_override",{track},"field":"title"}}"#),
+        ];
+        let kinds = ops.each_ref().map(|json| {
+            let op: CompanionOp = serde_json::from_str(json).expect("op");
+            let sent = serde_json::to_value(&op).expect("json");
+            assert_eq!(sent["kind"], op.kind().as_str());
+            op.kind()
+        });
+        assert_eq!(kinds, CompanionOpKind::ALL);
     }
 
     #[test]

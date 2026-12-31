@@ -18,6 +18,7 @@ use overtone_metadata::discogs::Discogs;
 use overtone_metadata::matching::DEFAULT_STRICTNESS;
 use overtone_metadata::musicbrainz::MusicBrainz;
 use overtone_metadata::{Http, LookupError, Match, Query, UreqHttp, best_match, user_agent};
+pub use overtone_model::Provider;
 use overtone_model::{MetadataField, Secret, TrackId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -28,32 +29,6 @@ use crate::CoreError;
 pub const SETTING_DISCOGS_TOKEN: &str = "lookup.discogs_token";
 pub const SETTING_ACOUSTID_KEY: &str = "lookup.acoustid_key";
 pub const SETTING_CONTACT: &str = "lookup.contact";
-
-/// A metadata source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, TS, Deserialize)]
-#[ts(export)]
-#[serde(rename_all = "lowercase")]
-pub enum Provider {
-    AcoustId,
-    MusicBrainz,
-    Discogs,
-}
-
-impl Provider {
-    pub const ALL: [Self; 3] = [Self::AcoustId, Self::MusicBrainz, Self::Discogs];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::AcoustId => "acoustid",
-            Self::MusicBrainz => "musicbrainz",
-            Self::Discogs => "discogs",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|p| p.as_str() == value)
-    }
-}
 
 /// Credentials and contact for the providers.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -259,7 +234,7 @@ pub fn lookup_tracks_with(
         for provider in providers.clone() {
             // A fingerprint match already fetched the MusicBrainz recording.
             if provider == Provider::MusicBrainz && identified {
-                library.record_lookup(track, provider.as_str(), true)?;
+                library.record_lookup(track, provider, true)?;
                 continue;
             }
             let found: Result<Option<Match>, LookupError> = match provider {
@@ -285,7 +260,7 @@ pub fn lookup_tracks_with(
                                 Ok(Some(found))
                             }),
                         Err(err) => Err(LookupError::BadResponse {
-                            provider: "acoustid",
+                            provider: Provider::AcoustId,
                             message: format!("couldn't fingerprint the file: {err}"),
                         }),
                     }
@@ -306,9 +281,9 @@ pub fn lookup_tracks_with(
                     identified |= provider == Provider::AcoustId;
                     let n = library.add_suggestions(track, &found.suggestions())?;
                     added += u32::try_from(n).unwrap_or(u32::MAX);
-                    library.record_lookup(track, provider.as_str(), true)?;
+                    library.record_lookup(track, provider, true)?;
                 }
-                Ok(None) => library.record_lookup(track, provider.as_str(), false)?,
+                Ok(None) => library.record_lookup(track, provider, false)?,
                 Err(err) => {
                     if is_auth_error(&err) {
                         providers.retain(|p| *p != provider);
@@ -342,7 +317,7 @@ pub fn tracks_needing_lookup(
 ) -> Result<Vec<TrackId>, CoreError> {
     let mut ids = Vec::new();
     for provider in providers {
-        for id in library.tracks_needing_lookup(provider.as_str())? {
+        for id in library.tracks_needing_lookup(*provider)? {
             if !ids.contains(&id) {
                 ids.push(id);
             }
@@ -471,14 +446,6 @@ mod tests {
         assert_eq!(report.disabled, [Provider::Discogs]);
         assert_eq!(report.failures.len(), 1);
         assert_eq!(report.matched, 0);
-    }
-
-    #[test]
-    fn provider_names_match_their_json() {
-        for provider in Provider::ALL {
-            let json = serde_json::to_string(&provider).expect("serialize");
-            assert_eq!(json, format!("\"{}\"", provider.as_str()));
-        }
     }
 
     #[test]

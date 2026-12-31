@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use overtone_model::Provider;
 use serde::de::DeserializeOwned;
 
 use crate::LookupError;
@@ -30,7 +31,7 @@ pub trait Http: Send + Sync {
 /// Fetches `url` with `headers`, verifies HTTP 200, and parses the JSON body.
 pub(crate) fn get_json<T: DeserializeOwned>(
     http: &dyn Http,
-    provider: &'static str,
+    provider: Provider,
     url: &str,
     headers: &[(&str, String)],
 ) -> Result<T, LookupError> {
