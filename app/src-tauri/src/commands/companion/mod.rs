@@ -301,7 +301,7 @@ pub(crate) mod tests {
                     &[NewSuggestion {
                         field: MetadataField::Year,
                         value: "2015".into(),
-                        provider: "test".into(),
+                        provider: overtone_core::model::Provider::Discogs,
                         provider_ref: None,
                         confidence: None,
                     }],

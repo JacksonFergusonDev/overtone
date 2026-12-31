@@ -6,7 +6,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use overtone_model::{
-    HostId, OpId, RemoteTrackId, RemoteVibeId, Secret, TrackId, UnixMillis, VibeId,
+    CompanionOpKind, HostId, MaybeKnown, OpId, RemoteTrackId, RemoteVibeId, Secret, TrackId,
+    UnixMillis, VibeId,
 };
 use rusqlite::{OptionalExtension, params};
 
@@ -655,7 +656,7 @@ impl<'a> CompanionClientRepo<'a> {
         &self,
         op_id: &OpId,
         host_id: &HostId,
-        kind: &str,
+        kind: CompanionOpKind,
         remote_track_id: Option<RemoteTrackId>,
         payload: &str,
     ) -> Result<i64, LibraryError> {
@@ -667,7 +668,7 @@ impl<'a> CompanionClientRepo<'a> {
             params![
                 op_id.as_str(),
                 host_id.as_str(),
-                kind,
+                kind.as_str(),
                 remote_track_id.map(|id| id.0),
                 payload,
                 now_millis(),
@@ -685,7 +686,7 @@ impl<'a> CompanionClientRepo<'a> {
         &self,
         op_id: &OpId,
         host_id: &HostId,
-        kind: &str,
+        kind: CompanionOpKind,
         remote_track_id: Option<RemoteTrackId>,
         payload: &str,
         created_at: i64,
@@ -697,7 +698,7 @@ impl<'a> CompanionClientRepo<'a> {
             params![
                 op_id.as_str(),
                 host_id.as_str(),
-                kind,
+                kind.as_str(),
                 remote_track_id.map(|id| id.0),
                 payload,
                 created_at
@@ -719,7 +720,7 @@ impl<'a> CompanionClientRepo<'a> {
                 seq: row.get(0)?,
                 op_id: OpId::new(row.get::<_, String>(1)?),
                 host_id: HostId::new(row.get::<_, String>(2)?),
-                kind: row.get(3)?,
+                kind: MaybeKnown::from_name(row.get(3)?),
                 payload: row.get(4)?,
                 created_at: row.get(5)?,
                 queued_at: row.get::<_, Option<String>>(6)?.zip(row.get(7)?).map(
@@ -770,7 +771,7 @@ impl<'a> CompanionClientRepo<'a> {
             params![
                 host_id.as_str(),
                 entry.op_id.as_str(),
-                entry.kind,
+                entry.kind.as_str(),
                 entry.payload,
                 reason,
                 entry.created_at,
@@ -790,7 +791,7 @@ impl<'a> CompanionClientRepo<'a> {
             Ok(CompanionRejectedOp {
                 id: row.get(0)?,
                 host_id: HostId::new(row.get::<_, String>(1)?),
-                kind: row.get(2)?,
+                kind: MaybeKnown::from_name(row.get(2)?),
                 payload: row.get(3)?,
                 reason: row.get(4)?,
                 created_at: row.get(5)?,
@@ -1095,7 +1096,7 @@ impl Library {
         &self,
         op_id: &OpId,
         host_id: &HostId,
-        kind: &str,
+        kind: CompanionOpKind,
         remote_track_id: Option<RemoteTrackId>,
         payload: &str,
     ) -> Result<i64, LibraryError> {
@@ -1107,7 +1108,7 @@ impl Library {
         &self,
         op_id: &OpId,
         host_id: &HostId,
-        kind: &str,
+        kind: CompanionOpKind,
         remote_track_id: Option<RemoteTrackId>,
         payload: &str,
         created_at: i64,

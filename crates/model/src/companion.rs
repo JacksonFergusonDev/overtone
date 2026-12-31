@@ -76,3 +76,17 @@ text_id! {
     /// sent twice.
     OpId
 }
+
+named_enum! {
+    /// What a queued edit does, as `CompanionOp` tags it.
+    CompanionOpKind {
+        VibeCreate => "vibe_create",
+        VibeRename => "vibe_rename",
+        VibeDelete => "vibe_delete",
+        VibeAssign => "vibe_assign",
+        VibeUnassign => "vibe_unassign",
+        SetReview => "set_review",
+        SetFieldOverride => "set_field_override",
+        ClearFieldOverride => "clear_field_override",
+    }
+}

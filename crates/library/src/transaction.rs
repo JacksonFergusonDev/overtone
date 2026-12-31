@@ -156,8 +156,8 @@ mod tests {
     use std::collections::BTreeMap;
 
     use overtone_model::{
-        HostId, IntegrityCheck, MetadataField, NewSuggestion, QualityReport, QualityVerdict,
-        ReviewStatus, Secret,
+        HostId, IntegrityCheck, MetadataField, NewSuggestion, Provider, QualityReport,
+        QualityVerdict, ReviewStatus, Secret,
     };
 
     use super::*;
@@ -247,7 +247,7 @@ mod tests {
                 &[NewSuggestion {
                     field: MetadataField::Label,
                     value: "Hospital".to_owned(),
-                    provider: "discogs".to_owned(),
+                    provider: Provider::Discogs,
                     provider_ref: Some("rel/1".to_owned()),
                     confidence: Some(0.9),
                 }],

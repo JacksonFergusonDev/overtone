@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use overtone_library::HealthEvidence;
 use overtone_model::{KeyBpmReading, MetadataField, MetadataSuggestion, Track, TrackId};
@@ -139,7 +139,7 @@ fn conflicting_suggestions(
             .iter()
             .map(|proposal| comparison_label(&proposal.value))
             .collect();
-        let providers: BTreeSet<_> = proposals
+        let providers: HashSet<_> = proposals
             .iter()
             .map(|proposal| &proposal.provider)
             .collect();

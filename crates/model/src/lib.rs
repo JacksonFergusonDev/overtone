@@ -5,6 +5,9 @@
 //! the desktop app and CLI serialize them. Keep this crate free of heavy
 //! dependencies so every other crate can depend on it.
 
+#[macro_use]
+mod known;
+
 mod companion;
 mod conversion;
 mod dj_set;
@@ -24,7 +27,7 @@ mod track;
 mod vibe;
 mod visualizer;
 
-pub use companion::{DeviceId, HostId, OpId, RemoteTrackId, RemoteVibeId};
+pub use companion::{CompanionOpKind, DeviceId, HostId, OpId, RemoteTrackId, RemoteVibeId};
 pub use conversion::{Conversion, ConversionStatus};
 pub use dj_set::{SetAnalysis, SetChapter, SetStereo};
 pub use double::{
@@ -38,9 +41,10 @@ pub use import_check::{ImportCheck, ImportFinding, ImportIssue, ImportSeverity};
 pub use integrity::IntegrityCheck;
 pub use key::MusicalKey;
 pub use key_bpm::{BPM_TOLERANCE, EmbeddedKeyBpm, KeyBpm, KeyBpmReading, KeyBpmSource, KeyDisplay};
+pub use known::{MaybeKnown, Named};
 pub use metadata::{
-    FieldSource, FieldValue, MetadataField, MetadataSuggestion, NewSuggestion, SuggestionId,
-    SuggestionStatus,
+    FieldSource, FieldValue, MetadataField, MetadataSuggestion, NewSuggestion, Provider,
+    SuggestionId, SuggestionStatus,
 };
 pub use music_map::{
     INSTRUMENTAL_MAX_VOCAL, Instrument, InstrumentLane, LOUDNESS_FLOOR_LUFS, MusicMap,
@@ -49,8 +53,9 @@ pub use music_map::{
 };
 pub use playback::{OutputDevice, OutputDevices, PlaybackState};
 pub use quality::{
-    ForensicFrameGrid, ForensicOpusEdge, ForensicWall, LoudnessReport, ModelOpinion,
-    ModelWindowScore, QualityReport, QualityVerdict, ReviewStatus, TrackForensics, WallShape,
+    ForensicFrameGrid, ForensicOpusEdge, ForensicWall, LossyCodec, LoudnessReport, ModelOpinion,
+    ModelWindowScore, QualityReport, QualityVerdict, ReviewStatus, SourceCodec, TrackForensics,
+    WallShape,
 };
 pub use secret::Secret;
 pub use structure::{BeatStructure, GridReview, SectionKind, TrackSection};

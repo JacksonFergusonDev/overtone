@@ -199,7 +199,7 @@ mod integration_tests {
                         .enqueue_companion_op(
                             &OpId::new(format!("op-{i}")),
                             &host.host_id,
-                            op.kind_str(),
+                            op.kind(),
                             op.remote_track_id(),
                             &serde_json::to_string(op).expect("json"),
                         )

@@ -12,7 +12,9 @@ use overtone_companion::{
     sync_with_host,
 };
 use overtone_library::Library;
-use overtone_model::{DeviceId, HostId, OpId, RemoteTrackId, RemoteVibeId, TrackId, VibeId};
+use overtone_model::{
+    CompanionOpKind, DeviceId, HostId, OpId, RemoteTrackId, RemoteVibeId, TrackId, VibeId,
+};
 use overtone_server::{RunningServer, ServerConfig, ServerError, run_pass};
 use overtone_testkit::{Fixture, Signal, write_fixture};
 use tempfile::TempDir;
@@ -1083,7 +1085,7 @@ fn a_queued_edit_for_a_vibe_whose_id_was_reused_after_a_restore_lands_nowhere() 
         .enqueue_companion_op(
             &OpId::new("assign-dubs"),
             &host.host_id,
-            "vibe_assign",
+            CompanionOpKind::VibeAssign,
             Some(RemoteTrackId(host.track.0)),
             &payload,
         )
@@ -1200,7 +1202,7 @@ fn an_ordinary_phone_never_starts_a_new_catalog_epoch() {
         .enqueue_companion_op(
             &OpId::new("assign"),
             &host.host_id,
-            "vibe_assign",
+            CompanionOpKind::VibeAssign,
             Some(RemoteTrackId(host.track.0)),
             &payload,
         )

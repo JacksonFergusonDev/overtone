@@ -3,10 +3,12 @@ import type {
   GridReview,
   KeyBpm,
   KeyBpmSource,
+  MaybeKnown,
   ModelOpinion,
   Provider,
   QualityVerdict,
   ReviewStatus,
+  SourceCodec,
   Track,
 } from "./types";
 
@@ -171,11 +173,17 @@ const PROVIDER_NAMES: Record<Provider, string> = {
   discogs: "Discogs",
 };
 
+/** The label for `name`, or `name` itself if a newer version stored it. */
+function labelOf<K extends string>(
+  labels: Record<K, string>,
+  name: MaybeKnown<K>,
+): string {
+  return name in labels ? labels[name as K] : name;
+}
+
 /** A lookup service, as it writes its own name. */
-export function providerName(provider: string): string {
-  return provider in PROVIDER_NAMES
-    ? PROVIDER_NAMES[provider as Provider]
-    : provider;
+export function providerName(provider: MaybeKnown<Provider>): string {
+  return labelOf(PROVIDER_NAMES, provider);
 }
 
 export function providerNames(providers: readonly Provider[]): string {
@@ -201,7 +209,7 @@ export function formatPercent(fraction: number | null | undefined): string {
   return `${Math.round(fraction * 100)}%`;
 }
 
-const CODEC_LABEL: Record<string, string> = {
+const CODEC_LABEL: Record<SourceCodec, string> = {
   mp3: "MP3",
   aac: "AAC",
   opus: "Opus",
@@ -228,7 +236,7 @@ export function formatModelOpinion(opinion: ModelOpinion): string {
     : p.toFixed(0);
   const lossy = `${shown}% lossy`;
   if (opinion.encoder == null) return lossy;
-  const codec = CODEC_LABEL[opinion.encoder] ?? opinion.encoder;
+  const codec = labelOf(CODEC_LABEL, opinion.encoder);
   const rate =
     opinion.bitrate_kbps == null
       ? ""

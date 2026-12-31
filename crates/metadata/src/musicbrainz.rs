@@ -1,12 +1,12 @@
 //! MusicBrainz: free, open data; one request per second.
 //! <https://musicbrainz.org/doc/MusicBrainz_API>
 
-use overtone_model::MetadataField;
+use overtone_model::{MetadataField, Provider};
 use serde::Deserialize;
 
 use crate::{Candidate, Http, LookupError, Match, Query, encode, matching, ranked_matches};
 
-const PROVIDER: &str = "musicbrainz";
+const PROVIDER: Provider = Provider::MusicBrainz;
 const BASE: &str = "https://musicbrainz.org/ws/2";
 
 #[derive(Debug, Deserialize)]

@@ -117,7 +117,7 @@ impl Pair {
         let id = OpId::new(format!("op-{}", uuid::Uuid::new_v4()));
         let payload = serde_json::to_string(op).expect("json");
         self.phone
-            .enqueue_companion_op(&id, &HOST, op.kind_str(), op.remote_track_id(), &payload)
+            .enqueue_companion_op(&id, &HOST, op.kind(), op.remote_track_id(), &payload)
             .expect("queue");
     }
 
@@ -128,7 +128,7 @@ impl Pair {
             .enqueue_companion_op_at(
                 &id,
                 &HOST,
-                op.kind_str(),
+                op.kind(),
                 op.remote_track_id(),
                 &payload,
                 created_at,
@@ -1249,7 +1249,7 @@ fn a_turned_down_edit_is_kept_with_the_reason() {
 
     let kept = pair.phone.list_rejected_companion_ops().expect("list");
     assert_eq!(kept.len(), 1);
-    assert_eq!(kept[0].kind, "vibe_assign");
+    assert_eq!(kept[0].kind.as_str(), "vibe_assign");
     assert!(kept[0].reason.contains("nowhere"), "{}", kept[0].reason);
     assert!(kept[0].payload.contains("\"nowhere\""));
     assert_eq!(pair.pending(), 0, "it is out of the queue");

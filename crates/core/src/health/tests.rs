@@ -1,7 +1,7 @@
 use overtone_library::{AnalysisRecord, ScannedTrack};
 use overtone_model::{
     AudioFormat, AudioProperties, ImportCheck, ImportFinding, IntegrityCheck, LoudnessReport,
-    MetadataField, NewSuggestion, TrackId, TrackTags,
+    MetadataField, NewSuggestion, Provider, TrackId, TrackTags,
 };
 use overtone_testkit::{Fixture, Signal, write_fixture};
 use tempfile::TempDir;
@@ -129,7 +129,7 @@ fn combines_current_findings_and_keeps_scope_in_the_library() {
             &[NewSuggestion {
                 field: MetadataField::Artist,
                 value: "Another artist".into(),
-                provider: "fixture".into(),
+                provider: Provider::Discogs,
                 provider_ref: None,
                 confidence: None,
             }],

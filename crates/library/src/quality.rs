@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use overtone_model::{
-    ModelOpinion, QualityReport, QualityVerdict, ReviewStatus, TrackId, UnixMillis,
+    MaybeKnown, ModelOpinion, QualityReport, QualityVerdict, ReviewStatus, TrackId, UnixMillis,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -44,7 +44,11 @@ impl Library {
                 report.spectral_confidence,
                 report.model.as_ref().map(|m| &m.model),
                 report.model.as_ref().map(|m| m.transcode_probability),
-                report.model.as_ref().and_then(|m| m.encoder.as_ref()),
+                report
+                    .model
+                    .as_ref()
+                    .and_then(|m| m.encoder.as_ref())
+                    .map(MaybeKnown::as_str),
                 report.model.as_ref().and_then(|m| m.bitrate_kbps),
             ],
         )?;
@@ -177,7 +181,7 @@ fn report_from_row(row: &Row<'_>) -> rusqlite::Result<ReportRow> {
         (Some(model), Some(transcode_probability)) => Some(ModelOpinion {
             model,
             transcode_probability,
-            encoder: row.get(13)?,
+            encoder: row.get::<_, Option<String>>(13)?.map(MaybeKnown::from_name),
             bitrate_kbps: row.get(14)?,
         }),
         _ => None,
@@ -211,6 +215,8 @@ fn report_from_row(row: &Row<'_>) -> rusqlite::Result<ReportRow> {
 
 #[cfg(test)]
 mod tests {
+    use overtone_model::SourceCodec;
+
     use super::*;
     use crate::tracks::tests::scanned;
 
@@ -240,7 +246,7 @@ mod tests {
         saved.model = Some(ModelOpinion {
             model: "lossprint 1.0".into(),
             transcode_probability: 0.75,
-            encoder: Some("aac".into()),
+            encoder: Some(SourceCodec::Aac.into()),
             bitrate_kbps: Some(232.0),
         });
         lib.save_quality_report(id, &saved).expect("save");
@@ -250,6 +256,38 @@ mod tests {
         let plain = report(QualityVerdict::Pass, 6);
         lib.save_quality_report(id, &plain).expect("save");
         assert_eq!(lib.track(id).expect("track").quality, Some(plain));
+    }
+
+    /// A newer version's model may name a codec this one doesn't know. The
+    /// report still loads and saves with it.
+    #[test]
+    fn an_unknown_encoder_is_kept() {
+        let lib = Library::open_in_memory().expect("open");
+        let (id, _) = lib.upsert_scanned(&scanned("/m/a.flac")).expect("track");
+        let mut saved = report(QualityVerdict::Warning, 6);
+        saved.model = Some(ModelOpinion {
+            model: "lossprint 2.0".into(),
+            transcode_probability: 0.75,
+            encoder: None,
+            bitrate_kbps: None,
+        });
+        lib.save_quality_report(id, &saved).expect("save");
+        lib.conn
+            .execute("UPDATE quality_reports SET model_encoder = 'atrac'", [])
+            .expect("newer version");
+        let stored = lib.track(id).expect("track").quality.expect("report");
+        assert_eq!(
+            stored.model.as_ref().and_then(|m| m.encoder.clone()),
+            Some(MaybeKnown::Unknown("atrac".into()))
+        );
+        lib.save_quality_report(id, &stored).expect("save again");
+        let column: String = lib
+            .conn
+            .query_row("SELECT model_encoder FROM quality_reports", [], |row| {
+                row.get(0)
+            })
+            .expect("column");
+        assert_eq!(column, "atrac");
     }
 
     #[test]

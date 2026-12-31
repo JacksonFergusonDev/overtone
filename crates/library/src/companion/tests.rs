@@ -155,13 +155,19 @@ fn host_device_outbox_and_eviction_roundtrip() {
         .enqueue_companion_op(
             &OpId::new("op-1"),
             &host_1(),
-            "set_review",
+            CompanionOpKind::SetReview,
             Some(RemoteTrackId(10)),
             "{}",
         )
         .expect("enqueue");
     lib.companion_client()
-        .enqueue_companion_op(&OpId::new("op-2"), &host_1(), "vibe_create", None, "{}")
+        .enqueue_companion_op(
+            &OpId::new("op-2"),
+            &host_1(),
+            CompanionOpKind::VibeCreate,
+            None,
+            "{}",
+        )
         .expect("enqueue global");
     assert_eq!(
         lib.companion_client()
@@ -252,7 +258,7 @@ fn every_kind_of_catalog_change_raises_the_revision() {
         let suggestion = overtone_model::NewSuggestion {
             field: overtone_model::MetadataField::Year,
             value: "2015".to_string(),
-            provider: "test".to_string(),
+            provider: overtone_model::Provider::Discogs,
             provider_ref: None,
             confidence: None,
         };
@@ -298,7 +304,7 @@ fn pending_work_leaves_out_tracks_whose_files_are_on_the_desktop() {
         lib.tracks_needing_integrity_check(),
         lib.tracks_needing_import_check(1),
         lib.tracks_needing_music_map(map),
-        lib.tracks_needing_lookup("test"),
+        lib.tracks_needing_lookup(overtone_model::Provider::Discogs),
     ] {
         assert_eq!(pending.expect("query"), [local]);
     }
@@ -454,4 +460,53 @@ fn two_connections_share_one_pairing_session_and_one_guess_count() {
         !cli.redeem_companion_pairing("654321", NOW, 5)
             .expect("single use")
     );
+}
+
+/// A version that knows more edits may have queued one before a downgrade.
+/// The others still list, and the text of the unknown one is kept.
+#[test]
+fn an_edit_of_an_unknown_kind_is_listed_and_kept() {
+    let lib = Library::open_in_memory().expect("open");
+    let client = lib.companion_client();
+    client
+        .upsert_companion_host(&host_1(), "Desktop", "http://mac:4242", &Secret::new("t"))
+        .expect("host");
+    for op in ["op-1", "op-2"] {
+        client
+            .enqueue_companion_op(
+                &OpId::new(op),
+                &host_1(),
+                CompanionOpKind::SetReview,
+                None,
+                "{}",
+            )
+            .expect("enqueue");
+    }
+    lib.conn
+        .execute(
+            "UPDATE companion_outbox SET kind = 'set_rating' WHERE op_id = 'op-1'",
+            [],
+        )
+        .expect("newer version");
+
+    let queued = client.list_companion_outbox(&host_1()).expect("outbox");
+    let kinds: Vec<_> = queued.iter().map(|entry| entry.kind.clone()).collect();
+    assert_eq!(
+        kinds,
+        [
+            MaybeKnown::Unknown("set_rating".into()),
+            CompanionOpKind::SetReview.into()
+        ]
+    );
+
+    for entry in &queued {
+        client
+            .record_rejected_companion_op(&host_1(), entry, "no")
+            .expect("reject");
+    }
+    let rejected = client.list_rejected_companion_ops().expect("rejected");
+    let kinds: Vec<_> = rejected.iter().map(|op| op.kind.as_str()).collect();
+    assert_eq!(kinds, ["set_review", "set_rating"]);
+    let json = serde_json::to_value(&rejected[1]).expect("json");
+    assert_eq!(json["kind"], "set_rating");
 }

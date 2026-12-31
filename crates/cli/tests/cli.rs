@@ -1077,8 +1077,9 @@ fn cli_edits_on_a_mirrored_library_enqueue_companion_outbox_ops() {
     use overtone_companion::CompanionOp;
     use overtone_core::library::{Library, MirrorConfig, MirrorState, ScannedTrack};
     use overtone_core::model::{
-        AudioProperties, EmbeddedKeyBpm, HostId, MetadataField, NewSuggestion, QualityReport,
-        QualityVerdict, RemoteTrackId, RemoteVibeId, ReviewStatus, Secret, TrackTags,
+        AudioProperties, EmbeddedKeyBpm, HostId, MetadataField, NewSuggestion, Provider,
+        QualityReport, QualityVerdict, RemoteTrackId, RemoteVibeId, ReviewStatus, Secret,
+        TrackTags,
     };
 
     let dir = TempDir::new().expect("tempdir");
@@ -1161,7 +1162,7 @@ fn cli_edits_on_a_mirrored_library_enqueue_companion_outbox_ops() {
                 &[NewSuggestion {
                     field: MetadataField::Label,
                     value: "Hyperdub".to_owned(),
-                    provider: "discogs".to_owned(),
+                    provider: Provider::Discogs,
                     provider_ref: None,
                     confidence: Some(0.95),
                 }],

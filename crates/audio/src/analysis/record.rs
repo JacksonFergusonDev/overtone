@@ -10,7 +10,7 @@
 
 use std::io::{self, Read, Write};
 
-use overtone_model::{AudioFormat, ModelOpinion, QualityReport, ReviewStatus};
+use overtone_model::{AudioFormat, MaybeKnown, ModelOpinion, QualityReport, ReviewStatus};
 
 use super::frame_grid::{FrameGrid, FrameGridCheck, LossyCodec};
 use super::spectrum::Summary;
@@ -114,7 +114,7 @@ impl SpectralRecord {
                 out.write_all(&[1])?;
                 write_text(out, &model.model)?;
                 write_f32(out, model.transcode_probability)?;
-                write_text(out, model.encoder.as_deref().unwrap_or(""))?;
+                write_text(out, model.encoder.as_ref().map_or("", MaybeKnown::as_str))?;
                 write_f32(out, model.bitrate_kbps.unwrap_or(-1.0))
             }
         }
@@ -174,7 +174,9 @@ impl SpectralRecord {
         } else {
             let model = read_text(input)?;
             let transcode_probability = read_f32(input)?;
-            let encoder = Some(read_text(input)?).filter(|text| !text.is_empty());
+            let encoder = Some(read_text(input)?)
+                .filter(|text| !text.is_empty())
+                .map(MaybeKnown::from_name);
             let bitrate = read_f32(input)?;
             Some(ModelOpinion {
                 model,
@@ -296,6 +298,8 @@ fn read_text(input: &mut impl Read) -> io::Result<String> {
 
 #[cfg(test)]
 mod tests {
+    use overtone_model::SourceCodec;
+
     use super::*;
 
     fn record() -> SpectralRecord {
@@ -326,7 +330,7 @@ mod tests {
             model: Some(ModelOpinion {
                 model: "lossprint 1.0".into(),
                 transcode_probability: 0.93,
-                encoder: Some("aac".into()),
+                encoder: Some(SourceCodec::Aac.into()),
                 bitrate_kbps: Some(256.0),
             }),
         }

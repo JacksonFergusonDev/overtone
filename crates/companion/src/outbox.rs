@@ -25,7 +25,7 @@ pub fn enqueue(library: &Library, host_id: &HostId, op: &CompanionOp) -> Result<
     library.companion_client().enqueue_companion_op(
         &op_id,
         host_id,
-        op.kind_str(),
+        op.kind(),
         op.remote_track_id(),
         &payload,
     )?;

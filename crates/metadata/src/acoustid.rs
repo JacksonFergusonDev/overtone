@@ -3,13 +3,13 @@
 //! key (<https://acoustid.org/new-application>).
 //! <https://acoustid.org/webservice#lookup>
 
-use overtone_model::Secret;
+use overtone_model::{Provider, Secret};
 use serde::Deserialize;
 
 use crate::musicbrainz::MusicBrainz;
 use crate::{Candidate, Http, LookupError, encode};
 
-const PROVIDER: &str = "acoustid";
+const PROVIDER: Provider = Provider::AcoustId;
 
 /// Lowest AcoustID score accepted as the same recording.
 pub const MIN_SCORE: f64 = 0.8;
@@ -164,7 +164,7 @@ mod tests {
             .identify(&fingerprint, &MusicBrainz::new(&http))
             .expect("identify")
             .expect("found");
-        assert_eq!(candidate.provider, "acoustid");
+        assert_eq!(candidate.provider, Provider::AcoustId);
         assert_eq!(candidate.provider_score, Some(0.97));
     }
 
@@ -203,7 +203,7 @@ mod tests {
             matches!(
                 err,
                 LookupError::Status {
-                    provider: "acoustid",
+                    provider: Provider::AcoustId,
                     status: 502,
                     ..
                 }

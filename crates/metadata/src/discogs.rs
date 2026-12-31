@@ -3,12 +3,12 @@
 //! (<https://www.discogs.com/settings/developers>).
 //! <https://www.discogs.com/developers#page:database,header:database-search>
 
-use overtone_model::{MetadataField, Secret};
+use overtone_model::{MetadataField, Provider, Secret};
 use serde::Deserialize;
 
 use crate::{Candidate, Http, LookupError, Query, encode, matching};
 
-const PROVIDER: &str = "discogs";
+const PROVIDER: Provider = Provider::Discogs;
 
 #[derive(Debug, Deserialize)]
 struct SearchResponse {

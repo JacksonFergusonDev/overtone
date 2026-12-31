@@ -313,7 +313,7 @@ pub async fn lookup_tracks(
 #[cfg(test)]
 mod tests {
     use overtone_core::library::ScannedTrack;
-    use overtone_core::model::{AudioProperties, FieldSource, NewSuggestion, TrackTags};
+    use overtone_core::model::{AudioProperties, FieldSource, NewSuggestion, Provider, TrackTags};
     use tempfile::TempDir;
 
     use super::*;
@@ -342,7 +342,7 @@ mod tests {
                 &[NewSuggestion {
                     field: MetadataField::Label,
                     value: "Hospital".into(),
-                    provider: "musicbrainz".into(),
+                    provider: Provider::MusicBrainz,
                     provider_ref: None,
                     confidence: Some(1.0),
                 }],

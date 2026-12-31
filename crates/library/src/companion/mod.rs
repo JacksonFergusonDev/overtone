@@ -7,7 +7,9 @@ mod server;
 
 use std::path::PathBuf;
 
-use overtone_model::{DeviceId, HostId, OpId, RemoteTrackId, Secret, TrackId, UnixMillis};
+use overtone_model::{
+    CompanionOpKind, DeviceId, HostId, MaybeKnown, OpId, RemoteTrackId, Secret, TrackId, UnixMillis,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -117,7 +119,7 @@ pub struct CompanionOutboxEntry {
     pub seq: i64,
     pub op_id: OpId,
     pub host_id: HostId,
-    pub kind: String,
+    pub kind: MaybeKnown<CompanionOpKind>,
     pub payload: String,
     pub created_at: UnixMillis,
     /// The same moment on the steady clock, if the device has one.
@@ -131,7 +133,7 @@ pub struct CompanionOutboxEntry {
 pub struct CompanionRejectedOp {
     pub id: i64,
     pub host_id: HostId,
-    pub kind: String,
+    pub kind: MaybeKnown<CompanionOpKind>,
     /// The edit, as JSON.
     pub payload: String,
     /// Why the host did not apply it.
