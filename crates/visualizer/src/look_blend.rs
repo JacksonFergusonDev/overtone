@@ -70,3 +70,28 @@ impl LookBlend {
         [self.look, self.next_look]
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eases_to_the_new_look_and_lands_after_1_2_seconds() {
+        let mut blend = LookBlend::default();
+        blend.set(1, false);
+        // A quarter of the way in time is less than that in weight.
+        blend.update(0.3);
+        assert!(
+            blend
+                .weights
+                .abs_diff_eq(Vec3::new(0.843_75, 0.156_25, 0.0), 1e-5),
+            "{}",
+            blend.weights
+        );
+        blend.update(0.89);
+        assert_eq!(blend.looks(), [0, 1]);
+        blend.update(0.02);
+        assert_eq!(blend.looks(), [1, 1]);
+        assert_eq!(blend.weights, Vec3::Y);
+    }
+}
