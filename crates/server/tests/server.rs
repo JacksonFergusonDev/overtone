@@ -12,7 +12,7 @@ use overtone_companion::{
     sync_with_host,
 };
 use overtone_library::Library;
-use overtone_model::{TrackId, VibeId};
+use overtone_model::{DeviceId, HostId, OpId, RemoteTrackId, RemoteVibeId, TrackId, VibeId};
 use overtone_server::{RunningServer, ServerConfig, ServerError, run_pass};
 use overtone_testkit::{Fixture, Signal, write_fixture};
 use tempfile::TempDir;
@@ -130,7 +130,7 @@ fn library(env: &Env) -> Library {
 }
 
 /// Pairs a fresh phone library with `server` and returns it with the host id.
-fn pair_phone(env: &Env, server: &RunningServer, name: &str) -> (Library, String) {
+fn pair_phone(env: &Env, server: &RunningServer, name: &str) -> (Library, HostId) {
     let payload = server.create_pairing().expect("pairing");
     let url = format!("http://{}", server.addr());
     let paired = CompanionClient::pair(&url, &payload.code, "Test Phone").expect("pair");
@@ -142,7 +142,7 @@ fn pair_phone(env: &Env, server: &RunningServer, name: &str) -> (Library, String
     (phone, paired.host_id)
 }
 
-fn sync(phone: &mut Library, host_id: &str) {
+fn sync(phone: &mut Library, host_id: &HostId) {
     let host = phone.companion_host(host_id).expect("query").expect("host");
     sync_with_host(phone, &host).expect("sync");
 }
@@ -218,7 +218,7 @@ fn the_server_never_touches_audio_files() {
                 .join(format!("{}-{}", track.id.0, quality.as_str()));
             // Compact AAC needs ffmpeg; the request may fail without it, which
             // is fine here. What matters is that no audio file changes.
-            let _ = client.download_audio(track.id.0, quality, &dest);
+            let _ = client.download_audio(RemoteTrackId(track.id.0), quality, &dest);
         }
     }
     server.scan_now();
@@ -310,7 +310,7 @@ fn a_file_that_disappears_is_flagged_missing_and_nothing_else_is_deleted() {
     let client = CompanionClient::new(format!("http://{}", server.addr()), &host.token);
     let err = client
         .download_audio(
-            track.id.0,
+            RemoteTrackId(track.id.0),
             overtone_library::CompanionAudioQuality::Original,
             &env.scratch.join("gone"),
         )
@@ -881,7 +881,7 @@ struct Restorable {
     env: Env,
     runtime: tokio::runtime::Runtime,
     server: Option<RunningServer>,
-    host_id: String,
+    host_id: HostId,
     phones: Vec<Library>,
     track: TrackId,
     folder_copy: PathBuf,
@@ -901,7 +901,7 @@ impl Restorable {
         let server = runtime
             .block_on(RunningServer::start(config))
             .expect("start");
-        let mut host_id = String::new();
+        let mut host_id = HostId::new("");
         let phones = (0..phones)
             .map(|n| {
                 let (phone, id) = pair_phone(&env, &server, &format!("phone-{n}"));
@@ -1081,10 +1081,10 @@ fn a_queued_edit_for_a_vibe_whose_id_was_reused_after_a_restore_lands_nowhere() 
     let payload = assign_to_dubs(host.track, dubs);
     host.phones[0]
         .enqueue_companion_op(
-            "assign-dubs",
+            &OpId::new("assign-dubs"),
             &host.host_id,
             "vibe_assign",
-            Some(host.track.0),
+            Some(RemoteTrackId(host.track.0)),
             &payload,
         )
         .expect("queue");
@@ -1198,10 +1198,10 @@ fn an_ordinary_phone_never_starts_a_new_catalog_epoch() {
     let payload = assign_to_dubs(host.track, made[0]);
     host.phones[1]
         .enqueue_companion_op(
-            "assign",
+            &OpId::new("assign"),
             &host.host_id,
             "vibe_assign",
-            Some(host.track.0),
+            Some(RemoteTrackId(host.track.0)),
             &payload,
         )
         .expect("queue");
@@ -1249,16 +1249,16 @@ fn a_removal_is_still_remembered_after_months_of_scheduled_passes() {
     // A phone that was offline since before the removal sends its queue.
     let response = overtone_companion::apply_ops(
         &mut lib,
-        "phone",
+        &DeviceId::new("phone"),
         &OpsBatchRequest {
             sent_at: now,
             ops: vec![CompanionOpEnvelope {
-                op_id: "old-assign".to_owned(),
+                op_id: OpId::new("old-assign"),
                 created_at: now - 110 * DAY,
                 op: CompanionOp::VibeAssign {
-                    remote_track_id: track.0,
+                    remote_track_id: RemoteTrackId(track.0),
                     vibe_slug: "dubs".to_owned(),
-                    vibe_id: Some(vibe.0),
+                    vibe_id: Some(RemoteVibeId(vibe.0)),
                 },
             }],
             catalog_epoch: None,

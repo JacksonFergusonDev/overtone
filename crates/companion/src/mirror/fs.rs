@@ -202,7 +202,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use overtone_library::MirrorConfig;
-    use overtone_model::{AudioProperties, TrackTags};
+    use overtone_model::{AudioProperties, HostId, RemoteTrackId, TrackTags};
 
     use super::super::plan::plan_mirror;
     use super::*;
@@ -213,13 +213,13 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let server = CatalogResponse {
             protocol_version: 1,
-            host_id: "h".to_owned(),
+            host_id: HostId::new("h"),
             server_rev: 1,
             catalog_epoch: String::new(),
             unchanged: false,
             vibes: Vec::new(),
             tracks: vec![CatalogTrack {
-                remote_track_id: 1,
+                remote_track_id: RemoteTrackId(1),
                 file_name: "1.flac".to_owned(),
                 file_size: 10,
                 modified_at: 0,
@@ -239,7 +239,7 @@ mod tests {
             }],
         };
         let config = MirrorConfig {
-            host_id: "h".to_owned(),
+            host_id: HostId::new("h"),
             root: "/m".to_owned(),
             all_tracks: true,
             vibe_slugs: Vec::new(),

@@ -15,7 +15,8 @@ mod integration_tests {
 
     use overtone_library::{Library, ScannedTrack};
     use overtone_model::{
-        AudioFormat, AudioProperties, MetadataField, ReviewStatus, TrackTags, VibePath,
+        AudioFormat, AudioProperties, HostId, MetadataField, OpId, ReviewStatus, TrackTags,
+        VibePath,
     };
 
     use super::*;
@@ -84,7 +85,7 @@ mod integration_tests {
         // 2. Start desktop companion server on an ephemeral localhost port.
         let handle = start_server(CompanionServerConfig {
             library_path: desktop_db_path.clone(),
-            host_id: "mac-host-1".to_string(),
+            host_id: HostId::new("mac-host-1"),
             host_name: "Jackson's MacBook Air".to_string(),
             transcode_cache_dir: tmp.path().join("transcode-cache"),
             transcode_cache_limit_bytes: crate::transcode::DEFAULT_CACHE_LIMIT_BYTES,
@@ -107,7 +108,7 @@ mod integration_tests {
         .await
         .expect("join")
         .expect("pair");
-        assert_eq!(pair_resp.host_id, "mac-host-1");
+        assert_eq!(pair_resp.host_id, HostId::new("mac-host-1"));
 
         // Reusing the single-use code must fail.
         let reuse = tokio::task::spawn_blocking({
@@ -129,7 +130,12 @@ mod integration_tests {
             move || {
                 let mut mobile_lib = Library::open(&mobile_db_path).expect("open mobile");
                 let host = mobile_lib
-                    .upsert_companion_host("mac-host-1", "Jackson's MacBook Air", &base_url, &token)
+                    .upsert_companion_host(
+                        &HostId::new("mac-host-1"),
+                        "Jackson's MacBook Air",
+                        &base_url,
+                        &token,
+                    )
                     .expect("save host");
 
                 let summary = sync_with_host(&mut mobile_lib, &host).expect("sync");
@@ -161,7 +167,7 @@ mod integration_tests {
             move || {
                 let mut mobile_lib = Library::open(&mobile_db_path).expect("open mobile");
                 let host = mobile_lib
-                    .companion_host("mac-host-1")
+                    .companion_host(&HostId::new("mac-host-1"))
                     .expect("get host")
                     .expect("host");
                 let ct = mobile_lib
@@ -191,7 +197,7 @@ mod integration_tests {
                 for (i, op) in ops.iter().enumerate() {
                     mobile_lib
                         .enqueue_companion_op(
-                            &format!("op-{i}"),
+                            &OpId::new(format!("op-{i}")),
                             &host.host_id,
                             op.kind_str(),
                             op.remote_track_id(),

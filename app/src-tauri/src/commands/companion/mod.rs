@@ -99,7 +99,7 @@ pub(crate) mod tests {
     use overtone_companion::sync_with_host;
     use overtone_core::library::{MapVersion, ScannedTrack};
     use overtone_core::model::{
-        AudioProperties, EmbeddedKeyBpm, MetadataField, NewSuggestion, TrackTags, VibePath,
+        AudioProperties, EmbeddedKeyBpm, HostId, MetadataField, NewSuggestion, TrackTags, VibePath,
     };
     use overtone_core::music_map;
     use tauri::async_runtime::block_on;
@@ -152,7 +152,7 @@ pub(crate) mod tests {
 
     /// A phone paired with `desktop`, and the desktop's ID.
     #[cfg(desktop)]
-    fn paired_phone(dir: &TempDir, desktop: &AppState) -> (AppState, String) {
+    fn paired_phone(dir: &TempDir, desktop: &AppState) -> (AppState, HostId) {
         let phone = app(dir, "phone");
         let code = {
             let guard = desktop.companion_server().lock().expect("lock");
@@ -428,28 +428,40 @@ pub(crate) mod tests {
             std::fs::write(file, b"audio").expect("write");
         }
         let absolute = elsewhere.to_string_lossy().into_owned();
-        for host_id in ["..", ".", "", absolute.as_str()] {
+        for host_id in ["..", ".", "", absolute.as_str()].map(HostId::new) {
             phone
                 .with_library(|library| {
-                    Ok(library.upsert_companion_host(host_id, "Mac", "http://127.0.0.1:9", "t")?)
+                    Ok(
+                        library.upsert_companion_host(
+                            &host_id,
+                            "Mac",
+                            "http://127.0.0.1:9",
+                            "t",
+                        )?,
+                    )
                 })
                 .expect("host");
             assert!(
-                client::unpair(&phone, host_id).expect("unpair"),
+                client::unpair(&phone, &host_id).expect("unpair"),
                 "{host_id:?}"
             );
             assert!(phone.library_path().is_file(), "{host_id:?}");
             assert!(kept.iter().all(|file| file.is_file()), "{host_id:?}");
         }
-        assert!(!client::unpair(&phone, "other-mac").expect("not paired"));
+        assert!(!client::unpair(&phone, &HostId::new("other-mac")).expect("not paired"));
         assert!(kept[1].is_file());
 
         phone
             .with_library(|library| {
-                Ok(library.upsert_companion_host("other-mac", "Mac", "http://127.0.0.1:9", "t")?)
+                Ok(library.upsert_companion_host(
+                    &HostId::new("other-mac"),
+                    "Mac",
+                    "http://127.0.0.1:9",
+                    "t",
+                )?)
             })
             .expect("host");
-        assert!(client::unpair(&phone, "other-mac").expect("unpair"));
+        assert!(client::unpair(&phone, &HostId::new("other-mac")).expect("unpair"));
         assert!(!cache.join("other-mac").exists());
     }
 
@@ -541,7 +553,7 @@ pub(crate) mod tests {
             .expect("map")
     }
 
-    fn sync(phone: &AppState, host_id: &str) {
+    fn sync(phone: &AppState, host_id: &HostId) {
         let mut library = Library::open(phone.library_path()).expect("open");
         let host = client::paired_host(&library, host_id).expect("host");
         sync_with_host(&mut library, &host).expect("sync");

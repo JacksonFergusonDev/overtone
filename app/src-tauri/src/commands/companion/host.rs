@@ -9,6 +9,7 @@ use overtone_core::CoreError;
 use overtone_core::library::CompanionDevice;
 #[cfg(desktop)]
 use overtone_core::library::Library;
+use overtone_core::model::{DeviceId, HostId};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use ts_rs::TS;
@@ -33,7 +34,7 @@ pub(super) const HOST_PORT_SETTING_KEY: &str = "companion_host_port";
 pub struct CompanionServerStatus {
     pub running: bool,
     pub port: Option<u16>,
-    pub host_id: String,
+    pub host_id: HostId,
     pub host_name: String,
     pub urls: Vec<String>,
     pub devices: Vec<CompanionDevice>,
@@ -41,7 +42,7 @@ pub struct CompanionServerStatus {
 }
 
 #[cfg(desktop)]
-fn ensure_host_id(library: &Library) -> Result<String, CoreError> {
+fn ensure_host_id(library: &Library) -> Result<HostId, CoreError> {
     Ok(overtone_companion::ensure_host_id(library)?)
 }
 
@@ -296,7 +297,7 @@ pub async fn companion_create_pairing(
 #[tauri::command(async)]
 pub fn companion_revoke_device(
     state: State<'_, AppState>,
-    device_id: String,
+    device_id: DeviceId,
 ) -> Result<bool, CommandError> {
     state.with_library(|library| Ok(library.revoke_companion_device(&device_id)?))
 }

@@ -1,7 +1,7 @@
 //! Desktop and home-server companion persistence: catalog revisions, epochs,
 //! pairing sessions, paired devices, and applied-op deduplication.
 
-use overtone_model::UnixMillis;
+use overtone_model::{DeviceId, OpId, UnixMillis};
 use rusqlite::{OptionalExtension, params};
 
 use super::CompanionDevice;
@@ -70,7 +70,7 @@ impl<'a> CompanionServerRepo<'a> {
 
     pub fn insert_companion_device(
         &self,
-        device_id: &str,
+        device_id: &DeviceId,
         name: &str,
         token_hash: &str,
     ) -> Result<CompanionDevice, LibraryError> {
@@ -78,10 +78,10 @@ impl<'a> CompanionServerRepo<'a> {
         self.library.conn.execute(
             "INSERT INTO companion_devices (device_id, name, token_hash, created_at) \
              VALUES (?1, ?2, ?3, ?4)",
-            params![device_id, name, token_hash, now],
+            params![device_id.as_str(), name, token_hash, now],
         )?;
         Ok(CompanionDevice {
-            device_id: device_id.to_string(),
+            device_id: device_id.clone(),
             name: name.to_string(),
             created_at: now,
             last_seen_at: None,
@@ -103,7 +103,7 @@ impl<'a> CompanionServerRepo<'a> {
                 [token_hash],
                 |row| {
                     Ok(CompanionDevice {
-                        device_id: row.get(0)?,
+                        device_id: DeviceId::new(row.get::<_, String>(0)?),
                         name: row.get(1)?,
                         created_at: row.get(2)?,
                         last_seen_at: row.get(3)?,
@@ -121,7 +121,7 @@ impl<'a> CompanionServerRepo<'a> {
         )?;
         let rows = stmt.query_map([], |row| {
             Ok(CompanionDevice {
-                device_id: row.get(0)?,
+                device_id: DeviceId::new(row.get::<_, String>(0)?),
                 name: row.get(1)?,
                 created_at: row.get(2)?,
                 last_seen_at: row.get(3)?,
@@ -191,32 +191,32 @@ impl<'a> CompanionServerRepo<'a> {
         Ok(matched)
     }
 
-    pub fn touch_companion_device(&self, device_id: &str) -> Result<(), LibraryError> {
+    pub fn touch_companion_device(&self, device_id: &DeviceId) -> Result<(), LibraryError> {
         self.library.conn.execute(
             "UPDATE companion_devices SET last_seen_at = ?2 WHERE device_id = ?1",
-            params![device_id, now_millis()],
+            params![device_id.as_str(), now_millis()],
         )?;
         Ok(())
     }
 
-    pub fn revoke_companion_device(&self, device_id: &str) -> Result<bool, LibraryError> {
+    pub fn revoke_companion_device(&self, device_id: &DeviceId) -> Result<bool, LibraryError> {
         let updated = self.library.conn.execute(
             "UPDATE companion_devices SET revoked_at = ?2 \
              WHERE device_id = ?1 AND revoked_at IS NULL",
-            params![device_id, now_millis()],
+            params![device_id.as_str(), now_millis()],
         )?;
         Ok(updated > 0)
     }
 
     // --- Applied ops deduplication ---
 
-    pub fn has_applied_companion_op(&self, op_id: &str) -> Result<bool, LibraryError> {
+    pub fn has_applied_companion_op(&self, op_id: &OpId) -> Result<bool, LibraryError> {
         let exists: Option<i64> = self
             .library
             .conn
             .query_row(
                 "SELECT 1 FROM companion_applied_ops WHERE op_id = ?1",
-                [op_id],
+                [op_id.as_str()],
                 |row| row.get(0),
             )
             .optional()?;
@@ -225,13 +225,13 @@ impl<'a> CompanionServerRepo<'a> {
 
     pub fn record_applied_companion_op(
         &self,
-        op_id: &str,
-        device_id: &str,
+        op_id: &OpId,
+        device_id: &DeviceId,
     ) -> Result<(), LibraryError> {
         self.library.conn.execute(
             "INSERT OR IGNORE INTO companion_applied_ops (op_id, device_id, applied_at) \
              VALUES (?1, ?2, ?3)",
-            params![op_id, device_id, now_millis()],
+            params![op_id.as_str(), device_id.as_str(), now_millis()],
         )?;
         Ok(())
     }
@@ -256,7 +256,7 @@ impl Library {
 
     pub fn insert_companion_device(
         &self,
-        device_id: &str,
+        device_id: &DeviceId,
         name: &str,
         token_hash: &str,
     ) -> Result<CompanionDevice, LibraryError> {
@@ -299,22 +299,22 @@ impl Library {
             .redeem_companion_pairing(candidate, now, max_attempts)
     }
 
-    pub fn touch_companion_device(&self, device_id: &str) -> Result<(), LibraryError> {
+    pub fn touch_companion_device(&self, device_id: &DeviceId) -> Result<(), LibraryError> {
         self.companion_server().touch_companion_device(device_id)
     }
 
-    pub fn revoke_companion_device(&self, device_id: &str) -> Result<bool, LibraryError> {
+    pub fn revoke_companion_device(&self, device_id: &DeviceId) -> Result<bool, LibraryError> {
         self.companion_server().revoke_companion_device(device_id)
     }
 
-    pub fn has_applied_companion_op(&self, op_id: &str) -> Result<bool, LibraryError> {
+    pub fn has_applied_companion_op(&self, op_id: &OpId) -> Result<bool, LibraryError> {
         self.companion_server().has_applied_companion_op(op_id)
     }
 
     pub fn record_applied_companion_op(
         &self,
-        op_id: &str,
-        device_id: &str,
+        op_id: &OpId,
+        device_id: &DeviceId,
     ) -> Result<(), LibraryError> {
         self.companion_server()
             .record_applied_companion_op(op_id, device_id)

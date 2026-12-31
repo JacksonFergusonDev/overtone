@@ -11,7 +11,7 @@ use overtone_companion::{
 use overtone_core::library::{
     CompanionAudioQuality, CompanionHost, CompanionRejectedOp, Library, MapVersion,
 };
-use overtone_core::model::TrackId;
+use overtone_core::model::{HostId, TrackId};
 use overtone_core::{CoreError, music_map};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime, State};
@@ -99,7 +99,7 @@ pub async fn companion_pair(
     base_urls: Vec<String>,
     code: String,
     device_name: String,
-    host_id: Option<String>,
+    host_id: Option<HostId>,
 ) -> Result<SyncSummary, CommandError> {
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
@@ -108,7 +108,7 @@ pub async fn companion_pair(
             &base_urls,
             &code,
             &device_name,
-            host_id.as_deref(),
+            host_id.as_ref(),
         )
     })
     .await
@@ -122,7 +122,7 @@ pub(super) fn pair(
     addresses: &[String],
     code: &str,
     device_name: &str,
-    host_id: Option<&str>,
+    host_id: Option<&HostId>,
 ) -> Result<SyncSummary, CommandError> {
     let mut library = Library::open(library_path).map_err(CoreError::from)?;
     let previous = match host_id {
@@ -135,7 +135,7 @@ pub(super) fn pair(
         &PairRequest {
             code: code.trim().to_string(),
             device_name: device_name.to_string(),
-            host_id: host_id.map(str::to_string),
+            host_id: host_id.cloned(),
             previous_token: previous.map(|host| host.token),
         },
     )
@@ -156,7 +156,7 @@ pub(super) fn pair(
 #[tauri::command]
 pub async fn companion_set_address(
     state: State<'_, AppState>,
-    host_id: String,
+    host_id: HostId,
     base_url: String,
 ) -> Result<CompanionHost, CommandError> {
     let library_path = state.library_path().to_path_buf();
@@ -171,7 +171,7 @@ pub async fn companion_set_address(
 
 pub(super) fn set_address(
     library_path: &Path,
-    host_id: &str,
+    host_id: &HostId,
     address: &str,
 ) -> Result<CompanionHost, CommandError> {
     let base_url = normalize_address(address);
@@ -180,7 +180,7 @@ pub(super) fn set_address(
     let found = CompanionClient::new(&base_url, &host.token)
         .health()
         .map_err(|err| CommandError::io(err.to_string()))?;
-    if found.host_id != host_id {
+    if found.host_id != *host_id {
         return Err(CommandError::io(format!(
             "{base_url} is {}, not {}",
             found.host_name, host.name
@@ -192,7 +192,10 @@ pub(super) fn set_address(
     paired_host(&library, host_id)
 }
 
-pub(super) fn paired_host(library: &Library, host_id: &str) -> Result<CompanionHost, CommandError> {
+pub(super) fn paired_host(
+    library: &Library,
+    host_id: &HostId,
+) -> Result<CompanionHost, CommandError> {
     library
         .companion_host(host_id)
         .map_err(CoreError::from)?
@@ -280,18 +283,18 @@ pub async fn companion_prepare_track(
 }
 
 #[tauri::command(async)]
-pub fn companion_unpair(state: State<'_, AppState>, host_id: String) -> Result<bool, CommandError> {
+pub fn companion_unpair(state: State<'_, AppState>, host_id: HostId) -> Result<bool, CommandError> {
     unpair(&state, &host_id)
 }
 
 /// Forgets a desktop and deletes the audio kept from it. The desktop chose
 /// `host_id`, so it only names a folder if it is a plain name; an ID stored
 /// before pairing checked that is still forgotten.
-pub(super) fn unpair(state: &AppState, host_id: &str) -> Result<bool, CommandError> {
+pub(super) fn unpair(state: &AppState, host_id: &HostId) -> Result<bool, CommandError> {
     let deleted = state.with_library(|library| Ok(library.delete_companion_host(host_id)?))?;
     state.clear_companion_host_unreachable(host_id);
     if deleted && overtone_companion::is_plain_host_id(host_id) {
-        let _ = std::fs::remove_dir_all(state.companion_cache_dir().join(host_id));
+        let _ = std::fs::remove_dir_all(state.companion_cache_dir().join(host_id.as_str()));
     }
     Ok(deleted)
 }
@@ -299,7 +302,7 @@ pub(super) fn unpair(state: &AppState, host_id: &str) -> Result<bool, CommandErr
 #[tauri::command]
 pub async fn companion_sync(
     state: State<'_, AppState>,
-    host_id: String,
+    host_id: HostId,
 ) -> Result<SyncSummary, CommandError> {
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
@@ -314,7 +317,7 @@ pub async fn companion_sync(
 #[tauri::command(async)]
 pub fn companion_set_prefs(
     state: State<'_, AppState>,
-    host_id: String,
+    host_id: HostId,
     audio_quality: CompanionAudioQuality,
     cache_limit_mb: u64,
 ) -> Result<CompanionHost, CommandError> {
@@ -323,7 +326,7 @@ pub fn companion_set_prefs(
         let host = library.companion_host(&host_id)?.ok_or_else(|| {
             CoreError::Library(overtone_core::library::LibraryError::NotFoundByName {
                 kind: "companion host",
-                name: host_id.clone(),
+                name: host_id.to_string(),
             })
         })?;
         let _ = evict_cache_if_needed(library, &host, None);
@@ -334,7 +337,7 @@ pub fn companion_set_prefs(
 #[tauri::command(async)]
 pub fn companion_pin_vibe(
     state: State<'_, AppState>,
-    host_id: String,
+    host_id: HostId,
     vibe_slug: String,
     pinned: bool,
 ) -> Result<Vec<String>, CommandError> {
@@ -355,7 +358,7 @@ pub fn companion_pin_vibe(
 #[tauri::command]
 pub async fn companion_download_pinned(
     state: State<'_, AppState>,
-    host_id: String,
+    host_id: HostId,
 ) -> Result<CompanionDownloadSummary, CommandError> {
     let library_path = state.library_path().to_path_buf();
     let cache_dir = state.companion_cache_dir().to_path_buf();
@@ -371,7 +374,7 @@ pub async fn companion_download_pinned(
 pub(super) fn download_pinned(
     library_path: &Path,
     cache_dir: &Path,
-    host_id: &str,
+    host_id: &HostId,
 ) -> Result<(CompanionDownloadSummary, Vec<TrackId>), CommandError> {
     let library = Library::open(library_path).map_err(CoreError::from)?;
     let host = paired_host(&library, host_id)?;
@@ -417,7 +420,7 @@ pub(super) fn download_pinned(
 
 /// Fetches the desktop's map for every pinned track that lacks it, stopping
 /// at the first network error. Returns the tracks whose map it replaced.
-fn fetch_pinned_music_maps(library: &Library, host_id: &str) -> Vec<TrackId> {
+fn fetch_pinned_music_maps(library: &Library, host_id: &HostId) -> Vec<TrackId> {
     let mut stored = Vec::new();
     let pending = match library.pinned_tracks_needing_music_map(host_id) {
         Ok(pending) => pending,

@@ -12,7 +12,7 @@ use overtone_core::apple::{AppleFeatures, MusicAnalyzer};
 use overtone_core::beat_cache::BeatDirs;
 use overtone_core::check::CheckedSessionItem;
 use overtone_core::library::Library;
-use overtone_core::model::TrackId;
+use overtone_core::model::{HostId, TrackId};
 use overtone_core::{AppStatus, CoreError};
 
 use crate::commands::double::DoubleCache;
@@ -55,7 +55,7 @@ pub struct AppState {
     changed_music_maps: Mutex<BTreeSet<TrackId>>,
     /// When each companion desktop last couldn't be reached for a track map,
     /// so opening tracks away from home doesn't wait on it each time.
-    unreachable_companion_hosts: Mutex<BTreeMap<String, Instant>>,
+    unreachable_companion_hosts: Mutex<BTreeMap<HostId, Instant>>,
     player: Arc<PlaybackEngine>,
     media: MediaSession,
     stage: Stage,
@@ -260,7 +260,7 @@ impl AppState {
     }
 
     /// Whether `host_id` was marked unreachable within `pause` ago.
-    pub fn is_companion_host_paused(&self, host_id: &str, pause: Duration) -> bool {
+    pub fn is_companion_host_paused(&self, host_id: &HostId, pause: Duration) -> bool {
         self.unreachable_companion_hosts
             .lock()
             .ok()
@@ -269,7 +269,7 @@ impl AppState {
     }
 
     /// Records that `host_id` couldn't be reached just now.
-    pub fn mark_companion_host_unreachable(&self, host_id: String) {
+    pub fn mark_companion_host_unreachable(&self, host_id: HostId) {
         if let Ok(mut hosts) = self.unreachable_companion_hosts.lock() {
             hosts.insert(host_id, Instant::now());
         }
@@ -277,7 +277,7 @@ impl AppState {
 
     /// Clears any unreachable pause for `host_id` (for example after updating
     /// its address or unpairing).
-    pub fn clear_companion_host_unreachable(&self, host_id: &str) {
+    pub fn clear_companion_host_unreachable(&self, host_id: &HostId) {
         if let Ok(mut hosts) = self.unreachable_companion_hosts.lock() {
             hosts.remove(host_id);
         }
@@ -530,11 +530,11 @@ pub mod tests {
         let state_b = state_in(&dir_b);
         let pause = Duration::from_secs(60);
 
-        assert!(!state_a.is_companion_host_paused("host-1", pause));
-        state_a.mark_companion_host_unreachable("host-1".to_owned());
-        assert!(state_a.is_companion_host_paused("host-1", pause));
+        assert!(!state_a.is_companion_host_paused(&HostId::new("host-1"), pause));
+        state_a.mark_companion_host_unreachable(HostId::new("host-1"));
+        assert!(state_a.is_companion_host_paused(&HostId::new("host-1"), pause));
         assert!(
-            !state_b.is_companion_host_paused("host-1", pause),
+            !state_b.is_companion_host_paused(&HostId::new("host-1"), pause),
             "separate AppState instances must not share unreachable host state"
         );
     }

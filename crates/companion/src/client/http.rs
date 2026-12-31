@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use overtone_library::CompanionAudioQuality;
+use overtone_model::{HostId, RemoteTrackId};
 
 use crate::protocol::{
     CATALOG_FORMATS, CatalogResponse, CompanionOpEnvelope, HealthResponse, IdentityResponse,
@@ -115,7 +116,7 @@ impl CompanionClient {
 
     /// The ID of the host at `base_url`. Sends nothing but the request, so it
     /// is safe to ask an address that may belong to another host.
-    pub fn host_id_at(base_url: &str) -> Result<String, CompanionError> {
+    pub fn host_id_at(base_url: &str) -> Result<HostId, CompanionError> {
         let url = format!("{}/v1/identity", base_url.trim_end_matches('/'));
         let mut resp = agent(CONNECT_TIMEOUT)
             .get(&url)
@@ -200,7 +201,7 @@ impl CompanionClient {
     /// The desktop's map for a track, or `None` if it has none.
     pub fn fetch_music_map(
         &self,
-        remote_track_id: i64,
+        remote_track_id: RemoteTrackId,
     ) -> Result<Option<MusicMapResponse>, CompanionError> {
         let url = format!("{}/v1/tracks/{remote_track_id}/music-map", self.base_url);
         let mut resp = self
@@ -215,7 +216,10 @@ impl CompanionClient {
         parse_json_response(&mut resp).map(Some)
     }
 
-    pub fn fetch_waveform(&self, remote_track_id: i64) -> Result<Option<Vec<u8>>, CompanionError> {
+    pub fn fetch_waveform(
+        &self,
+        remote_track_id: RemoteTrackId,
+    ) -> Result<Option<Vec<u8>>, CompanionError> {
         let url = format!("{}/v1/tracks/{remote_track_id}/waveform", self.base_url);
         let mut resp = self
             .agent
@@ -246,7 +250,7 @@ impl CompanionClient {
     /// atomically (temp file + rename) and returns the number of bytes written.
     pub fn download_audio(
         &self,
-        remote_track_id: i64,
+        remote_track_id: RemoteTrackId,
         quality: CompanionAudioQuality,
         dest_path: &Path,
     ) -> Result<u64, CompanionError> {
@@ -316,7 +320,7 @@ impl CompanionClient {
     /// the same version. A partial file without that name is started again.
     pub fn download_original_resumable(
         &self,
-        remote_track_id: i64,
+        remote_track_id: RemoteTrackId,
         dest: &Path,
     ) -> Result<u64, CompanionError> {
         let url = format!(
@@ -505,7 +509,7 @@ mod resumable_tests {
 
         let client = CompanionClient::new(format!("http://{addr}"), "token");
         let err = client
-            .download_original_resumable(7, &dest)
+            .download_original_resumable(RemoteTrackId(7), &dest)
             .expect_err("double 416 must fail without recursing");
 
         match err {
@@ -568,7 +572,7 @@ mod resumable_tests {
 
         let client = CompanionClient::new(format!("http://{addr}"), "token");
         let size = client
-            .download_original_resumable(7, &dest)
+            .download_original_resumable(RemoteTrackId(7), &dest)
             .expect("retry succeeds");
         server.join().expect("server thread");
 

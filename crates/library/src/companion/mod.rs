@@ -7,7 +7,7 @@ mod server;
 
 use std::path::PathBuf;
 
-use overtone_model::{TrackId, UnixMillis};
+use overtone_model::{DeviceId, HostId, OpId, RemoteTrackId, TrackId, UnixMillis};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -58,7 +58,7 @@ impl CompanionAudioQuality {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct CompanionHost {
-    pub host_id: String,
+    pub host_id: HostId,
     pub name: String,
     pub base_url: String,
     #[serde(skip_serializing)]
@@ -75,7 +75,7 @@ pub struct CompanionHost {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct CompanionDevice {
-    pub device_id: String,
+    pub device_id: DeviceId,
     pub name: String,
     pub created_at: UnixMillis,
     pub last_seen_at: Option<UnixMillis>,
@@ -87,8 +87,8 @@ pub struct CompanionDevice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompanionTrack {
     pub track_id: TrackId,
-    pub host_id: String,
-    pub remote_track_id: i64,
+    pub host_id: HostId,
+    pub remote_track_id: RemoteTrackId,
     pub remote_audio_hash: Option<String>,
     pub cache_path: Option<PathBuf>,
     pub cache_quality: Option<CompanionAudioQuality>,
@@ -106,7 +106,7 @@ pub struct CompanionTrack {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct CompanionPinnedVibe {
-    pub host_id: String,
+    pub host_id: HostId,
     pub vibe_slug: String,
     pub pinned_at: UnixMillis,
 }
@@ -115,8 +115,8 @@ pub struct CompanionPinnedVibe {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompanionOutboxEntry {
     pub seq: i64,
-    pub op_id: String,
-    pub host_id: String,
+    pub op_id: OpId,
+    pub host_id: HostId,
     pub kind: String,
     pub payload: String,
     pub created_at: UnixMillis,
@@ -130,7 +130,7 @@ pub struct CompanionOutboxEntry {
 #[ts(export)]
 pub struct CompanionRejectedOp {
     pub id: i64,
-    pub host_id: String,
+    pub host_id: HostId,
     pub kind: String,
     /// The edit, as JSON.
     pub payload: String,

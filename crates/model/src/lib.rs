@@ -5,6 +5,7 @@
 //! the desktop app and CLI serialize them. Keep this crate free of heavy
 //! dependencies so every other crate can depend on it.
 
+mod companion;
 mod conversion;
 mod dj_set;
 mod double;
@@ -21,6 +22,7 @@ mod track;
 mod vibe;
 mod visualizer;
 
+pub use companion::{DeviceId, HostId, OpId, RemoteTrackId, RemoteVibeId};
 pub use conversion::{Conversion, ConversionStatus};
 pub use dj_set::{SetAnalysis, SetChapter, SetStereo};
 pub use double::{

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use overtone_library::{CompanionHost, Library, MirrorConfig, MirrorLink, MirrorState};
-use overtone_model::TrackId;
+use overtone_model::{RemoteTrackId, RemoteVibeId, TrackId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -16,7 +16,7 @@ use crate::protocol::{CatalogResponse, CatalogTrack, CatalogVibe};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct PlannedDownload {
-    pub remote_track_id: i64,
+    pub remote_track_id: RemoteTrackId,
     pub file_name: String,
     pub file_size: u64,
     /// The audio hash the downloaded file must have.
@@ -27,7 +27,7 @@ pub struct PlannedDownload {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Unmatched {
-    pub remote_track_id: i64,
+    pub remote_track_id: RemoteTrackId,
     pub file_name: String,
     pub reason: String,
 }
@@ -37,12 +37,12 @@ pub struct Unmatched {
 #[ts(export)]
 pub struct MirrorPlan {
     /// Local tracks that already are the server's track: `(local track, server track, audio hash)`.
-    pub link: Vec<(TrackId, i64, String)>,
+    pub link: Vec<(TrackId, RemoteTrackId, String)>,
     /// Linked tracks whose server track went away and came back under a new ID
     /// with the same audio, which is what moving a file on the server does:
     /// `(local track, new server track, audio hash)`. The link is pointed at
     /// the new ID. No download, and the file and the local track stay.
-    pub moved: Vec<(TrackId, i64, String)>,
+    pub moved: Vec<(TrackId, RemoteTrackId, String)>,
     /// Server tracks not on this Mac yet.
     pub download: Vec<PlannedDownload>,
     /// Server tracks whose audio changed: download the new audio as a new file,
@@ -51,7 +51,7 @@ pub struct MirrorPlan {
     /// Server tracks whose audio changed to one this Mac has already: `(old local
     /// track, local track with the new audio, server track, audio hash)`. The
     /// link goes to the second and the first is flagged superseded. No download.
-    pub replaced: Vec<(TrackId, TrackId, i64, String)>,
+    pub replaced: Vec<(TrackId, TrackId, RemoteTrackId, String)>,
     /// Linked tracks the server no longer has. Their files stay.
     pub gone: Vec<TrackId>,
     /// Linked or gone tracks the server has again with the same audio.
@@ -134,12 +134,12 @@ pub fn plan_mirror(
     local_by_hash: &dyn Fn(&str) -> Vec<(TrackId, String)>,
 ) -> MirrorPlan {
     let mut plan = MirrorPlan::default();
-    let current: HashMap<i64, &MirrorLink> = links
+    let current: HashMap<RemoteTrackId, &MirrorLink> = links
         .iter()
         .filter(|link| link.state != MirrorState::Superseded)
         .map(|link| (link.remote_track_id, link))
         .collect();
-    let on_server: HashMap<i64, &CatalogTrack> = catalog
+    let on_server: HashMap<RemoteTrackId, &CatalogTrack> = catalog
         .tracks
         .iter()
         .filter(|t| t.missing_since.is_none())
@@ -334,7 +334,7 @@ pub fn plan_mirror(
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct VibeChoice {
     pub slugs: Vec<String>,
-    pub ids: BTreeMap<String, i64>,
+    pub ids: BTreeMap<String, RemoteVibeId>,
 }
 
 /// Brings the chosen Vibes up to date with the server's catalog. The choice is
@@ -351,7 +351,7 @@ pub struct VibeChoice {
 #[must_use]
 pub fn resolve_vibe_choice(
     slugs: &[String],
-    ids: &BTreeMap<String, i64>,
+    ids: &BTreeMap<String, RemoteVibeId>,
     vibes: &[CatalogVibe],
 ) -> VibeChoice {
     let mut choice = VibeChoice::default();
@@ -441,13 +441,13 @@ pub fn fetch_and_plan(
 
 #[cfg(test)]
 mod tests {
-    use overtone_model::{AudioProperties, TrackTags};
+    use overtone_model::{AudioProperties, HostId, TrackTags};
 
     use super::*;
 
     fn remote(id: i64, hash: Option<&str>, missing: bool, vibes: &[&str]) -> CatalogTrack {
         CatalogTrack {
-            remote_track_id: id,
+            remote_track_id: RemoteTrackId(id),
             file_name: format!("{id}.flac"),
             file_size: 10,
             modified_at: 0,
@@ -470,7 +470,7 @@ mod tests {
     fn catalog(tracks: Vec<CatalogTrack>) -> CatalogResponse {
         CatalogResponse {
             protocol_version: 1,
-            host_id: "h".to_owned(),
+            host_id: HostId::new("h"),
             server_rev: 1,
             catalog_epoch: String::new(),
             unchanged: false,
@@ -482,7 +482,7 @@ mod tests {
     fn link(track: i64, remote: i64, hash: &str, state: MirrorState) -> MirrorLink {
         MirrorLink {
             track_id: TrackId(track),
-            remote_track_id: remote,
+            remote_track_id: RemoteTrackId(remote),
             remote_audio_hash: Some(hash.to_owned()),
             state,
             linked_at: 0,
@@ -491,7 +491,7 @@ mod tests {
 
     fn all() -> MirrorConfig {
         MirrorConfig {
-            host_id: "h".to_owned(),
+            host_id: HostId::new("h"),
             root: "/m".to_owned(),
             all_tracks: true,
             vibe_slugs: Vec::new(),
@@ -501,7 +501,7 @@ mod tests {
 
     fn vibe(id: i64, slug: &str) -> CatalogVibe {
         CatalogVibe {
-            remote_vibe_id: id,
+            remote_vibe_id: RemoteVibeId(id),
             path: slug.to_owned(),
             slug: slug.to_owned(),
             created_at: 0,
@@ -775,8 +775,8 @@ mod tests {
                     .map_or_default(|(_, ids)| copies(ids))
             });
             let name = case.name;
-            let ids = |plan: &[(TrackId, i64, String)]| -> Vec<(i64, i64)> {
-                plan.iter().map(|(t, r, _)| (t.0, *r)).collect()
+            let ids = |plan: &[(TrackId, RemoteTrackId, String)]| -> Vec<(i64, i64)> {
+                plan.iter().map(|(t, r, _)| (t.0, r.0)).collect()
             };
             assert_eq!(ids(&plan.moved), case.moved, "{name}: moved");
             assert_eq!(ids(&plan.link), case.link, "{name}: link");
@@ -788,7 +788,7 @@ mod tests {
             assert_eq!(
                 plan.download
                     .iter()
-                    .map(|d| d.remote_track_id)
+                    .map(|d| d.remote_track_id.0)
                     .collect::<Vec<_>>(),
                 case.download,
                 "{name}: download"
@@ -807,10 +807,10 @@ mod tests {
                 .collect();
             let plan = plan_mirror(&catalog(tracks), &[], &all(), &|_| copies(local));
             (
-                plan.link.iter().map(|(t, r, _)| (t.0, *r)).collect(),
+                plan.link.iter().map(|(t, r, _)| (t.0, r.0)).collect(),
                 plan.download
                     .iter()
-                    .map(|d| d.remote_track_id)
+                    .map(|d| d.remote_track_id.0)
                     .collect::<Vec<_>>(),
                 plan.unmatched.len(),
             )
@@ -841,7 +841,14 @@ mod tests {
             "old" => copies(&[10]),
             _ => copies(&[11, 12]),
         };
-        let expected = |new: i64| vec![(TrackId(10), TrackId(new), 1, "new".to_owned())];
+        let expected = |new: i64| {
+            vec![(
+                TrackId(10),
+                TrackId(new),
+                RemoteTrackId(1),
+                "new".to_owned(),
+            )]
+        };
         // The Mac's own copy of the new audio, while track 2 is still there.
         let server = catalog(vec![
             remote(1, Some("new"), false, &[]),
@@ -881,7 +888,10 @@ mod tests {
         ]);
         let links = [link(10, 1, "h1", MirrorState::Linked)];
         let plan = plan_mirror(&server, &links, &config, &|_| copies(&[10]));
-        assert_eq!(plan.moved, [(TrackId(10), 3, "h1".to_owned())]);
+        assert_eq!(
+            plan.moved,
+            [(TrackId(10), RemoteTrackId(3), "h1".to_owned())]
+        );
         assert!(plan.download.is_empty(), "{:?}", plan.download);
     }
 
@@ -911,8 +921,11 @@ mod tests {
             Vec<&'static str>,
             Vec<(&'static str, i64)>,
         );
-        let ids = |pairs: &[(&str, i64)]| -> BTreeMap<String, i64> {
-            pairs.iter().map(|(s, i)| ((*s).to_owned(), *i)).collect()
+        let ids = |pairs: &[(&str, i64)]| -> BTreeMap<String, RemoteVibeId> {
+            pairs
+                .iter()
+                .map(|(s, i)| ((*s).to_owned(), RemoteVibeId(*i)))
+                .collect()
         };
         let cases: Vec<Case> = vec![
             (

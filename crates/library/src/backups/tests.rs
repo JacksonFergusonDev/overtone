@@ -1,3 +1,5 @@
+use overtone_model::{DeviceId, HostId};
+
 use super::*;
 use tempfile::TempDir;
 
@@ -293,18 +295,22 @@ fn portable_copies_and_full_restores_require_pairing_again() {
         .unwrap();
     source
         .upsert_companion_host(
-            "other-host",
+            &HostId::new("other-host"),
             "Mac",
             "http://mac",
             "fixture-archive-bearer-token",
         )
         .unwrap();
     source
-        .insert_companion_device("phone", "Phone", "fixture-device-hash")
+        .insert_companion_device(&DeviceId::new("phone"), "Phone", "fixture-device-hash")
         .unwrap();
     source.start_companion_pairing("123456", i64::MAX).unwrap();
     let raw = source.create_backup().unwrap();
-    assert!(source.revoke_companion_device("phone").unwrap());
+    assert!(
+        source
+            .revoke_companion_device(&DeviceId::new("phone"))
+            .unwrap()
+    );
 
     let archive = dir.path().join("portable.overtone-backup");
     source.export_backup(&raw.id, &archive).unwrap();

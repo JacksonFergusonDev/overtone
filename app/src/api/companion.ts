@@ -7,6 +7,8 @@ import type { CompanionClientStatus } from "../bindings/CompanionClientStatus";
 import type { CompanionDownloadSummary } from "../bindings/CompanionDownloadSummary";
 import type { CompanionHost } from "../bindings/CompanionHost";
 import type { CompanionServerStatus } from "../bindings/CompanionServerStatus";
+import type { DeviceId } from "../bindings/DeviceId";
+import type { HostId } from "../bindings/HostId";
 import type { MirrorPreview } from "../bindings/MirrorPreview";
 import type { MirrorProgress } from "../bindings/MirrorProgress";
 import type { MirrorStatus } from "../bindings/MirrorStatus";
@@ -25,7 +27,7 @@ export const companionCommands = {
     invoke<CompanionServerStatus>("companion_stop_server"),
   companionCreatePairing: () =>
     invoke<PairingPayload>("companion_create_pairing"),
-  companionRevokeDevice: (deviceId: string) =>
+  companionRevokeDevice: (deviceId: DeviceId) =>
     invoke<boolean>("companion_revoke_device", { deviceId }),
   companionStatus: () => invoke<CompanionClientStatus>("companion_status"),
   /**
@@ -36,7 +38,7 @@ export const companionCommands = {
     baseUrls: string[],
     code: string,
     deviceName: string,
-    hostId: string | null,
+    hostId: HostId | null,
   ) =>
     invoke<SyncSummary>("companion_pair", {
       baseUrls,
@@ -46,16 +48,16 @@ export const companionCommands = {
     }),
   companionDismissRejectedOp: (id: number) =>
     invoke<boolean>("companion_dismiss_rejected_op", { id }),
-  companionUnpair: (hostId: string) =>
+  companionUnpair: (hostId: HostId) =>
     invoke<boolean>("companion_unpair", { hostId }),
-  companionSetAddress: (hostId: string, baseUrl: string) =>
+  companionSetAddress: (hostId: HostId, baseUrl: string) =>
     invoke<CompanionHost>("companion_set_address", { hostId, baseUrl }),
   companionPrepareTrack: (trackId: TrackId) =>
     invoke<void>("companion_prepare_track", { trackId }),
-  companionSync: (hostId: string) =>
+  companionSync: (hostId: HostId) =>
     invoke<SyncSummary>("companion_sync", { hostId }),
   companionSetPrefs: (
-    hostId: string,
+    hostId: HostId,
     audioQuality: CompanionAudioQuality,
     cacheLimitMb: number,
   ) =>
@@ -64,9 +66,9 @@ export const companionCommands = {
       audioQuality,
       cacheLimitMb,
     }),
-  companionPinVibe: (hostId: string, vibeSlug: string, pinned: boolean) =>
+  companionPinVibe: (hostId: HostId, vibeSlug: string, pinned: boolean) =>
     invoke<string[]>("companion_pin_vibe", { hostId, vibeSlug, pinned }),
-  companionDownloadPinned: (hostId: string) =>
+  companionDownloadPinned: (hostId: HostId) =>
     invoke<CompanionDownloadSummary>("companion_download_pinned", { hostId }),
   /** Tracks whose stored map a paired desktop's map replaced since the last
    * call, after first fetching the desktop's newly listed maps for
@@ -90,7 +92,7 @@ export const companionCommands = {
       root,
     }),
   mirrorSetScope: (
-    hostId: string,
+    hostId: HostId,
     root: string,
     allTracks: boolean,
     vibeSlugs: string[],
@@ -102,11 +104,11 @@ export const companionCommands = {
       vibeSlugs,
     }),
   /** What a pass would do, without downloading anything. */
-  mirrorPreview: (hostId: string) =>
+  mirrorPreview: (hostId: HostId) =>
     invoke<MirrorPreview>("mirror_preview", { hostId }),
   /** Downloads and links what is missing. Rejects with `busy` if one runs. */
   mirrorRun: (
-    hostId: string,
+    hostId: HostId,
     onProgress?: (progress: MirrorProgress) => void,
   ) =>
     invoke<ServerMirrorReport>("mirror_run", {
@@ -115,13 +117,13 @@ export const companionCommands = {
     }),
   mirrorCancel: () => invoke<void>("mirror_cancel"),
   /** Stops mirroring. Every file and track stays. */
-  mirrorUnlink: (hostId: string) => invoke<void>("mirror_unlink", { hostId }),
+  mirrorUnlink: (hostId: HostId) => invoke<void>("mirror_unlink", { hostId }),
   /**
    * Points a mirror at its server's new address (without a `code`), or pairs
    * again with a new code. The folder, choices, links and queued edits stay.
    * Rejects with `busy` while a pass runs.
    */
-  mirrorReconnect: (hostId: string, baseUrls: string[], code: string | null) =>
+  mirrorReconnect: (hostId: HostId, baseUrls: string[], code: string | null) =>
     invoke<MirrorStatus>("mirror_reconnect", { hostId, baseUrls, code }),
 
   androidUpdateCheck: () => invoke<AndroidUpdateStatus>("android_update_check"),

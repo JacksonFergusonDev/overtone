@@ -10,18 +10,18 @@ use std::collections::{BTreeSet, HashMap};
 use std::hash::BuildHasher;
 
 use overtone_library::{Library, LibraryError};
-use overtone_model::{TrackId, VibeId, VibePath};
+use overtone_model::{HostId, OpId, RemoteTrackId, RemoteVibeId, TrackId, VibeId, VibePath};
 use uuid::Uuid;
 
 use crate::CompanionOp;
 
 /// Enqueues a single [`CompanionOp`] for `host_id` in `companion_outbox`.
-pub fn enqueue(library: &Library, host_id: &str, op: &CompanionOp) -> Result<(), LibraryError> {
+pub fn enqueue(library: &Library, host_id: &HostId, op: &CompanionOp) -> Result<(), LibraryError> {
     let payload = serde_json::to_string(op).map_err(|err| LibraryError::Corrupt {
         column: "companion_outbox.payload",
         value: err.to_string(),
     })?;
-    let op_id = Uuid::new_v4().to_string();
+    let op_id = OpId::new(Uuid::new_v4().to_string());
     library.companion_client().enqueue_companion_op(
         &op_id,
         host_id,
@@ -41,9 +41,9 @@ pub fn record_global_op(library: &Library, op: &CompanionOp) -> Result<(), Libra
 /// The ID `host_id` has for the Vibe `vibe`, if it is known to have it.
 fn remote_vibe_id(
     library: &Library,
-    host_id: &str,
+    host_id: &HostId,
     vibe: VibeId,
-) -> Result<Option<i64>, LibraryError> {
+) -> Result<Option<RemoteVibeId>, LibraryError> {
     Ok(library
         .companion_client()
         .companion_vibe_map(host_id)?
@@ -56,7 +56,7 @@ fn remote_vibe_id(
 pub fn remote_vibe_ids(
     library: &Library,
     vibe: VibeId,
-) -> Result<HashMap<String, i64>, LibraryError> {
+) -> Result<HashMap<HostId, RemoteVibeId>, LibraryError> {
     let mut ids = HashMap::new();
     for host in library.companion_client().list_companion_hosts()? {
         if let Some(remote) = remote_vibe_id(library, &host.host_id, vibe)? {
@@ -71,11 +71,11 @@ pub fn remote_vibe_ids(
 pub fn record_global_vibe_op<S: BuildHasher>(
     library: &Library,
     op: &CompanionOp,
-    remote_ids: &HashMap<String, i64, S>,
+    remote_ids: &HashMap<HostId, RemoteVibeId, S>,
 ) -> Result<(), LibraryError> {
     // A mirror holds part of the server's library, so deleting a Vibe here says
     // nothing about the tracks in it that were never mirrored.
-    let mirrored: BTreeSet<String> = match op {
+    let mirrored: BTreeSet<HostId> = match op {
         CompanionOp::VibeDelete { .. } => library
             .mirror_configs()?
             .into_iter()
@@ -103,7 +103,7 @@ pub fn record_track_op<F>(
     build_op: F,
 ) -> Result<(), LibraryError>
 where
-    F: FnOnce(i64) -> CompanionOp,
+    F: FnOnce(RemoteTrackId) -> CompanionOp,
 {
     record_track_vibe_op(library, track_id, None, build_op)
 }
@@ -111,7 +111,10 @@ where
 /// The host a track belongs to and its ID there: a track on a paired desktop (a
 /// phone's placeholder), or a track here that is a mirrored copy of a home
 /// server's.
-fn track_on_host(library: &Library, track: TrackId) -> Result<Option<(String, i64)>, LibraryError> {
+fn track_on_host(
+    library: &Library,
+    track: TrackId,
+) -> Result<Option<(HostId, RemoteTrackId)>, LibraryError> {
     if let Some(ct) = library
         .companion_client()
         .companion_track_by_local_id(track)?
@@ -157,7 +160,7 @@ pub fn record_track_vibe_op<F>(
     build_op: F,
 ) -> Result<(), LibraryError>
 where
-    F: FnOnce(i64) -> CompanionOp,
+    F: FnOnce(RemoteTrackId) -> CompanionOp,
 {
     let Some((host_id, remote_track_id)) = track_on_host(library, track_id)? else {
         return Ok(());
@@ -195,7 +198,7 @@ mod tests {
     fn track_ops_record_remote_track_id_for_mirrored_and_companion_tracks_only() {
         let library = Library::open_in_memory().expect("library");
         library
-            .upsert_companion_host("pi", "Pi", "http://pi:4242", "token")
+            .upsert_companion_host(&HostId::new("pi"), "Pi", "http://pi:4242", "token")
             .expect("host");
         let (mirrored, _) = library
             .upsert_scanned(&scanned("/m/a.flac", "a"))
@@ -207,10 +210,16 @@ mod tests {
             .upsert_scanned(&scanned("/m/c.flac", "c"))
             .expect("c");
         library
-            .link_mirror_track("pi", mirrored, 42, Some("a"), MirrorState::Linked)
+            .link_mirror_track(
+                &HostId::new("pi"),
+                mirrored,
+                RemoteTrackId(42),
+                Some("a"),
+                MirrorState::Linked,
+            )
             .expect("mirror link");
         library
-            .upsert_companion_track(companion, "pi", 77, Some("b"))
+            .upsert_companion_track(companion, &HostId::new("pi"), RemoteTrackId(77), Some("b"))
             .expect("companion track");
 
         let review = |remote_track_id| CompanionOp::SetReview {
@@ -221,10 +230,17 @@ mod tests {
         record_track_op(&library, companion, review).expect("companion");
         record_track_op(&library, local, review).expect("local");
 
-        assert_eq!(library.companion_outbox_count("pi").expect("count"), 2);
         assert_eq!(
-            library.companion_pending_track_ids("pi").expect("pending"),
-            HashSet::from([42, 77])
+            library
+                .companion_outbox_count(&HostId::new("pi"))
+                .expect("count"),
+            2
+        );
+        assert_eq!(
+            library
+                .companion_pending_track_ids(&HostId::new("pi"))
+                .expect("pending"),
+            HashSet::from([RemoteTrackId(42), RemoteTrackId(77)])
         );
     }
 
@@ -232,14 +248,24 @@ mod tests {
     fn vibe_delete_skips_mirrored_hosts_but_queues_for_companion_hosts() {
         let library = Library::open_in_memory().expect("library");
         library
-            .upsert_companion_host("mirror-host", "Home", "http://home:4242", "t1")
+            .upsert_companion_host(
+                &HostId::new("mirror-host"),
+                "Home",
+                "http://home:4242",
+                "t1",
+            )
             .expect("mirror host");
         library
-            .upsert_companion_host("phone-host", "Desktop", "http://mac:4242", "t2")
+            .upsert_companion_host(
+                &HostId::new("phone-host"),
+                "Desktop",
+                "http://mac:4242",
+                "t2",
+            )
             .expect("phone host");
         library
             .set_mirror_config(&overtone_library::MirrorConfig {
-                host_id: "mirror-host".to_owned(),
+                host_id: HostId::new("mirror-host"),
                 root: "/mirror".to_owned(),
                 all_tracks: true,
                 vibe_slugs: Vec::new(),
@@ -251,7 +277,10 @@ mod tests {
             .create_vibe(&VibePath::parse("Dubs").expect("path"))
             .expect("vibe");
         library
-            .replace_companion_vibe_map("phone-host", &HashMap::from([(9, vibe.id)]))
+            .replace_companion_vibe_map(
+                &HostId::new("phone-host"),
+                &HashMap::from([(RemoteVibeId(9), vibe.id)]),
+            )
             .expect("map");
         let remote_ids = remote_vibe_ids(&library, vibe.id).expect("ids");
 
@@ -267,13 +296,13 @@ mod tests {
 
         assert_eq!(
             library
-                .companion_outbox_count("mirror-host")
+                .companion_outbox_count(&HostId::new("mirror-host"))
                 .expect("mirror count"),
             0,
             "deleting a vibe on a mirror must not delete it on the server"
         );
         let phone_ops = library
-            .list_companion_outbox("phone-host")
+            .list_companion_outbox(&HostId::new("phone-host"))
             .expect("phone outbox");
         assert_eq!(phone_ops.len(), 1);
         let decoded: CompanionOp = serde_json::from_str(&phone_ops[0].payload).expect("json");
@@ -281,7 +310,7 @@ mod tests {
             decoded,
             CompanionOp::VibeDelete {
                 slug: "dubs".to_owned(),
-                vibe_id: Some(9),
+                vibe_id: Some(RemoteVibeId(9)),
             }
         );
     }

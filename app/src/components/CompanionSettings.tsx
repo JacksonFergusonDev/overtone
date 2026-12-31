@@ -26,6 +26,8 @@ import type {
   PairingPayload,
   SyncSummary,
 } from "../lib/types";
+import type { DeviceId } from "../bindings/DeviceId";
+import type { HostId } from "../bindings/HostId";
 import { confirmAction } from "../store/confirm";
 import { clearWaveforms, reloadTracks, useLibrary } from "../store/library";
 import { refreshChangedMusicMaps } from "../store/musicMaps";
@@ -172,7 +174,7 @@ function DesktopCompanionCard({ mirrorChanges }: { mirrorChanges: number }) {
     }
   };
 
-  const revoke = async (deviceId: string, name: string) => {
+  const revoke = async (deviceId: DeviceId, name: string) => {
     try {
       await backend.companionRevokeDevice(deviceId);
       notify(`Revoked ${name}.`);
@@ -721,7 +723,7 @@ function MobileCompanionCard() {
   const pair = async (
     addresses: string[],
     pairingCode: string,
-    hostId: string | null,
+    hostId: HostId | null,
   ) => {
     setBusy(true);
     try {

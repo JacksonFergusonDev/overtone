@@ -11,7 +11,7 @@
 //! Removals leave tombstones (see migration 0020), because a removed row has no
 //! time of its own. A track or Vibe that is itself deleted leaves none.
 
-use overtone_model::{MetadataField, TrackId, UnixMillis, VibeId};
+use overtone_model::{DeviceId, MetadataField, TrackId, UnixMillis, VibeId};
 use rusqlite::{OptionalExtension, params};
 
 use crate::{Library, LibraryError};
@@ -139,14 +139,14 @@ impl Library {
         &self,
         track: TrackId,
         what: &str,
-    ) -> Result<Option<(String, UnixMillis)>, LibraryError> {
+    ) -> Result<Option<(DeviceId, UnixMillis)>, LibraryError> {
         Ok(self
             .conn
             .query_row(
                 "SELECT device_id, edited_at FROM companion_edit_authors \
                  WHERE track_id = ?1 AND what = ?2",
                 params![track.0, what],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((DeviceId::new(row.get::<_, String>(0)?), row.get(1)?)),
             )
             .optional()?)
     }
@@ -156,7 +156,7 @@ impl Library {
         &self,
         track: TrackId,
         what: &str,
-        device: &str,
+        device: &DeviceId,
         at: UnixMillis,
     ) -> Result<(), LibraryError> {
         self.conn.execute(
@@ -164,7 +164,7 @@ impl Library {
              SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM tracks WHERE id = ?1) \
              ON CONFLICT (track_id, what) DO UPDATE SET \
                  device_id = excluded.device_id, edited_at = excluded.edited_at",
-            params![track.0, what, device, at],
+            params![track.0, what, device.as_str(), at],
         )?;
         Ok(())
     }
@@ -394,7 +394,7 @@ mod tests {
         lib.save_quality_report(track, &report()).expect("report");
 
         let vibe_key = format!("vibe:{}", vibe.0);
-        lib.set_companion_edit_author(track, &vibe_key, "phone", 1_000)
+        lib.set_companion_edit_author(track, &vibe_key, &DeviceId::new("phone"), 1_000)
             .expect("author");
         lib.assign_vibe(&[track], vibe).expect("assign");
         assert_eq!(
@@ -402,7 +402,7 @@ mod tests {
             None
         );
 
-        lib.set_companion_edit_author(track, &vibe_key, "phone", 2_000)
+        lib.set_companion_edit_author(track, &vibe_key, &DeviceId::new("phone"), 2_000)
             .expect("author");
         lib.unassign_vibe(&[track], vibe).expect("unassign");
         assert_eq!(
@@ -412,7 +412,7 @@ mod tests {
 
         let field = MetadataField::Title;
         let field_key = format!("field:{}", field.as_str());
-        lib.set_companion_edit_author(track, &field_key, "phone", 3_000)
+        lib.set_companion_edit_author(track, &field_key, &DeviceId::new("phone"), 3_000)
             .expect("author");
         lib.set_user_field(track, field, Some("First"))
             .expect("insert override");
@@ -421,7 +421,7 @@ mod tests {
             None
         );
 
-        lib.set_companion_edit_author(track, &field_key, "phone", 4_000)
+        lib.set_companion_edit_author(track, &field_key, &DeviceId::new("phone"), 4_000)
             .expect("author");
         lib.set_user_field(track, field, Some("Second"))
             .expect("update override");
@@ -430,7 +430,7 @@ mod tests {
             None
         );
 
-        lib.set_companion_edit_author(track, &field_key, "phone", 5_000)
+        lib.set_companion_edit_author(track, &field_key, &DeviceId::new("phone"), 5_000)
             .expect("author");
         lib.clear_field_override(track, field)
             .expect("clear override");
@@ -439,7 +439,7 @@ mod tests {
             None
         );
 
-        lib.set_companion_edit_author(track, "review", "phone", 6_000)
+        lib.set_companion_edit_author(track, "review", &DeviceId::new("phone"), 6_000)
             .expect("author");
         lib.set_review(track, ReviewStatus::ReplaceWanted)
             .expect("review");

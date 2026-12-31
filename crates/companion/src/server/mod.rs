@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use axum::Router;
 use axum::routing::{get, post};
 use overtone_library::Library;
+use overtone_model::HostId;
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, oneshot};
 
@@ -30,7 +31,7 @@ pub use net::reachable_urls;
 #[derive(Debug, Clone)]
 pub struct CompanionServerConfig {
     pub library_path: PathBuf,
-    pub host_id: String,
+    pub host_id: HostId,
     pub host_name: String,
     pub transcode_cache_dir: PathBuf,
     /// Size the transcode cache is trimmed to, such as
@@ -58,7 +59,7 @@ struct ServerState {
 /// server, so that it can be taken to a thread that may block.
 pub struct Pairing {
     library_path: PathBuf,
-    host_id: String,
+    host_id: HostId,
     host_name: String,
     port: u16,
 }
@@ -80,7 +81,7 @@ impl Pairing {
 /// block; call [`Self::shutdown`] to stop the server cleanly.
 pub struct CompanionServerHandle {
     addr: SocketAddr,
-    host_id: String,
+    host_id: HostId,
     host_name: String,
     library_path: PathBuf,
     catalog_builds: Arc<AtomicU64>,
@@ -143,7 +144,7 @@ impl CompanionServerHandle {
 /// order. The running server reads the session from the same database.
 pub fn start_pairing(
     lib: &Library,
-    host_id: &str,
+    host_id: &HostId,
     host_name: &str,
     urls: Vec<String>,
 ) -> Result<PairingPayload, CompanionError> {
@@ -153,7 +154,7 @@ pub fn start_pairing(
         .start_companion_pairing(&code, expires_at)?;
     Ok(PairingPayload {
         protocol_version: PROTOCOL_VERSION,
-        host_id: host_id.to_owned(),
+        host_id: host_id.clone(),
         host_name: host_name.to_owned(),
         urls,
         code,

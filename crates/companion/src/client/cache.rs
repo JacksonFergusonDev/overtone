@@ -53,7 +53,7 @@ fn download_track(
     let ct = lib
         .companion_client()
         .companion_track_by_local_id(track_id)?
-        .ok_or(CompanionError::TrackNotFound(track_id.0))?;
+        .ok_or(CompanionError::NotACompanionTrack(track_id))?;
 
     if let Some(existing) = &ct.cache_path
         && existing.is_file()
@@ -65,7 +65,7 @@ fn download_track(
     }
 
     let client = CompanionClient::new(&host.base_url, &host.token);
-    let folder = cache_dir.join(&host.host_id);
+    let folder = cache_dir.join(host.host_id.as_str());
     remove_abandoned_downloads(&folder);
     let download = |quality: CompanionAudioQuality, ext: &str| {
         let dest = folder.join(format!("{}-{}.{ext}", ct.remote_track_id, quality.as_str()));
@@ -158,11 +158,11 @@ fn remove_abandoned_downloads(folder: &Path) {
 
 /// The lock held while one track downloads into `cache_dir`.
 fn download_lock(cache_dir: &Path, track_id: TrackId) -> Arc<Mutex<()>> {
-    type Locks = HashMap<(PathBuf, i64), Weak<Mutex<()>>>;
+    type Locks = HashMap<(PathBuf, TrackId), Weak<Mutex<()>>>;
     static LOCKS: LazyLock<Mutex<Locks>> = LazyLock::new(Mutex::default);
     let mut locks = LOCKS.lock().unwrap_or_else(PoisonError::into_inner);
     locks.retain(|_, lock| lock.strong_count() > 0);
-    let key = (cache_dir.to_path_buf(), track_id.0);
+    let key = (cache_dir.to_path_buf(), track_id);
     if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
         return lock;
     }

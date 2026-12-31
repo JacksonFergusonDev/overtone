@@ -1,3 +1,4 @@
+import type { HostId } from "../bindings/HostId";
 import type { PairingPayload, Track } from "./types";
 
 /** Whether the track's file is on a paired desktop, not on this device. */
@@ -7,7 +8,7 @@ export function isDesktopTrack(track: Track): boolean {
 
 /** What a phone reads from the QR code on a Mac's screen. */
 export interface PairingLink {
-  hostId: string;
+  hostId: HostId;
   code: string;
   /** The Mac's addresses, in the order to try them. */
   urls: string[];
