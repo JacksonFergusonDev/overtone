@@ -1533,7 +1533,7 @@ fn an_edit_keeps_its_age_when_the_phones_clock_is_corrected() {
     let track = pair.add_file("a.flac", b"audio", Some("a"));
     pair.sync();
     pair.queue(&CompanionOp::SetFieldOverride {
-        remote_track_id: track.0,
+        remote_track_id: RemoteTrackId(track.0),
         field: MetadataField::Title,
         value: Some("From the phone".to_owned()),
     });
