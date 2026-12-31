@@ -227,6 +227,40 @@ mod tests {
         assert!(message.contains(ENV_VAR), "{message}");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn probe_rejects_old_ffmpeg_and_recovers_after_upgrade() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let stub = dir.path().join("ffmpeg");
+        let write_stub = |version: &str| {
+            std::fs::write(
+                &stub,
+                format!("#!/bin/sh\necho 'ffmpeg version {version} Copyright'\n"),
+            )
+            .expect("write stub");
+            std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod stub");
+        };
+
+        write_stub("6.1");
+        assert!(matches!(
+            Ffmpeg::at(&stub),
+            Err(FfmpegError::TooOld { ref found, .. }) if found == "6.1"
+        ));
+        assert!(matches!(
+            locate_from(Some(stub.clone().into_os_string()), None, false),
+            Err(FfmpegError::TooOld { ref found, .. }) if found == "6.1"
+        ));
+
+        // Failures aren't cached: upgrading the binary at the same path succeeds.
+        write_stub("9.0.2");
+        let upgraded = Ffmpeg::at(&stub).expect("upgraded ffmpeg");
+        assert_eq!(upgraded.version(), "9.0.2");
+        assert_eq!(upgraded.origin(), Origin::Explicit);
+    }
+
     #[test]
     fn explicit_path_that_does_not_exist_fails_cleanly() {
         assert!(matches!(

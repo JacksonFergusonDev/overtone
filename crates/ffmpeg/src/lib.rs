@@ -83,7 +83,7 @@ impl Ffmpeg {
         &self.path
     }
 
-    /// The version string ffmpeg reports, such as `9.1` or `n7.1.1`.
+    /// The version string ffmpeg reports, such as `9.1` or `n9.1.1`.
     pub fn version(&self) -> &str {
         &self.version
     }

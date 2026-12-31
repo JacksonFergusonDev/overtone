@@ -280,10 +280,7 @@ async fn run(args: &RunArgs) -> Result<(), ServerError> {
     log::info!("overtone-server {} starting", env!("CARGO_PKG_VERSION"));
     if let Err(err) = overtone_core::ffmpeg::Ffmpeg::locate() {
         log::warn!(
-            "ffmpeg is unavailable ({err}): compact AAC streaming and the decode fallback are off. \
-             Install ffmpeg {} or newer and make sure it's on your PATH, or set {}",
-            overtone_core::ffmpeg::MIN_MAJOR_VERSION,
-            overtone_core::ffmpeg::ENV_VAR,
+            "ffmpeg is unavailable ({err}): compact AAC streaming and the decode fallback are off"
         );
     }
     let server = RunningServer::start(config).await?;

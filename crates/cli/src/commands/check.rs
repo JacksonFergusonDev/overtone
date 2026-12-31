@@ -124,9 +124,17 @@ pub fn run(args: &CheckArgs, out: &Output) -> Result<(), CoreError> {
             );
         }
         if !report.ffmpeg_available && v.unchecked > 0 {
-            println!(
-                "Install ffmpeg (`brew install ffmpeg`) to analyze files Overtone's own decoder can't read"
-            );
+            if let Err(err) = overtone_core::ffmpeg::Ffmpeg::locate() {
+                println!(
+                    "Couldn't analyze files Overtone's own decoder can't read: {err}"
+                );
+            } else {
+                println!(
+                    "Install ffmpeg {} or newer (`brew install ffmpeg`) or set {} to analyze files Overtone's own decoder can't read",
+                    overtone_core::ffmpeg::MIN_MAJOR_VERSION,
+                    overtone_core::ffmpeg::ENV_VAR,
+                );
+            }
         }
         for failure in &report.failures {
             eprintln!("Skipped {}: {}", failure.path, failure.reason);

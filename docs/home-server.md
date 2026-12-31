@@ -8,9 +8,9 @@ This page covers installing the server, pairing a phone, securing the connection
 
 ## Before you start
 
-- A Linux machine running Debian 13 or Raspberry Pi OS based on it (or Ubuntu 24.04 or newer), 64-bit, on a Raspberry Pi 4 or 5, a mini PC, or similar. Use at least 4 GB of memory. Debian 12 is not supported, because its ffmpeg is too old.
+- A Linux machine running Debian 13 or Raspberry Pi OS based on it (or Ubuntu 24.04 or newer), 64-bit, on a Raspberry Pi 4 or 5, a mini PC, or similar. Use at least 4 GB of memory.
 - A folder of music on it. The server reads it and never changes it.
-- `ffmpeg` 6 or newer (`sudo apt install ffmpeg`). Without it the server still runs, but compact AAC streaming and decoding some files are off.
+- `ffmpeg` 9 or newer on `PATH`, or pointed to by `OVERTONE_FFMPEG` in `/etc/overtone-server.env`. Debian 13 and Ubuntu 24.04 ship older versions in `apt`, so use a newer static build rather than `apt install ffmpeg`. Without it the server still runs, but compact AAC streaming and decoding some files are off.
 - A data folder for the server. The steps below use `/var/lib/overtone-server`. It must not be your music folder or a folder inside it. The server refuses to start if it is.
 
 ## Install

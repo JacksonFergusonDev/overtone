@@ -333,7 +333,7 @@ install_ffmpeg() {
       fail "ffmpeg is installed at $LOCAL_BIN/ffmpeg, but $(command -v ffmpeg || echo 'no ffmpeg') comes first in PATH. Run: export PATH=\"$LOCAL_BIN:\$PATH\""
     fi
   else
-    fail "Could not install ffmpeg from $FFMPEG_WHEEL. Try: apt-get install ffmpeg (the integrity-check tests will fail on versions older than $MIN_FFMPEG_MAJOR)."
+    fail "Could not install ffmpeg from $FFMPEG_WHEEL. Install ffmpeg $MIN_FFMPEG_MAJOR or newer on PATH or set OVERTONE_FFMPEG."
   fi
 }
 
