@@ -123,6 +123,7 @@ fn stopping_does_not_wait_for_every_queued_transcode() {
         .expect("setting")
         .expect("bind address");
     library
+        .companion_server()
         .insert_companion_device(
             &DeviceId::new("phone"),
             "Phone",

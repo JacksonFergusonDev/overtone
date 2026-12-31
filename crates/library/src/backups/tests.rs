@@ -131,7 +131,7 @@ fn portable_archive_round_trips_and_refuses_overwrites() {
     let dir = TempDir::new().unwrap();
     let source = named_library(&dir, "source.sqlite");
     source.create_vibe(&"Rollers".parse().unwrap()).unwrap();
-    let old_epoch = source.companion_catalog_epoch().unwrap();
+    let old_epoch = source.companion_server().companion_catalog_epoch().unwrap();
     let archive = dir.path().join("portable.overtone-backup");
     source.export_archive(&archive).unwrap();
     let original = fs::read(&archive).unwrap();
@@ -142,7 +142,13 @@ fn portable_archive_round_trips_and_refuses_overwrites() {
     Library::restore_archive_to(&archive, &target).unwrap();
     let restored = Library::open(&target).unwrap();
     assert_eq!(restored.vibes().unwrap(), source.vibes().unwrap());
-    assert_ne!(restored.companion_catalog_epoch().unwrap(), old_epoch);
+    assert_ne!(
+        restored
+            .companion_server()
+            .companion_catalog_epoch()
+            .unwrap(),
+        old_epoch
+    );
     assert!(Library::restore_archive_to(&archive, &target).is_err());
     assert!(restored.import_archive(&archive).is_err());
     assert_eq!(restored.vibes().unwrap(), source.vibes().unwrap());
@@ -294,6 +300,7 @@ fn portable_copies_and_full_restores_require_pairing_again() {
         .set_setting(COMPANION_HOST_ID_KEY, &"previous-host")
         .unwrap();
     source
+        .companion_client()
         .upsert_companion_host(
             &HostId::new("other-host"),
             "Mac",
@@ -302,12 +309,17 @@ fn portable_copies_and_full_restores_require_pairing_again() {
         )
         .unwrap();
     source
+        .companion_server()
         .insert_companion_device(&DeviceId::new("phone"), "Phone", "fixture-device-hash")
         .unwrap();
-    source.start_companion_pairing("123456", i64::MAX).unwrap();
+    source
+        .companion_server()
+        .start_companion_pairing("123456", i64::MAX)
+        .unwrap();
     let raw = source.create_backup().unwrap();
     assert!(
         source
+            .companion_server()
             .revoke_companion_device(&DeviceId::new("phone"))
             .unwrap()
     );
@@ -346,14 +358,26 @@ fn portable_copies_and_full_restores_require_pairing_again() {
                 .unwrap()
                 .is_none()
         );
-        assert!(target.list_companion_hosts().unwrap().is_empty());
         assert!(
             target
+                .companion_client()
+                .list_companion_hosts()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            target
+                .companion_server()
                 .find_active_companion_device_by_token_hash("fixture-device-hash")
                 .unwrap()
                 .is_none()
         );
-        assert!(!target.redeem_companion_pairing("123456", 1, 2).unwrap());
+        assert!(
+            !target
+                .companion_server()
+                .redeem_companion_pairing("123456", 1, 2)
+                .unwrap()
+        );
     }
 }
 

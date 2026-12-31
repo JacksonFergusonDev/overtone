@@ -130,6 +130,7 @@ mod integration_tests {
             move || {
                 let mut mobile_lib = Library::open(&mobile_db_path).expect("open mobile");
                 let host = mobile_lib
+                    .companion_client()
                     .upsert_companion_host(
                         &HostId::new("mac-host-1"),
                         "Jackson's MacBook Air",
@@ -167,10 +168,12 @@ mod integration_tests {
             move || {
                 let mut mobile_lib = Library::open(&mobile_db_path).expect("open mobile");
                 let host = mobile_lib
+                    .companion_client()
                     .companion_host(&HostId::new("mac-host-1"))
                     .expect("get host")
                     .expect("host");
                 let ct = mobile_lib
+                    .companion_client()
                     .companion_track_by_local_id(mobile_track_id)
                     .expect("ct")
                     .expect("some");
@@ -196,6 +199,7 @@ mod integration_tests {
                 ];
                 for (i, op) in ops.iter().enumerate() {
                     mobile_lib
+                        .companion_client()
                         .enqueue_companion_op(
                             &OpId::new(format!("op-{i}")),
                             &host.host_id,
@@ -211,6 +215,7 @@ mod integration_tests {
                 assert_eq!(summary.ops_skipped, 0);
                 assert_eq!(
                     mobile_lib
+                        .companion_client()
                         .companion_outbox_count(&host.host_id)
                         .expect("outbox"),
                     0

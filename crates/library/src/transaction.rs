@@ -191,13 +191,14 @@ mod tests {
     #[test]
     fn write_methods_compose_inside_transaction_and_roll_back_on_error() {
         let lib = Library::open_in_memory().expect("open");
-        lib.upsert_companion_host(
-            &HostId::new("host-1"),
-            "Server",
-            "http://127.0.0.1:1234",
-            &Secret::new("tok"),
-        )
-        .expect("host");
+        lib.companion_client()
+            .upsert_companion_host(
+                &HostId::new("host-1"),
+                "Server",
+                "http://127.0.0.1:1234",
+                &Secret::new("tok"),
+            )
+            .expect("host");
 
         let config = MirrorConfig {
             host_id: HostId::new("host-1"),

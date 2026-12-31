@@ -268,6 +268,7 @@ fn linked_catalog_changes_are_unavailable_but_local_track_edits_can_be_recovered
     let (_dir, library) = fixture();
     let vibe = library.create_vibe(&"Shared".parse().unwrap()).unwrap();
     library
+        .companion_client()
         .upsert_companion_host(
             &HostId::new("host"),
             "Server",
@@ -276,6 +277,7 @@ fn linked_catalog_changes_are_unavailable_but_local_track_edits_can_be_recovered
         )
         .unwrap();
     library
+        .companion_client()
         .upsert_companion_track(TrackId(1), &HostId::new("host"), RemoteTrackId(4), None)
         .unwrap();
     library

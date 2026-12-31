@@ -39,6 +39,7 @@ fn host_1() -> HostId {
 fn a_host_keeps_its_token_out_of_debug_and_json() {
     let lib = Library::open_in_memory().expect("open");
     let host = lib
+        .companion_client()
         .upsert_companion_host(&host_1(), "Mac", "http://mac", &Secret::new("hunter2"))
         .expect("host");
     assert_eq!(host.token.expose(), "hunter2");
@@ -276,19 +277,24 @@ fn every_kind_of_catalog_change_raises_the_revision() {
         lib.forget_track(track).expect("forget");
     });
 
-    let before = lib.companion_server_rev().expect("rev");
+    let before = lib.companion_server().companion_server_rev().expect("rev");
     lib.set_setting("theme", &"dark").expect("setting");
-    assert_eq!(lib.companion_server_rev().expect("rev"), before);
+    assert_eq!(
+        lib.companion_server().companion_server_rev().expect("rev"),
+        before
+    );
 }
 
 #[test]
 fn pending_work_leaves_out_tracks_whose_files_are_on_the_desktop() {
     let mut lib = Library::open_in_memory().expect("open");
-    lib.upsert_companion_host(&HostId::new("h"), "Mac", "http://mac", &Secret::new("tok"))
+    lib.companion_client()
+        .upsert_companion_host(&HostId::new("h"), "Mac", "http://mac", &Secret::new("tok"))
         .expect("host");
     let local = insert_dummy_track(&mut lib, "/m/a.flac");
     let remote = insert_dummy_track(&mut lib, "companion://h/1/b.flac");
-    lib.upsert_companion_track(remote, &HostId::new("h"), RemoteTrackId(1), None)
+    lib.companion_client()
+        .upsert_companion_track(remote, &HostId::new("h"), RemoteTrackId(1), None)
         .expect("map");
     let analyzer = crate::Analyzer {
         algorithm: "test",
@@ -313,20 +319,24 @@ fn pending_work_leaves_out_tracks_whose_files_are_on_the_desktop() {
 #[test]
 fn pins_follow_renames_and_deletes() {
     let lib = Library::open_in_memory().expect("open");
-    lib.upsert_companion_host(&HostId::new("h"), "Mac", "http://mac", &Secret::new("tok"))
+    lib.companion_client()
+        .upsert_companion_host(&HostId::new("h"), "Mac", "http://mac", &Secret::new("tok"))
         .expect("host");
     let dubs = lib.create_vibe(&"Dubs".parse().expect("path")).expect("a");
     lib.create_vibe(&"Dubs/Deep".parse().expect("path"))
         .expect("b");
-    lib.pin_companion_vibe(&HostId::new("h"), "dubs")
+    lib.companion_client()
+        .pin_companion_vibe(&HostId::new("h"), "dubs")
         .expect("pin");
-    lib.pin_companion_vibe(&HostId::new("h"), "dubs/deep")
+    lib.companion_client()
+        .pin_companion_vibe(&HostId::new("h"), "dubs/deep")
         .expect("pin");
 
     lib.rename_vibe(dubs.id, &"Rollers".parse().expect("path"))
         .expect("rename");
     let pins = |lib: &Library| -> Vec<String> {
-        lib.list_pinned_companion_vibes(&HostId::new("h"))
+        lib.companion_client()
+            .list_pinned_companion_vibes(&HostId::new("h"))
             .expect("pins")
             .into_iter()
             .map(|p| p.vibe_slug)
@@ -366,29 +376,35 @@ fn a_pairing_code_works_once() {
 #[test]
 fn five_wrong_guesses_withdraw_the_code() {
     let lib = Library::open_in_memory().expect("open");
-    lib.start_companion_pairing("123456", NOW + 1000)
+    lib.companion_server()
+        .start_companion_pairing("123456", NOW + 1000)
         .expect("start");
     for _ in 0..4 {
         assert!(
-            !lib.redeem_companion_pairing("000000", NOW, 5)
+            !lib.companion_server()
+                .redeem_companion_pairing("000000", NOW, 5)
                 .expect("wrong")
         );
     }
     assert!(
-        lib.redeem_companion_pairing("123456", NOW, 5)
+        lib.companion_server()
+            .redeem_companion_pairing("123456", NOW, 5)
             .expect("4 wrong, then right")
     );
 
-    lib.start_companion_pairing("123456", NOW + 1000)
+    lib.companion_server()
+        .start_companion_pairing("123456", NOW + 1000)
         .expect("start");
     for _ in 0..5 {
         assert!(
-            !lib.redeem_companion_pairing("000000", NOW, 5)
+            !lib.companion_server()
+                .redeem_companion_pairing("000000", NOW, 5)
                 .expect("wrong")
         );
     }
     assert!(
-        !lib.redeem_companion_pairing("123456", NOW, 5)
+        !lib.companion_server()
+            .redeem_companion_pairing("123456", NOW, 5)
             .expect("locked out"),
         "the right code no longer works after five wrong guesses"
     );
@@ -397,31 +413,40 @@ fn five_wrong_guesses_withdraw_the_code() {
 #[test]
 fn an_expired_code_fails_and_a_new_session_starts_fresh() {
     let lib = Library::open_in_memory().expect("open");
-    lib.start_companion_pairing("123456", NOW).expect("start");
+    lib.companion_server()
+        .start_companion_pairing("123456", NOW)
+        .expect("start");
     assert!(
-        !lib.redeem_companion_pairing("123456", NOW + 1, 5)
+        !lib.companion_server()
+            .redeem_companion_pairing("123456", NOW + 1, 5)
             .expect("expired")
     );
     assert!(
-        !lib.redeem_companion_pairing("123456", NOW, 5)
+        !lib.companion_server()
+            .redeem_companion_pairing("123456", NOW, 5)
             .expect("removed")
     );
 
-    lib.start_companion_pairing("111111", NOW + 1000)
+    lib.companion_server()
+        .start_companion_pairing("111111", NOW + 1000)
         .expect("start");
     for _ in 0..3 {
-        lib.redeem_companion_pairing("000000", NOW, 5)
+        lib.companion_server()
+            .redeem_companion_pairing("000000", NOW, 5)
             .expect("wrong");
     }
     // Starting again replaces the code and resets the count.
-    lib.start_companion_pairing("222222", NOW + 1000)
+    lib.companion_server()
+        .start_companion_pairing("222222", NOW + 1000)
         .expect("restart");
     assert!(
-        !lib.redeem_companion_pairing("111111", NOW, 5)
+        !lib.companion_server()
+            .redeem_companion_pairing("111111", NOW, 5)
             .expect("old code")
     );
     assert!(
-        lib.redeem_companion_pairing("222222", NOW, 5)
+        lib.companion_server()
+            .redeem_companion_pairing("222222", NOW, 5)
             .expect("new code")
     );
 }
@@ -432,32 +457,38 @@ fn two_connections_share_one_pairing_session_and_one_guess_count() {
     let path = dir.path().join("library.sqlite");
     let cli = Library::open(&path).expect("cli");
     let server = Library::open(&path).expect("server");
-    cli.start_companion_pairing("123456", NOW + 1000)
+    cli.companion_server()
+        .start_companion_pairing("123456", NOW + 1000)
         .expect("start");
 
     // Guesses made through either connection count against the same five.
     for attempt in 0..5 {
         let lib = if attempt % 2 == 0 { &server } else { &cli };
         assert!(
-            !lib.redeem_companion_pairing("000000", NOW, 5)
+            !lib.companion_server()
+                .redeem_companion_pairing("000000", NOW, 5)
                 .expect("wrong")
         );
     }
     assert!(
         !server
+            .companion_server()
             .redeem_companion_pairing("123456", NOW, 5)
             .expect("locked")
     );
 
-    cli.start_companion_pairing("654321", NOW + 1000)
+    cli.companion_server()
+        .start_companion_pairing("654321", NOW + 1000)
         .expect("start");
     assert!(
         server
+            .companion_server()
             .redeem_companion_pairing("654321", NOW, 5)
             .expect("seen by the server")
     );
     assert!(
-        !cli.redeem_companion_pairing("654321", NOW, 5)
+        !cli.companion_server()
+            .redeem_companion_pairing("654321", NOW, 5)
             .expect("single use")
     );
 }

@@ -622,7 +622,11 @@ fn a_delete_from_before_a_restore_never_removes_a_vibe_by_its_name() {
 fn a_delete_from_the_current_epoch_removes_the_vibe() {
     let mut host = Host::new();
     let vibe = host.vibe("Dubs");
-    let epoch = host.lib.companion_catalog_epoch().expect("epoch");
+    let epoch = host
+        .lib
+        .companion_server()
+        .companion_catalog_epoch()
+        .expect("epoch");
     let batch = OpsBatchRequest {
         sent_at: NOW_ON_DEVICE,
         ops: vec![CompanionOpEnvelope {
@@ -706,6 +710,7 @@ fn renaming_a_vibe_the_host_never_had_is_not_an_error() {
 /// The Vibe names of the one track a phone has from `host`.
 fn vibes_of_track_from(phone: &Library, host: &str) -> Vec<String> {
     let track = phone
+        .companion_client()
         .companion_track_by_remote_id(&HostId::new(host), RemoteTrackId(1))
         .expect("query")
         .expect("track")
@@ -732,6 +737,7 @@ fn two_hosts_with_a_vibe_of_the_same_name_do_not_take_it_from_each_other() {
         let dubs = host.vibe("Dubs");
         host.lib.assign_vibe(&[host.track], dubs).expect("assign");
         phone
+            .companion_client()
             .upsert_companion_host(
                 &HostId::new(name),
                 name,
@@ -742,13 +748,19 @@ fn two_hosts_with_a_vibe_of_the_same_name_do_not_take_it_from_each_other() {
         sync(&mut phone, name, host);
     }
     phone
+        .companion_client()
         .pin_companion_vibe(&HostId::new("mac"), "dubs")
         .expect("pin");
     phone
+        .companion_client()
         .pin_companion_vibe(&HostId::new("pi"), "dubs")
         .expect("pin");
-    let map =
-        |phone: &Library, host: &str| phone.companion_vibe_map(&HostId::new(host)).expect("map");
+    let map = |phone: &Library, host: &str| {
+        phone
+            .companion_client()
+            .companion_vibe_map(&HostId::new(host))
+            .expect("map")
+    };
     assert_eq!(map(&phone, "mac"), map(&phone, "pi"), "one Vibe, two hosts");
     assert_eq!(map(&phone, "mac").len(), 2);
 
@@ -765,6 +777,7 @@ fn two_hosts_with_a_vibe_of_the_same_name_do_not_take_it_from_each_other() {
     }
     let pins = |host: &str| -> Vec<String> {
         let pins = phone
+            .companion_client()
             .list_pinned_companion_vibes(&HostId::new(host))
             .expect("pins");
         pins.into_iter().map(|pin| pin.vibe_slug).collect()

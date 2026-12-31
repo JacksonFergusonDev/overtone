@@ -998,8 +998,10 @@ fn prepare_restored_catalog(path: &Path) -> Result<(), LibraryError> {
     let mut conn = Connection::open(path)?;
     remove_companion_access(&mut conn)?;
     let library = Library::from_connection(conn, None);
-    library.rotate_companion_catalog_epoch()?;
-    library.skip_reused_ids()?;
+    library
+        .companion_server()
+        .rotate_companion_catalog_epoch()?;
+    library.companion_server().skip_reused_ids()?;
     check_integrity(&library.conn)
 }
 

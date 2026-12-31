@@ -316,7 +316,8 @@ mod tests {
 
     fn library() -> (Library, TrackId, TrackId) {
         let lib = Library::open_in_memory().expect("open");
-        lib.upsert_companion_host(&pi(), "Pi", "http://pi", &Secret::new("t"))
+        lib.companion_client()
+            .upsert_companion_host(&pi(), "Pi", "http://pi", &Secret::new("t"))
             .expect("host");
         let mut a = scanned("/m/a.flac");
         a.audio_hash = Some("same".into());
@@ -389,13 +390,14 @@ mod tests {
     #[test]
     fn only_tracks_this_server_could_have_moved_are_candidates() {
         let (lib, a, b) = library();
-        lib.upsert_companion_host(
-            &HostId::new("other"),
-            "Other",
-            "http://other",
-            &Secret::new("t"),
-        )
-        .expect("host");
+        lib.companion_client()
+            .upsert_companion_host(
+                &HostId::new("other"),
+                "Other",
+                "http://other",
+                &Secret::new("t"),
+            )
+            .expect("host");
         let scan = |path: &str| {
             let mut track = scanned(path);
             track.audio_hash = Some("same".into());
@@ -408,7 +410,8 @@ mod tests {
             scan("/m/gone.flac"),
             scan("/m/missing.flac"),
         );
-        lib.upsert_companion_track(placeholder, &pi(), RemoteTrackId(1), Some("same"))
+        lib.companion_client()
+            .upsert_companion_track(placeholder, &pi(), RemoteTrackId(1), Some("same"))
             .expect("placeholder");
         lib.link_mirror_track(
             &pi(),
@@ -461,7 +464,9 @@ mod tests {
             .expect("link");
         lib.link_mirror_track(&pi(), b, RemoteTrackId(2), None, MirrorState::Linked)
             .expect("link");
-        lib.delete_companion_host(&pi()).expect("delete host");
+        lib.companion_client()
+            .delete_companion_host(&pi())
+            .expect("delete host");
         assert!(lib.mirror_links(&pi()).expect("links").is_empty());
         assert!(lib.track(a).is_ok() && lib.track(b).is_ok());
     }

@@ -55,7 +55,7 @@ fn default_host_name() -> String {
 fn current_server_status(state: &AppState) -> Result<CompanionServerStatus, CommandError> {
     let (host_id, devices) = state.with_library(|library| {
         let host_id = ensure_host_id(library)?;
-        let devices = library.list_companion_devices()?;
+        let devices = library.companion_server().list_companion_devices()?;
         Ok((host_id, devices))
     })?;
     let host_name = default_host_name();
@@ -299,5 +299,9 @@ pub fn companion_revoke_device(
     state: State<'_, AppState>,
     device_id: DeviceId,
 ) -> Result<bool, CommandError> {
-    state.with_library(|library| Ok(library.revoke_companion_device(&device_id)?))
+    state.with_library(|library| {
+        Ok(library
+            .companion_server()
+            .revoke_companion_device(&device_id)?)
+    })
 }

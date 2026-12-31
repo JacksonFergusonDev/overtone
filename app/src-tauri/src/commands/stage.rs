@@ -231,6 +231,7 @@ fn track_hue(state: &AppState, track_id: TrackId) -> Result<Option<f32>, Command
         // A paired desktop's track has no path here, only the copy that was
         // downloaded to play it.
         let downloaded = library
+            .companion_client()
             .companion_track_by_local_id(track_id)?
             .and_then(|track| track.cache_path);
         Ok((
@@ -412,20 +413,25 @@ mod tests {
                     path: "companion://mac/1/a.flac".into(),
                     ..ScannedTrack::default()
                 })?;
-                library.upsert_companion_host(
+                library.companion_client().upsert_companion_host(
                     &HostId::new("mac"),
                     "Mac",
                     "http://127.0.0.1:9",
                     &Secret::new("t"),
                 )?;
-                library.upsert_companion_track(id, &HostId::new("mac"), RemoteTrackId(1), None)?;
+                library.companion_client().upsert_companion_track(
+                    id,
+                    &HostId::new("mac"),
+                    RemoteTrackId(1),
+                    None,
+                )?;
                 Ok(id)
             })
             .expect("track");
         assert_eq!(track_hue(&state, id).expect("hue"), None);
         state
             .with_library(|library| {
-                Ok(library.update_companion_track_cache(
+                Ok(library.companion_client().update_companion_track_cache(
                     id,
                     Some(&copy),
                     Some(CompanionAudioQuality::Original),

@@ -57,17 +57,23 @@ pub struct CompanionDownloadSummary {
 #[tauri::command(async)]
 pub fn companion_status(state: State<'_, AppState>) -> Result<CompanionClientStatus, CommandError> {
     state.with_library(|library| {
-        let hosts = library.list_companion_hosts()?;
+        let hosts = library.companion_client().list_companion_hosts()?;
         let mut summaries = Vec::with_capacity(hosts.len());
         for host in hosts {
-            let pending_ops = library.companion_outbox_count(&host.host_id)?;
-            let cache_bytes = library.companion_cache_total_bytes(&host.host_id)?;
+            let pending_ops = library
+                .companion_client()
+                .companion_outbox_count(&host.host_id)?;
+            let cache_bytes = library
+                .companion_client()
+                .companion_cache_total_bytes(&host.host_id)?;
             let pinned_vibes = library
+                .companion_client()
                 .list_pinned_companion_vibes(&host.host_id)?
                 .into_iter()
                 .map(|p| p.vibe_slug)
                 .collect();
             let rejected_ops = library
+                .companion_client()
                 .list_rejected_companion_ops()?
                 .into_iter()
                 .filter(|op| op.host_id == host.host_id)
@@ -90,7 +96,11 @@ pub fn companion_dismiss_rejected_op(
     state: State<'_, AppState>,
     id: i64,
 ) -> Result<bool, CommandError> {
-    state.with_library(|library| Ok(library.delete_rejected_companion_op(id)?))
+    state.with_library(|library| {
+        Ok(library
+            .companion_client()
+            .delete_rejected_companion_op(id)?)
+    })
 }
 
 #[tauri::command]
@@ -126,7 +136,10 @@ pub(super) fn pair(
 ) -> Result<SyncSummary, CommandError> {
     let mut library = Library::open(library_path).map_err(CoreError::from)?;
     let previous = match host_id {
-        Some(id) => library.companion_host(id).map_err(CoreError::from)?,
+        Some(id) => library
+            .companion_client()
+            .companion_host(id)
+            .map_err(CoreError::from)?,
         None => None,
     };
     let base_urls: Vec<String> = addresses.iter().map(|a| normalize_address(a)).collect();
@@ -141,6 +154,7 @@ pub(super) fn pair(
     )
     .map_err(|err| CommandError::io(err.to_string()))?;
     let host = library
+        .companion_client()
         .upsert_companion_host(
             &pair_resp.host_id,
             &pair_resp.host_name,
@@ -187,6 +201,7 @@ pub(super) fn set_address(
         )));
     }
     library
+        .companion_client()
         .update_companion_host_address(host_id, &base_url)
         .map_err(CoreError::from)?;
     paired_host(&library, host_id)
@@ -197,6 +212,7 @@ pub(super) fn paired_host(
     host_id: &HostId,
 ) -> Result<CompanionHost, CommandError> {
     library
+        .companion_client()
         .companion_host(host_id)
         .map_err(CoreError::from)?
         .ok_or_else(|| CommandError::io(format!("paired host '{host_id}' not found")))
@@ -220,6 +236,7 @@ const UNREACHABLE_PAUSE: Duration = Duration::from_mins(1);
 pub(crate) fn fetch_desktop_music_map(state: &AppState, track_id: TrackId) {
     let due = state.with_library(|library| {
         Ok(library
+            .companion_client()
             .companion_track_by_local_id(track_id)?
             .and_then(|track| {
                 (track.remote_music_map_at.is_some()
@@ -291,7 +308,8 @@ pub fn companion_unpair(state: State<'_, AppState>, host_id: HostId) -> Result<b
 /// `host_id`, so it only names a folder if it is a plain name; an ID stored
 /// before pairing checked that is still forgotten.
 pub(super) fn unpair(state: &AppState, host_id: &HostId) -> Result<bool, CommandError> {
-    let deleted = state.with_library(|library| Ok(library.delete_companion_host(host_id)?))?;
+    let deleted = state
+        .with_library(|library| Ok(library.companion_client().delete_companion_host(host_id)?))?;
     state.clear_companion_host_unreachable(host_id);
     if deleted && overtone_companion::is_plain_host_id(host_id) {
         let _ = std::fs::remove_dir_all(state.companion_cache_dir().join(host_id.as_str()));
@@ -322,13 +340,20 @@ pub fn companion_set_prefs(
     cache_limit_mb: u64,
 ) -> Result<CompanionHost, CommandError> {
     state.with_library(|library| {
-        library.update_companion_host_prefs(&host_id, audio_quality, cache_limit_mb)?;
-        let host = library.companion_host(&host_id)?.ok_or_else(|| {
-            CoreError::Library(overtone_core::library::LibraryError::NotFoundByName {
-                kind: "companion host",
-                name: host_id.to_string(),
-            })
-        })?;
+        library.companion_client().update_companion_host_prefs(
+            &host_id,
+            audio_quality,
+            cache_limit_mb,
+        )?;
+        let host = library
+            .companion_client()
+            .companion_host(&host_id)?
+            .ok_or_else(|| {
+                CoreError::Library(overtone_core::library::LibraryError::NotFoundByName {
+                    kind: "companion host",
+                    name: host_id.to_string(),
+                })
+            })?;
         let _ = evict_cache_if_needed(library, &host, None);
         Ok(host)
     })
@@ -343,11 +368,16 @@ pub fn companion_pin_vibe(
 ) -> Result<Vec<String>, CommandError> {
     state.with_library(|library| {
         if pinned {
-            library.pin_companion_vibe(&host_id, &vibe_slug)?;
+            library
+                .companion_client()
+                .pin_companion_vibe(&host_id, &vibe_slug)?;
         } else {
-            let _ = library.unpin_companion_vibe(&host_id, &vibe_slug)?;
+            let _ = library
+                .companion_client()
+                .unpin_companion_vibe(&host_id, &vibe_slug)?;
         }
         Ok(library
+            .companion_client()
             .list_pinned_companion_vibes(&host_id)?
             .into_iter()
             .map(|p| p.vibe_slug)
@@ -413,6 +443,7 @@ pub(super) fn download_pinned(
     };
     summary.maps_fetched = maps.len();
     summary.cache_bytes = library
+        .companion_client()
         .companion_cache_total_bytes(host_id)
         .map_err(CoreError::from)?;
     Ok((summary, maps))
@@ -422,7 +453,10 @@ pub(super) fn download_pinned(
 /// at the first network error. Returns the tracks whose map it replaced.
 fn fetch_pinned_music_maps(library: &Library, host_id: &HostId) -> Vec<TrackId> {
     let mut stored = Vec::new();
-    let pending = match library.pinned_tracks_needing_music_map(host_id) {
+    let pending = match library
+        .companion_client()
+        .pinned_tracks_needing_music_map(host_id)
+    {
         Ok(pending) => pending,
         Err(err) => {
             log::warn!("Couldn't list pinned tracks needing maps: {err}");
