@@ -8,7 +8,6 @@ use overtone_audio::tags::read_cover_art_from_file;
 use overtone_model::Track;
 
 use super::{Action, Category, HealthFinding, Severity, track_finding};
-use crate::players::human_bytes;
 
 const MIN_SIDE: u32 = 300;
 const MAX_SIDE: u32 = 4096;
@@ -76,9 +75,11 @@ fn inspect(bytes: &[u8]) -> Vec<ArtworkIssue> {
             "oversized_art",
             Severity::Warning,
             "Oversized embedded artwork",
+            // A dismissed finding is matched by its text, so rewording this
+            // brings back every cover someone already dismissed.
             format!(
-                "The embedded cover is {}. Large tags can slow DJ imports.",
-                human_bytes(bytes.len() as u64, f64::round)
+                "The embedded cover is {} bytes. Large tags can slow DJ imports.",
+                bytes.len()
             ),
         );
     }
