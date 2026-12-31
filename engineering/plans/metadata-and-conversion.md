@@ -126,4 +126,4 @@ Done Nov 27. Fourteen Tauri commands (`commands/metadata.rs` and `commands/files
 
 ## Open questions
 
-- How the CLI gets ffmpeg when installed through Homebrew (a formula dependency on `ffmpeg` is the likely answer). The lookup order already covers a system ffmpeg.
+- **Homebrew `ffmpeg` dependency (decided):** `Formula/overtone-cli.rb` should declare `depends_on "ffmpeg"` so Homebrew installs `ffmpeg` alongside `overtone-cli`. Wiring that dependency into `JacksonFergusonDev/ci-cd-release-infrastructure`'s `update-homebrew-binary.yml` (and `JacksonFergusonDev/homebrew-tap`) is still pending.

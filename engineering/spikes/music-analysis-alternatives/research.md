@@ -189,7 +189,7 @@ Convert with `coremltools` to fp16 ML Programs. Compare against the reference ru
 ## Open questions for the maintainer
 
 - Is a retrained key or activity model on licensed data acceptable work, or should the cross-platform build simply omit structure and activity?
-- May Apple's outputs be used as training labels for a model Overtone ships?
+- **May Apple's outputs be used as training labels for a model Overtone ships? (decided):** No. Overtone will not distill Apple Music Understanding outputs into shipped models, to avoid violating Apple's terms of service.
 - Can Raveform audio be acquired for local evaluation only?
 - What license do the Raveform weights in the `taejunkim/allinone` Hugging Face repo carry? The card says MIT but the Raveform page links no weights.
 

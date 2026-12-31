@@ -768,7 +768,7 @@ The Mac side is checked (see [platform boundary](platform-boundary.md#checked-on
 
 ## Visualizer research spikes
 
-- [ ] Decide whether a MilkDrop-style kind (Lactea presets) is wanted at all. The [Lactea spike](decisions/lactea-milkdrop-spike.md) measured 3 to 7 ms a frame at 2560x1720, but its stills fill the frame with saturated color, which the guidelines rule out. If wanted, follow the guidelines' request for a new kind and audit each preset's license first.
+- [x] Decide whether a MilkDrop-style kind (Lactea presets) is wanted at all. Decided: no, keep only Overtone's native visualizers. The [Lactea spike](decisions/lactea-milkdrop-spike.md) measured 3 to 7 ms a frame at 2560x1720, and its stills fill the frame with saturated color, which the guidelines rule out.
 - [ ] Play a bass-heavy garage or drum and bass track with sustained, sharp-attack bass notes and watch the kick-driven parts of Pulsar and Particles: do kicks flash on bass notes with no drum under them? The [HPSS spike](decisions/hpss-kick-detection-spike.md) found about 100 false kicks a minute on a synthetic worst case and had no ground truth on real tracks.
 
 ## Visualizer 120 Hz pacing
