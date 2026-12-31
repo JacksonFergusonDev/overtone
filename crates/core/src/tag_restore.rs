@@ -424,9 +424,12 @@ mod tests {
     use super::files::{flac_with_blocks, id3_tag, mp3, text, vorbis_block};
     use super::*;
     use crate::modified_millis;
-    use crate::tags::{CommentChange, apply_vibe_mirroring, restore_original_comments};
+    use crate::tags::{
+        CommentChange, MirrorReport, apply_vibe_mirroring, restore_original_comments,
+    };
     use crate::writeback::{
-        apply_tag_writes, plan_tag_writes, restore_original_tags, tracks_with_original_tags,
+        FieldWrite, TagWritePlan, apply_tag_writes, plan_tag_writes, restore_original_tags,
+        tracks_with_original_tags,
     };
 
     fn add(temp: &mut TempLibrary, path: &Path) -> TrackId {
@@ -967,5 +970,268 @@ mod tests {
             (tags.grouping.as_deref(), tags.album.as_deref()),
             (Some("Old"), Some("Mine"))
         );
+    }
+
+    /// The two callers of the shared write sequence, by a field each writes.
+    const CALLERS: [MetadataField; 2] = [MetadataField::Comment, MetadataField::Grouping];
+
+    /// Writes one previewed value through the caller that handles `field`.
+    fn apply(
+        temp: &mut TempLibrary,
+        id: TrackId,
+        path: &Path,
+        field: MetadataField,
+        (before, after): (Option<&str>, Option<&str>),
+        roots: &ProtectedRoots,
+    ) -> MirrorReport {
+        let path = path.display().to_string();
+        let (before, after) = (before.map(str::to_string), after.map(str::to_string));
+        if field == MetadataField::Comment {
+            let change = CommentChange {
+                track_id: id,
+                path,
+                before,
+                after,
+            };
+            return apply_vibe_mirroring(&mut temp.library, &[change], roots);
+        }
+        let plan = TagWritePlan {
+            track_id: id,
+            path,
+            changes: vec![FieldWrite {
+                field,
+                before,
+                after,
+                note: None,
+            }],
+        };
+        apply_tag_writes(&mut temp.library, &[plan], roots, None, &|_| {})
+    }
+
+    /// A FLAC whose Comment and Grouping are both "Old".
+    fn holding_old() -> (TempLibrary, TrackId, PathBuf) {
+        let mut temp = TempLibrary::new();
+        let path = flac_holding(&temp, &["COMMENT=Old", "GROUPING=Old"]);
+        let id = add(&mut temp, &path);
+        (temp, id, path)
+    }
+
+    fn original(temp: &TempLibrary, id: TrackId, field: MetadataField) -> Option<Option<String>> {
+        temp.library
+            .tag_snapshot(id, field)
+            .expect("get")
+            .map(|snapshot| snapshot.original_value)
+    }
+
+    fn holds(path: &Path, field: MetadataField) -> Option<String> {
+        scanned(field, &read_metadata(path).expect("read").tags)
+    }
+
+    fn protecting(path: &Path) -> ProtectedRoots {
+        ProtectedRoots::new([path.parent().expect("dir").to_path_buf()])
+    }
+
+    /// Runs SQL on the library from a second connection, for triggers that
+    /// make one of its statements fail.
+    fn sql(temp: &TempLibrary, sql: &str) {
+        rusqlite::Connection::open(&temp.library_path)
+            .and_then(|db| db.execute_batch(sql))
+            .expect("sql");
+    }
+
+    #[test]
+    fn a_write_that_does_not_match_its_preview_touches_nothing() {
+        for (field, label) in CALLERS.into_iter().zip(["the Comment", "grouping"]) {
+            let (mut temp, id, path) = holding_old();
+            let bytes = fs::read(&path).expect("read");
+            let roots = ProtectedRoots::none();
+
+            let elsewhere = temp.dir.path().join("elsewhere.flac");
+            let values = (Some("Old"), Some("New"));
+            let report = apply(&mut temp, id, &elsewhere, field, values, &roots);
+            assert_eq!(report.failed[0].code, ErrorCode::StalePreview);
+            assert_eq!(
+                report.failed[0].message,
+                format!("{} moved since the preview", elsewhere.display())
+            );
+
+            let values = (Some("Other"), Some("New"));
+            let report = apply(&mut temp, id, &path, field, values, &roots);
+            assert_eq!(report.failed[0].code, ErrorCode::StalePreview);
+            assert_eq!(
+                report.failed[0].message,
+                format!(
+                    "{label} in {} changed since the preview; preview again",
+                    path.display()
+                )
+            );
+
+            assert_eq!(fs::read(&path).expect("read"), bytes);
+            assert_eq!(original(&temp, id, field), None);
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_recorded_first_is_not_written() {
+        for field in CALLERS {
+            let (mut temp, id, path) = holding_old();
+            // Readable, but not a layout Overtone writes.
+            let mut bytes = id3_tag(4, &[], 0);
+            bytes.extend(fs::read(&path).expect("read"));
+            fs::write(&path, &bytes).expect("write");
+            let values = (Some("Old"), Some("New"));
+            let report = apply(&mut temp, id, &path, field, values, &ProtectedRoots::none());
+            assert_eq!(report.failed[0].code, ErrorCode::WriteRefused, "{report:?}");
+            assert_eq!(fs::read(&path).expect("read"), bytes);
+            assert_eq!(original(&temp, id, field), None);
+
+            fs::remove_file(&path).expect("remove");
+            let report = apply(&mut temp, id, &path, field, values, &ProtectedRoots::none());
+            assert_eq!(report.failed.len(), 1, "{report:?}");
+            assert_eq!(original(&temp, id, field), None);
+        }
+    }
+
+    #[test]
+    fn a_write_that_changes_nothing_refreshes_the_track_and_offers_no_restore() {
+        for field in CALLERS {
+            let (mut temp, id, path) = holding_old();
+            flac_holding(&temp, &["COMMENT=Old", "GROUPING=Old", "TITLE=Theirs"]);
+            let bytes = fs::read(&path).expect("read");
+            let values = (Some("Old"), Some("Old"));
+            let report = apply(&mut temp, id, &path, field, values, &ProtectedRoots::none());
+            assert_eq!(report.unchanged, vec![id], "{report:?}");
+            assert_eq!(fs::read(&path).expect("read"), bytes);
+            assert_eq!(original(&temp, id, field), None);
+            let track = temp.library.track(id).expect("track");
+            assert_eq!(track.tags.title.as_deref(), Some("Theirs"));
+        }
+    }
+
+    #[test]
+    fn the_first_original_survives_later_writes_that_fail_or_change_nothing() {
+        for field in CALLERS {
+            let (mut temp, id, path) = holding_old();
+            let none = ProtectedRoots::none();
+            let first = (Some("Old"), Some("One"));
+            let report = apply(&mut temp, id, &path, field, first, &none);
+            assert_eq!(report.written, vec![id], "{report:?}");
+
+            let second = (Some("One"), Some("Two"));
+            let report = apply(&mut temp, id, &path, field, second, &protecting(&path));
+            assert_eq!(report.failed[0].code, ErrorCode::ProtectedPath);
+            assert_eq!(original(&temp, id, field), Some(Some("Old".into())));
+
+            let same = (Some("One"), Some("One"));
+            let report = apply(&mut temp, id, &path, field, same, &none);
+            assert_eq!(report.unchanged, vec![id], "{report:?}");
+            assert_eq!(original(&temp, id, field), Some(Some("Old".into())));
+
+            let report = apply(&mut temp, id, &path, field, second, &none);
+            assert_eq!(report.written, vec![id], "{report:?}");
+            assert_eq!(original(&temp, id, field), Some(Some("Old".into())));
+        }
+    }
+
+    #[test]
+    fn a_failed_write_drops_only_the_originals_it_added() {
+        let (mut temp, id, path) = flac(&[(MetadataField::Label, "Old")]);
+        write_mine(&mut temp, id, &[(MetadataField::Label, "One")]);
+        for (field, value) in [
+            (MetadataField::Label, "Two"),
+            (MetadataField::Title, "Mine"),
+        ] {
+            temp.library
+                .set_user_field(id, field, Some(value))
+                .expect("set");
+        }
+        let plan = plan_tag_writes(&temp.library, &[id]).expect("plan");
+        assert_eq!(plan[0].changes.len(), 2);
+        let report = apply_tag_writes(&mut temp.library, &plan, &protecting(&path), None, &|_| {});
+        assert_eq!(report.failed[0].code, ErrorCode::ProtectedPath);
+        assert_eq!(
+            original(&temp, id, MetadataField::Label),
+            Some(Some("Old".into()))
+        );
+        assert_eq!(original(&temp, id, MetadataField::Title), None);
+    }
+
+    #[test]
+    fn a_library_error_after_the_write_keeps_the_original() {
+        // Recording what was written fails first, then storing the new tags.
+        for table in ["tag_snapshots", "tracks"] {
+            for field in CALLERS {
+                let (mut temp, id, path) = holding_old();
+                sql(
+                    &temp,
+                    &format!(
+                        "CREATE TRIGGER broken BEFORE UPDATE ON {table}
+                         BEGIN SELECT RAISE(ABORT, 'broken'); END;"
+                    ),
+                );
+                let values = (Some("Old"), Some("New"));
+                let report = apply(&mut temp, id, &path, field, values, &ProtectedRoots::none());
+                assert_eq!(report.failed.len(), 1, "{table}: {report:?}");
+                assert!(report.failed[0].message.contains("broken"), "{report:?}");
+                assert_eq!(holds(&path, field).as_deref(), Some("New"));
+                assert_eq!(original(&temp, id, field), Some(Some("Old".into())));
+                let stored = temp.library.track(id).expect("track").tags;
+                assert_eq!(scanned(field, &stored).as_deref(), Some("Old"));
+
+                if table == "tracks" {
+                    sql(&temp, "DROP TRIGGER broken;");
+                    let restore = if field == MetadataField::Comment {
+                        restore_original_comments
+                    } else {
+                        restore_original_tags
+                    };
+                    let report = restore(&mut temp.library, &[id], &ProtectedRoots::none());
+                    assert_eq!(report.written, vec![id], "{report:?}");
+                    assert_eq!(holds(&path, field).as_deref(), Some("Old"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_library_error_while_dropping_an_original_is_the_one_reported() {
+        for field in CALLERS {
+            let (mut temp, id, path) = holding_old();
+            sql(
+                &temp,
+                "CREATE TRIGGER broken BEFORE DELETE ON tag_snapshots
+                 BEGIN SELECT RAISE(ABORT, 'broken'); END;",
+            );
+            let values = (Some("Old"), Some("New"));
+            let report = apply(&mut temp, id, &path, field, values, &protecting(&path));
+            assert!(report.failed[0].message.contains("broken"), "{report:?}");
+            assert_eq!(holds(&path, field).as_deref(), Some("Old"));
+            assert_eq!(original(&temp, id, field), Some(Some("Old".into())));
+        }
+    }
+
+    #[test]
+    fn a_track_that_cannot_be_restored_does_not_stop_the_next() {
+        for field in CALLERS {
+            let (mut temp, id, path) = holding_old();
+            let roots = ProtectedRoots::none();
+            let values = (Some("Old"), Some("New"));
+            let report = apply(&mut temp, id, &path, field, values, &roots);
+            assert_eq!(report.written, vec![id], "{report:?}");
+
+            let restore = if field == MetadataField::Comment {
+                restore_original_comments
+            } else {
+                restore_original_tags
+            };
+            let unknown = TrackId(999);
+            let report = restore(&mut temp.library, &[unknown, id], &roots);
+            assert_eq!(report.failed[0].track_id, unknown);
+            assert_eq!(report.failed[0].path, "");
+            assert_eq!(report.failed[0].code, ErrorCode::NotFound);
+            assert_eq!(report.written, vec![id], "{report:?}");
+            assert_eq!(holds(&path, field).as_deref(), Some("Old"));
+            assert_eq!(original(&temp, id, field), None);
+        }
     }
 }
