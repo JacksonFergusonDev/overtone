@@ -2,9 +2,19 @@ import { describe, expect, it } from "vitest";
 import { formatAudio, formatBytes } from "./format";
 
 describe("formatBytes", () => {
-  it("uses megabytes below a gigabyte and gigabytes above", () => {
-    expect(formatBytes(38_000_000)).toBe("36.2 MB");
-    expect(formatBytes(5 * 1024 * 1024 * 1024)).toBe("5.0 GB");
+  it("uses decimal units, as Finder does", () => {
+    expect(formatBytes(0)).toBe("0 KB");
+    expect(formatBytes(12_345)).toBe("12 KB");
+    expect(formatBytes(100_000)).toBe("0.1 MB");
+    expect(formatBytes(38_000_000)).toBe("38.0 MB");
+    expect(formatBytes(5_000_000_000)).toBe("5.0 GB");
+  });
+
+  it("can round space needed up and space free down", () => {
+    expect(formatBytes(1_210_000_000, Math.ceil)).toBe("1.3 GB");
+    expect(formatBytes(1_290_000_000, Math.floor)).toBe("1.2 GB");
+    expect(formatBytes(52_000_000, Math.ceil)).toBe("52.0 MB");
+    expect(formatBytes(1_200, Math.ceil)).toBe("2 KB");
   });
 });
 

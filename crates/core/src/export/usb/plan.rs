@@ -10,7 +10,7 @@ use ts_rs::TS;
 
 use crate::CoreError;
 use crate::players::{
-    self, MAX_FILES_PER_FOLDER, MAX_FOLDER_DEPTH, PlannedTrack, PlayerAction, Volume,
+    self, MAX_FILES_PER_FOLDER, MAX_FOLDER_DEPTH, PlannedTrack, PlayerAction, Volume, human_bytes,
 };
 
 use super::super::{self as export, Job};
@@ -659,8 +659,9 @@ impl Planner<'_> {
         };
         if self.view.estimated_bytes > volume.available_bytes {
             self.view.problems.push(format!(
-                "This export needs about {} bytes, and the drive has {} bytes free.",
-                self.view.estimated_bytes, volume.available_bytes,
+                "This export needs about {}, and the drive has {} free.",
+                human_bytes(self.view.estimated_bytes, f64::ceil),
+                human_bytes(volume.available_bytes, f64::floor),
             ));
         }
         if !volume.external {

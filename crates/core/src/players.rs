@@ -626,8 +626,8 @@ fn build_plan_with_layout(
             if one_off && estimated_bytes > v.available_bytes {
                 problems.push(format!(
                     "This export needs about {}, and the drive has {} free.",
-                    human_bytes(estimated_bytes),
-                    human_bytes(v.available_bytes)
+                    human_bytes(estimated_bytes, f64::ceil),
+                    human_bytes(v.available_bytes, f64::floor)
                 ));
             }
         }
@@ -657,14 +657,17 @@ fn build_plan_with_layout(
     }
 }
 
-fn human_bytes(bytes: u64) -> String {
-    const GB: f64 = 1_000_000_000.0;
-    const MB: f64 = 1_000_000.0;
+/// A size as the app's `formatBytes` shows it. Pass `f64::ceil` for space
+/// needed and `f64::floor` for space free, so a drive that is slightly too
+/// small never looks big enough.
+pub(crate) fn human_bytes(bytes: u64, round: fn(f64) -> f64) -> String {
     let b = bytes as f64;
-    if b >= GB {
-        format!("{:.1} GB", b / GB)
+    if b >= 1e9 {
+        format!("{:.1} GB", round(b / 1e8) / 10.0)
+    } else if b >= 1e5 {
+        format!("{:.1} MB", round(b / 1e5) / 10.0)
     } else {
-        format!("{:.0} MB", (b / MB).max(1.0))
+        format!("{:.0} KB", round(b / 1e3))
     }
 }
 
@@ -920,7 +923,20 @@ mod tests {
             ..stick(FileSystem::Fat)
         };
         let p = plan(&tracks, &[Player::Cdj3000], small);
-        assert!(p.problems[0].contains("50 MB"), "{:?}", p.problems);
+        assert!(
+            p.problems[0].contains("50.0 MB") && p.problems[0].contains("has 1.0 MB free"),
+            "{:?}",
+            p.problems
+        );
+    }
+
+    #[test]
+    fn space_needed_rounds_up_and_space_free_rounds_down() {
+        assert_eq!(human_bytes(1_210_000_000, f64::ceil), "1.3 GB");
+        assert_eq!(human_bytes(1_290_000_000, f64::floor), "1.2 GB");
+        assert_eq!(human_bytes(52_000_000, f64::ceil), "52.0 MB");
+        assert_eq!(human_bytes(1_200, f64::ceil), "2 KB");
+        assert_eq!(human_bytes(0, f64::floor), "0 KB");
     }
 
     #[test]

@@ -1,7 +1,7 @@
 import { open } from "../lib/fileDialog";
 import { useEffect, useMemo, useState } from "react";
 import { backend, errorMessage } from "../lib/backend";
-import { fileName, plural } from "../lib/format";
+import { fileName, formatBytes, plural } from "../lib/format";
 import { comparePaths } from "../lib/vibes";
 import type {
   PlannedTrack,
@@ -18,11 +18,6 @@ import { useLibrary } from "../store/library";
 import { notifyError } from "../store/toasts";
 import { ManagedUsbExport, UsbPlayerPicker } from "./ManagedUsbExport";
 import { SyncTargetCard } from "./SyncView";
-
-function formatBytes(bytes: number): string {
-  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
-  return `${Math.max(1, Math.round(bytes / 1e6))} MB`;
-}
 
 function actionLabel(track: PlannedTrack): string {
   switch (track.action.kind) {
@@ -58,10 +53,10 @@ function PlanView({ plan }: { plan: PlayerExportPlan }) {
       <p className="dim num">
         {plan.copy_count} copy as they are · {plan.convert_count} convert to
         AIFF · {plan.skip_count} left out · about{" "}
-        {formatBytes(plan.estimated_bytes)}
+        {formatBytes(plan.estimated_bytes, Math.ceil)}
         {plan.volume &&
           plan.volume.external &&
-          ` of ${formatBytes(plan.volume.available_bytes)} free`}
+          ` of ${formatBytes(plan.volume.available_bytes, Math.floor)} free`}
       </p>
       {plan.problems.map((problem) => (
         <p key={problem} className="banner banner-warn" role="alert">

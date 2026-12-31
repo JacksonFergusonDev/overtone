@@ -198,7 +198,9 @@ pub fn evict_cache_if_needed(
     host: &CompanionHost,
     keep: Option<TrackId>,
 ) -> Result<usize, CompanionError> {
-    let limit_bytes = host.cache_limit_mb.saturating_mul(1024 * 1024);
+    // Limits are stored as 1024 to a gigabyte, so 4096 is the 4 GB
+    // (4,000,000,000 bytes) the settings offer.
+    let limit_bytes = host.cache_limit_mb.saturating_mul(1_000_000_000) / 1024;
     let client = lib.companion_client();
     let mut total = client.companion_cache_total_bytes(&host.host_id)?;
     if total <= limit_bytes {
