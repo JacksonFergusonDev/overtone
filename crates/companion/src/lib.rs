@@ -7,6 +7,7 @@
 
 pub mod catalog;
 pub mod client;
+pub mod edits;
 pub mod maps;
 pub mod outbox;
 pub mod protocol;

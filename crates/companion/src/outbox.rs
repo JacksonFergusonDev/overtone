@@ -1,5 +1,7 @@
 //! Outbox recording for edits made on a companion or mirrored library.
 //!
+//! The user's edits are made through [`crate::edits`], which calls these.
+//!
 //! Each helper is meant to be called inside the `Library::transaction` that
 //! makes the local edit, so that the edit and its place in the queue are one
 //! step. Apart, a catalog import that came in between would take the edit for
