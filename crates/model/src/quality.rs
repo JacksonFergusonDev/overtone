@@ -109,6 +109,10 @@ pub struct QualityReport {
     pub spectral_confidence: Option<f32>,
     /// The trained model's opinion, for lossless files it could read.
     pub model: Option<ModelOpinion>,
+    /// Whether a file declaring more than 16 bits holds zero-padded audio
+    /// (either the whole file or whole passages).
+    #[serde(default)]
+    pub bit_depth_padded: bool,
 }
 
 named_enum! {

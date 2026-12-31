@@ -9,7 +9,7 @@ use crate::{Library, LibraryError, now_millis};
 
 const REPORT_COLUMNS: &str = "track_id, verdict, cutoff_hz, confidence, reason, analyzer_version, \
     analyzed_at, review, reviewed_at, spectral_verdict, spectral_confidence, model_name, \
-    model_probability, model_encoder, model_bitrate_kbps";
+    model_probability, model_encoder, model_bitrate_kbps, bit_depth_padded";
 
 impl Library {
     /// Stores a fresh analysis result. An existing human review is kept,
@@ -22,8 +22,8 @@ impl Library {
         self.conn.execute(
             "INSERT INTO quality_reports (track_id, verdict, cutoff_hz, confidence, reason, \
              analyzer_version, analyzed_at, spectral_verdict, spectral_confidence, model_name, \
-             model_probability, model_encoder, model_bitrate_kbps) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
+             model_probability, model_encoder, model_bitrate_kbps, bit_depth_padded) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) \
              ON CONFLICT (track_id) DO UPDATE SET verdict = excluded.verdict, \
              cutoff_hz = excluded.cutoff_hz, confidence = excluded.confidence, \
              reason = excluded.reason, analyzer_version = excluded.analyzer_version, \
@@ -31,7 +31,8 @@ impl Library {
              spectral_confidence = excluded.spectral_confidence, \
              model_name = excluded.model_name, model_probability = excluded.model_probability, \
              model_encoder = excluded.model_encoder, \
-             model_bitrate_kbps = excluded.model_bitrate_kbps",
+             model_bitrate_kbps = excluded.model_bitrate_kbps, \
+             bit_depth_padded = excluded.bit_depth_padded",
             params![
                 track.0,
                 report.verdict.as_str(),
@@ -50,6 +51,7 @@ impl Library {
                     .and_then(|m| m.encoder.as_ref())
                     .map(MaybeKnown::as_str),
                 report.model.as_ref().and_then(|m| m.bitrate_kbps),
+                report.bit_depth_padded,
             ],
         )?;
         Ok(())
@@ -209,6 +211,7 @@ fn report_from_row(row: &Row<'_>) -> rusqlite::Result<ReportRow> {
             spectral_verdict,
             spectral_confidence: row.get(10)?,
             model,
+            bit_depth_padded: row.get(15)?,
         }),
     ))
 }
@@ -233,7 +236,22 @@ mod tests {
             spectral_verdict: None,
             spectral_confidence: None,
             model: None,
+            bit_depth_padded: false,
         }
+    }
+
+    #[test]
+    fn bit_depth_padded_roundtrips_and_clears_on_reanalysis() {
+        let lib = Library::open_in_memory().expect("open");
+        let (id, _) = lib.upsert_scanned(&scanned("/m/a.flac")).expect("track");
+        let mut padded = report(QualityVerdict::Pass, 8);
+        padded.bit_depth_padded = true;
+        lib.save_quality_report(id, &padded).expect("save");
+        assert_eq!(lib.track(id).expect("track").quality, Some(padded));
+
+        let clean = report(QualityVerdict::Pass, 8);
+        lib.save_quality_report(id, &clean).expect("save");
+        assert_eq!(lib.track(id).expect("track").quality, Some(clean));
     }
 
     #[test]

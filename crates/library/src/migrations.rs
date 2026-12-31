@@ -41,6 +41,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0031_play_history_decisions.sql"),
     include_str!("../migrations/0032_organization_history.sql"),
     include_str!("../migrations/0033_companion_outbox_track_id.sql"),
+    include_str!("../migrations/0034_bit_depth_padded.sql"),
 ];
 
 /// Schema version this build creates and understands.
@@ -439,5 +440,46 @@ mod tests {
         assert_eq!(lookup("op-track-dup"), Some(42));
         assert_eq!(lookup("op-bad-json"), None);
         assert_eq!(lookup("op-str-id"), None);
+    }
+
+    #[test]
+    fn migration_34_backfills_bit_depth_padded_from_reason() {
+        let mut conn = Connection::open_in_memory().expect("open");
+        apply_up_to(&mut conn, 33).expect("v33 schema");
+        conn.execute_batch(
+            "INSERT INTO tracks (id, path, file_size, modified_at, added_at, updated_at) VALUES
+                 (1, '/m/full.flac', 100, 1, 1, 1),
+                 (2, '/m/partly.flac', 100, 1, 1, 1),
+                 (3, '/m/clean.flac', 100, 1, 1, 1),
+                 (4, '/m/none.flac', 100, 1, 1, 1);
+             INSERT INTO quality_reports (track_id, verdict, reason, analyzer_version, analyzed_at) VALUES
+                 (1, 'pass', 'Full-band spectrum. The audio is 16-bit, padded with zeros to 24 bits: it sounds the same as the 16-bit original, but it isn''t a 24-bit master', 8, 10),
+                 (2, 'pass', 'Full-band spectrum. About 40% of the audio is 16-bit padded with zeros to 24 bits, in whole passages: often an edit that splices in a 16-bit source', 8, 10),
+                 (3, 'pass', 'Full-band spectrum', 8, 10),
+                 (4, 'unchecked', NULL, 8, 10);",
+        )
+        .expect("seed v33 reports");
+
+        apply(&mut conn).expect("migrate");
+
+        let padded = |id: i64| -> bool {
+            conn.query_row(
+                "SELECT bit_depth_padded FROM quality_reports WHERE track_id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .expect("query")
+        };
+        assert!(padded(1));
+        assert!(padded(2));
+        assert!(!padded(3));
+        assert!(!padded(4));
+
+        let history_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM organization_history", [], |row| {
+                row.get(0)
+            })
+            .expect("history count");
+        assert_eq!(history_count, 0);
     }
 }

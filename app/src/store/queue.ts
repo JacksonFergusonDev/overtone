@@ -177,6 +177,7 @@ function isFiltered(table: TableState): boolean {
     table.damaged ||
     table.importProblems ||
     table.gridReview ||
+    table.padded ||
     table.music !== "any"
   );
 }

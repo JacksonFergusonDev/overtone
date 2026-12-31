@@ -1,0 +1,1 @@
+- **Library** and `overtone-cli ls --padded` now filter for zero-padded high-bit-depth files, such as 16-bit audio saved in a 24-bit container.

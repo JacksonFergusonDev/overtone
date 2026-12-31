@@ -67,6 +67,7 @@ impl SpectralRecord {
             spectral_verdict: Some(judgement.verdict),
             spectral_confidence: judgement.confidence,
             model: None,
+            bit_depth_padded: false,
         };
         if let Some(opinion) = self.model.clone() {
             second_opinion::combine(&mut report, opinion, self.summary.sample_rate);

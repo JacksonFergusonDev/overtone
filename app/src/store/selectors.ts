@@ -1,5 +1,10 @@
 import { useMemo } from "react";
-import { filterTracks, needsReview, type TrackFilter } from "../lib/filter";
+import {
+  filterTracks,
+  isPadded,
+  needsReview,
+  type TrackFilter,
+} from "../lib/filter";
 import { sortTracks, type Played, type SortSpec } from "../lib/sort";
 import type { MusicSummary, Track, TrackId, Vibe, VibeId } from "../lib/types";
 import { vibeCounts, vibeWithDescendants } from "../lib/vibes";
@@ -128,6 +133,7 @@ export function tableFilter(
     damagedIds: table.damaged ? damaged : null,
     importIds: table.importProblems ? importProblems : null,
     gridReview: table.gridReview,
+    padded: table.padded,
     music:
       table.music === "any" ? null : { summaries: music, filter: table.music },
   };
@@ -158,6 +164,7 @@ export function visibleIds(key: TableKey, input: VisibleInputs): TrackId[] {
     cached.table.importProblems === table.importProblems &&
     cached.importProblems === library.importProblems &&
     cached.table.gridReview === table.gridReview &&
+    cached.table.padded === table.padded &&
     cached.table.music === table.music &&
     cached.music === library.music
   ) {
@@ -275,6 +282,17 @@ export function useGridReviewCount(): number {
     let count = 0;
     for (const track of tracks.values()) {
       if (track.key_bpm.bpm_review) count += 1;
+    }
+    return count;
+  }, [tracks]);
+}
+
+export function usePaddedCount(): number {
+  const tracks = useLibrary((s) => s.tracks);
+  return useMemo(() => {
+    let count = 0;
+    for (const track of tracks.values()) {
+      if (isPadded(track)) count += 1;
     }
     return count;
   }, [tracks]);

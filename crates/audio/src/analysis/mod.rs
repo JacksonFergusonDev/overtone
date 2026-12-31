@@ -440,6 +440,7 @@ pub fn unchecked_report(reason: impl Into<String>) -> QualityReport {
         spectral_verdict: None,
         spectral_confidence: None,
         model: None,
+        bit_depth_padded: false,
     }
 }
 
@@ -640,6 +641,7 @@ fn analyze_source(
             spectral_verdict: Some(judgement.verdict),
             spectral_confidence: judgement.confidence,
             model: None,
+            bit_depth_padded: bit_depth.is_some(),
         },
         features: judgement.features,
         spectrum_summary: summary.reduced(SPECTRUM_SUMMARY_POINTS),

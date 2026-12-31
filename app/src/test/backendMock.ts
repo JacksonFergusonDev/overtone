@@ -557,6 +557,7 @@ function createBackend(): Mocked<Backend> {
         spectral_verdict: "pass" as const,
         spectral_confidence: 0.9,
         model: null,
+        bit_depth_padded: false,
       },
       log_frequency: log,
     })),

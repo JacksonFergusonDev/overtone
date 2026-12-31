@@ -488,7 +488,7 @@ See [Apple on-device AI](decisions/apple-on-device-ai.md).
 ## Opus and bit depth checks (analyzer version 5)
 
 - [ ] Rip a few tracks you own from YouTube (or any Opus source at about 160 kbps), save them as WAV or FLAC in a scratch folder, and audit them: each should be **Suspect** with a reason saying it stops at 20.0 kHz like an Opus file. Note any that Pass, with their genre, so the 15.5 dB threshold can be revisited.
-- [ ] Open a Soul Mass Transit System track and Sammy Virji "Never Let You Go" in the inspector: the reason ends with the padding note (16-bit padded to 24 bits, or about half the audio in passages), and the verdict is unchanged. Decide whether you'd also want a Library filter for padded files.
+- [ ] Open a Soul Mass Transit System track and Sammy Virji "Never Let You Go" in the inspector: the reason ends with the padding note (16-bit padded to 24 bits, or about half the audio in passages), and the verdict is unchanged. Verify the **Padded** filter chip in the Library (and `overtone-cli ls --padded`) lists both tracks and excludes genuine 24-bit and 16-bit files.
 
 ## Detector benchmark (analyzer version 8)
 

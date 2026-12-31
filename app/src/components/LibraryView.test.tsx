@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { playingTrackId, usePlayer } from "../store/player";
 import { useToasts } from "../store/toasts";
 import { backend, resetBackend } from "../test/backendMock";
-import { TRACKS } from "../test/fixtures";
+import { quality, TRACKS } from "../test/fixtures";
 import { renderApp, resetStores } from "../test/render";
 
 vi.mock("../lib/backend", () => import("../test/backendMock"));
@@ -73,6 +73,34 @@ describe("Library view", () => {
     expect(titles()).toEqual(["Bravo"]);
     await user.click(chip);
     expect(titles()).toHaveLength(5);
+  });
+
+  it("filters to zero-padded bit-depth tracks with the Padded chip", async () => {
+    backend.listTracks.mockResolvedValue(
+      TRACKS.map((track) =>
+        track.tags.title === "Alpha"
+          ? {
+              ...track,
+              quality: quality({ verdict: "pass", bit_depth_padded: true }),
+            }
+          : track,
+      ),
+    );
+    const { user } = await renderApp();
+    const chip = screen.getByRole("button", { name: /^Padded/ });
+    expect(chip).toHaveTextContent("1");
+    await user.click(chip);
+    expect(chip).toHaveAttribute("aria-pressed", "true");
+    expect(titles()).toEqual(["Alpha"]);
+    await user.click(chip);
+    expect(titles()).toHaveLength(5);
+  });
+
+  it("hides the Padded chip when no tracks are padded", async () => {
+    await renderApp();
+    expect(
+      screen.queryByRole("button", { name: /^Padded/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("moves and extends the selection with the keyboard", async () => {
@@ -155,6 +183,34 @@ describe("Library view", () => {
     expect(titles()).toEqual(["Bravo"]);
     await user.click(chip);
     expect(titles()).toHaveLength(5);
+  });
+
+  it("filters to zero-padded bit-depth tracks with the Padded chip", async () => {
+    backend.listTracks.mockResolvedValue(
+      TRACKS.map((track) =>
+        track.tags.title === "Alpha"
+          ? {
+              ...track,
+              quality: quality({ verdict: "pass", bit_depth_padded: true }),
+            }
+          : track,
+      ),
+    );
+    const { user } = await renderApp();
+    const chip = screen.getByRole("button", { name: /^Padded/ });
+    expect(chip).toHaveTextContent("1");
+    await user.click(chip);
+    expect(chip).toHaveAttribute("aria-pressed", "true");
+    expect(titles()).toEqual(["Alpha"]);
+    await user.click(chip);
+    expect(titles()).toHaveLength(5);
+  });
+
+  it("hides the Padded chip when no tracks are padded", async () => {
+    await renderApp();
+    expect(
+      screen.queryByRole("button", { name: /^Padded/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("hides the Damaged chip when no check found errors", async () => {

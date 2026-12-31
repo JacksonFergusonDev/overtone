@@ -67,6 +67,7 @@ fn seed_library(dir: &TempDir, name: &str) -> (Library, Vec<TrackId>) {
         spectral_verdict: None,
         spectral_confidence: None,
         model: None,
+        bit_depth_padded: false,
     };
     for &id in &ids[..2] {
         lib.save_quality_report(id, &report)
