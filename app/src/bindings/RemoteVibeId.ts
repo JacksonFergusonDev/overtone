@@ -3,6 +3,6 @@
 /**
  * A host's own ID for one of its Vibes, which a rename there does not change.
  *
- * Never interchangeable with a local [`VibeId`](crate::VibeId).
+ * Never interchangeable with a local `VibeId`.
  */
 export type RemoteVibeId = number;

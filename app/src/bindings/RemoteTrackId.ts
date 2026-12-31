@@ -3,7 +3,7 @@
 /**
  * A host's own ID for one of its tracks, as a phone or mirror knows it.
  *
- * The same track has a different [`TrackId`](crate::TrackId) in every
+ * The same track has a different `TrackId` in every
  * library, so the two are never interchangeable.
  */
 export type RemoteTrackId = number;

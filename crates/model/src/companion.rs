@@ -7,7 +7,7 @@ use ts_rs::TS;
 
 /// A host's own ID for one of its tracks, as a phone or mirror knows it.
 ///
-/// The same track has a different [`TrackId`](crate::TrackId) in every
+/// The same track has a different `TrackId` in every
 /// library, so the two are never interchangeable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, TS, Deserialize)]
 #[ts(export)]
@@ -22,7 +22,7 @@ impl fmt::Display for RemoteTrackId {
 
 /// A host's own ID for one of its Vibes, which a rename there does not change.
 ///
-/// Never interchangeable with a local [`VibeId`](crate::VibeId).
+/// Never interchangeable with a local `VibeId`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, TS, Deserialize)]
 #[ts(export)]
 #[serde(transparent)]
