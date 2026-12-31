@@ -40,7 +40,7 @@ fn write_track(path: &Path, seed: u64) {
 fn slow_ffmpeg(dir: &Path) -> std::path::PathBuf {
     let path = dir.join("ffmpeg");
     let script = format!(
-        "#!/bin/sh\ncase \"$*\" in *-version*) echo 'ffmpeg version 7.1'; exit 0;; esac\n\
+        "#!/bin/sh\ncase \"$*\" in *-version*) echo 'ffmpeg version 9.1'; exit 0;; esac\n\
          echo started >> '{log}'\nsleep {secs}\nfor out; do :; done\necho aac > \"$out\"\n",
         log = dir.join("encodes").display(),
         secs = ENCODE.as_secs(),
