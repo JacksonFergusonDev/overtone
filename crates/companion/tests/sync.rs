@@ -5,6 +5,7 @@
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use overtone_companion::server::{CompanionServerHandle, start_server};
 use overtone_companion::token::{MAX_PAIRING_ATTEMPTS, now_millis};
@@ -14,11 +15,11 @@ use overtone_companion::{
 };
 use overtone_library::{CompanionAudioQuality, CompanionHost, Library, ScannedTrack};
 use overtone_model::{
-    AudioFormat, AudioProperties, EmbeddedKeyBpm, KeyBpmSource, MetadataField, QualityReport,
-    QualityVerdict, ReviewStatus, TrackId, TrackTags, Vibe, VibePath,
+    AudioFormat, AudioProperties, EmbeddedKeyBpm, HostId, KeyBpmSource, MetadataField, OpId,
+    QualityReport, QualityVerdict, RemoteTrackId, ReviewStatus, TrackId, TrackTags, Vibe, VibePath,
 };
 
-const HOST: &str = "mac";
+static HOST: LazyLock<HostId> = LazyLock::new(|| HostId::new("mac"));
 const MEGABYTE: usize = 1024 * 1024;
 
 struct Pair {
@@ -38,7 +39,7 @@ impl Pair {
         let server = runtime
             .block_on(start_server(CompanionServerConfig {
                 library_path: dir.path().join("desktop.sqlite"),
-                host_id: HOST.to_string(),
+                host_id: HOST.clone(),
                 host_name: "Mac".to_string(),
                 transcode_cache_dir: dir.path().join("transcodes"),
                 transcode_cache_limit_bytes: 1 << 30,
@@ -53,7 +54,7 @@ impl Pair {
             .expect("pair")
             .token;
         phone
-            .upsert_companion_host(HOST, "Mac", &url, &token)
+            .upsert_companion_host(&HOST, "Mac", &url, &token)
             .expect("host");
         Self {
             dir,
@@ -84,7 +85,7 @@ impl Pair {
 
     fn host(&self) -> CompanionHost {
         self.phone
-            .companion_host(HOST)
+            .companion_host(&HOST)
             .expect("query")
             .expect("host")
     }
@@ -100,7 +101,7 @@ impl Pair {
 
     fn phone_id(&self, desktop: TrackId) -> TrackId {
         self.phone
-            .companion_track_by_remote_id(HOST, desktop.0)
+            .companion_track_by_remote_id(&HOST, RemoteTrackId(desktop.0))
             .expect("query")
             .expect("mapped")
             .track_id
@@ -112,20 +113,20 @@ impl Pair {
     }
 
     fn queue(&self, op: &CompanionOp) {
-        let id = format!("op-{}", uuid::Uuid::new_v4());
+        let id = OpId::new(format!("op-{}", uuid::Uuid::new_v4()));
         let payload = serde_json::to_string(op).expect("json");
         self.phone
-            .enqueue_companion_op(&id, HOST, op.kind_str(), op.remote_track_id(), &payload)
+            .enqueue_companion_op(&id, &HOST, op.kind_str(), op.remote_track_id(), &payload)
             .expect("queue");
     }
 
     fn queue_at(&self, op: &CompanionOp, created_at: i64) {
-        let id = format!("op-{}", uuid::Uuid::new_v4());
+        let id = OpId::new(format!("op-{}", uuid::Uuid::new_v4()));
         let payload = serde_json::to_string(op).expect("json");
         self.phone
             .enqueue_companion_op_at(
                 &id,
-                HOST,
+                &HOST,
                 op.kind_str(),
                 op.remote_track_id(),
                 &payload,
@@ -135,12 +136,12 @@ impl Pair {
     }
 
     fn pending(&self) -> u64 {
-        self.phone.companion_outbox_count(HOST).expect("count")
+        self.phone.companion_outbox_count(&HOST).expect("count")
     }
 
     fn limit_cache_to_mb(&self, limit: u64) {
         self.phone
-            .update_companion_host_prefs(HOST, CompanionAudioQuality::Original, limit)
+            .update_companion_host_prefs(&HOST, CompanionAudioQuality::Original, limit)
             .expect("prefs");
     }
 }
@@ -187,7 +188,7 @@ fn names(library: &Library) -> Vec<String> {
 
 fn pins(library: &Library) -> Vec<String> {
     library
-        .list_pinned_companion_vibes(HOST)
+        .list_pinned_companion_vibes(&HOST)
         .expect("pins")
         .into_iter()
         .map(|p| p.vibe_slug)
@@ -206,11 +207,11 @@ fn guessing_pairing_codes_withdraws_the_code() {
     assert!(matches!(late, Err(CompanionError::InvalidPairingCode)));
 }
 
-fn pair_request(code: &str, host_id: &str) -> PairRequest {
+fn pair_request(code: &str, host_id: &HostId) -> PairRequest {
     PairRequest {
         code: code.to_string(),
         device_name: "Phone".to_string(),
-        host_id: Some(host_id.to_string()),
+        host_id: Some(host_id.clone()),
         previous_token: None,
     }
 }
@@ -222,11 +223,11 @@ fn pairing_moves_on_from_an_address_that_does_not_answer() {
     // Port 9 refuses the connection, like a LAN address away from home.
     let urls = ["http://127.0.0.1:9".to_string(), pair.url()];
     let (url, response) =
-        CompanionClient::pair_at_any(&urls, &pair_request(&code, HOST)).expect("pair");
+        CompanionClient::pair_at_any(&urls, &pair_request(&code, &HOST)).expect("pair");
     assert_eq!(url, pair.url());
-    assert_eq!(response.host_id, HOST);
+    assert_eq!(response.host_id, *HOST);
 
-    let wrong = CompanionClient::pair_at_any(&urls, &pair_request("not-it", HOST));
+    let wrong = CompanionClient::pair_at_any(&urls, &pair_request("not-it", &HOST));
     assert!(matches!(wrong, Err(CompanionError::InvalidPairingCode)));
 }
 
@@ -235,15 +236,17 @@ fn another_desktop_refuses_without_using_up_its_code() {
     let pair = Pair::new();
     let code = pair.server.create_pairing().expect("pairing").code;
     let urls = [pair.url()];
-    let refused = CompanionClient::pair_at_any(&urls, &pair_request(&code, "another-mac"));
+    let refused =
+        CompanionClient::pair_at_any(&urls, &pair_request(&code, &HostId::new("another-mac")));
     assert!(matches!(refused, Err(CompanionError::OtherDesktop(_))));
     // The desktop refuses too, for a client that doesn't ask first.
-    let refused = CompanionClient::pair_with(&urls[0], &pair_request(&code, "another-mac"));
+    let refused =
+        CompanionClient::pair_with(&urls[0], &pair_request(&code, &HostId::new("another-mac")));
     assert!(matches!(
         refused,
         Err(CompanionError::HttpStatus { status: 409, .. })
     ));
-    CompanionClient::pair_at_any(&urls, &pair_request(&code, HOST)).expect("code still works");
+    CompanionClient::pair_at_any(&urls, &pair_request(&code, &HOST)).expect("code still works");
 }
 
 /// A web server that answers every request with a 404, like a router at the
@@ -285,7 +288,7 @@ fn a_stranger_at_the_first_address_gets_no_secrets_and_does_not_hide_the_answer(
     let code = pair.server.create_pairing().expect("pairing").code;
     let (url, received) = stranger();
     let urls = [url, pair.url()];
-    let mut request = pair_request("not-it", HOST);
+    let mut request = pair_request("not-it", &HOST);
     request.previous_token = Some("earlier-token".to_string());
 
     let wrong = CompanionClient::pair_at_any(&urls, &request);
@@ -320,10 +323,10 @@ fn a_wrong_code_costs_one_guess_however_many_addresses_there_are() {
     let code = pair.server.create_pairing().expect("pairing").code;
     let urls = [pair.url(), pair.url()];
     for _ in 1..MAX_PAIRING_ATTEMPTS {
-        let wrong = CompanionClient::pair_at_any(&urls, &pair_request("not-it", HOST));
+        let wrong = CompanionClient::pair_at_any(&urls, &pair_request("not-it", &HOST));
         assert!(matches!(wrong, Err(CompanionError::InvalidPairingCode)));
     }
-    CompanionClient::pair_at_any(&urls, &pair_request(&code, HOST)).expect("one guess is left");
+    CompanionClient::pair_at_any(&urls, &pair_request(&code, &HOST)).expect("one guess is left");
 }
 
 #[test]
@@ -331,11 +334,11 @@ fn pairing_again_replaces_the_phone_on_the_desktop() {
     let pair = Pair::new();
     let previous = pair
         .phone
-        .companion_host(HOST)
+        .companion_host(&HOST)
         .expect("host")
         .expect("paired");
     let code = pair.server.create_pairing().expect("pairing").code;
-    let mut request = pair_request(&code, HOST);
+    let mut request = pair_request(&code, &HOST);
     request.device_name = "Renamed".to_string();
     request.previous_token = Some(previous.token);
     CompanionClient::pair_at_any(&[pair.url()], &request).expect("pair");
@@ -545,7 +548,7 @@ fn audio_replaced_while_it_downloads_is_downloaded_again() {
         if index == 0 {
             Library::open(&database)
                 .expect("phone")
-                .upsert_companion_track(local, HOST, track.0, Some("new"))
+                .upsert_companion_track(local, &HOST, RemoteTrackId(track.0), Some("new"))
                 .expect("sync");
         }
     });
@@ -628,7 +631,7 @@ fn a_new_download_survives_pins_that_fill_the_cache() {
         .assign_vibe(&[pinned], vibe.id)
         .expect("assign");
     pair.sync();
-    pair.phone.pin_companion_vibe(HOST, "peak").expect("pin");
+    pair.phone.pin_companion_vibe(&HOST, "peak").expect("pin");
     pair.limit_cache_to_mb(1);
 
     let pinned = pair.download(pair.phone_id(pinned));
@@ -647,7 +650,7 @@ fn pinned_audio_deleted_from_disk_is_downloaded_again() {
     let vibe = pair.desktop.create_vibe(&path("Peak")).expect("vibe");
     pair.desktop.assign_vibe(&[track], vibe.id).expect("assign");
     pair.sync();
-    pair.phone.pin_companion_vibe(HOST, "peak").expect("pin");
+    pair.phone.pin_companion_vibe(&HOST, "peak").expect("pin");
     let local = pair.phone_id(track);
     let to_download =
         |pair: &Pair| pinned_tracks_to_download(&pair.phone, &pair.host()).expect("pending");
@@ -670,9 +673,9 @@ fn desktop_vibe_renames_and_deletes_reach_the_phone() {
     pair.desktop.assign_vibe(&[track], deep.id).expect("assign");
     pair.sync();
     pair.phone
-        .pin_companion_vibe(HOST, "dubs/deep")
+        .pin_companion_vibe(&HOST, "dubs/deep")
         .expect("pin");
-    pair.phone.pin_companion_vibe(HOST, "gone").expect("pin");
+    pair.phone.pin_companion_vibe(&HOST, "gone").expect("pin");
     // A track in a folder on the phone uses one of the desktop's Vibes.
     let (local_file, _) = pair
         .phone
@@ -713,7 +716,7 @@ fn vibes_that_trade_or_reuse_names_end_up_like_the_desktop() {
     let b = pair.desktop.create_vibe(&path("B")).expect("vibe");
     pair.desktop.assign_vibe(&[track], a.id).expect("assign");
     pair.sync();
-    pair.phone.pin_companion_vibe(HOST, "a").expect("pin");
+    pair.phone.pin_companion_vibe(&HOST, "a").expect("pin");
 
     // B goes and A takes its name.
     pair.desktop.delete_vibe(b.id).expect("delete");
@@ -795,7 +798,7 @@ fn the_newer_edit_wins() {
             .expect("edit");
         pair.queue_at(
             &CompanionOp::SetFieldOverride {
-                remote_track_id: track.0,
+                remote_track_id: RemoteTrackId(track.0),
                 field: MetadataField::Label,
                 value: Some(value.to_string()),
             },
@@ -814,7 +817,7 @@ fn the_newer_edit_wins() {
     edit_on_phone_at(&pair, "older", now - 60_000);
     pair.queue_at(
         &CompanionOp::SetReview {
-            remote_track_id: track.0,
+            remote_track_id: RemoteTrackId(track.0),
             review: ReviewStatus::ReplaceWanted,
         },
         now - 60_000,
@@ -837,7 +840,7 @@ fn the_newer_edit_wins() {
         .set_user_field(local, MetadataField::Label, Some("newest"))
         .expect("edit");
     pair.queue(&CompanionOp::SetFieldOverride {
-        remote_track_id: track.0,
+        remote_track_id: RemoteTrackId(track.0),
         field: MetadataField::Label,
         value: Some("newest".to_string()),
     });
@@ -854,7 +857,7 @@ fn a_rejected_edit_is_undone_on_the_phone() {
     let vibe = pair.phone.create_vibe(&path("Nowhere")).expect("vibe");
     pair.phone.assign_vibe(&[local], vibe.id).expect("assign");
     pair.queue(&CompanionOp::VibeAssign {
-        remote_track_id: track.0,
+        remote_track_id: RemoteTrackId(track.0),
         vibe_slug: "nowhere".to_string(),
         vibe_id: None,
     });
@@ -870,13 +873,13 @@ fn pairing_again_keeps_preferences_pins_and_queued_edits() {
     pair.sync();
     pair.limit_cache_to_mb(8192);
     pair.phone.create_vibe(&path("Peak")).expect("vibe");
-    pair.phone.pin_companion_vibe(HOST, "peak").expect("pin");
+    pair.phone.pin_companion_vibe(&HOST, "peak").expect("pin");
     pair.queue(&CompanionOp::VibeCreate {
         path: "Peak".to_string(),
     });
     let host = pair
         .phone
-        .upsert_companion_host(HOST, "Mac", "http://10.0.0.2:4242", "new-token")
+        .upsert_companion_host(&HOST, "Mac", "http://10.0.0.2:4242", "new-token")
         .expect("pair again");
     assert_eq!(host.cache_limit_mb, 8192);
     assert_eq!(host.last_rev, 0, "the next sync asks for everything");
@@ -920,7 +923,7 @@ fn hi_res_files_transcode_to_compact_aac() {
     let (track, _) = pair.desktop.upsert_scanned(&track).expect("scan");
     pair.sync();
     pair.phone
-        .update_companion_host_prefs(HOST, CompanionAudioQuality::Aac256, 4096)
+        .update_companion_host_prefs(&HOST, CompanionAudioQuality::Aac256, 4096)
         .expect("prefs");
     let audio = std::fs::read(pair.download(pair.phone_id(track))).expect("read");
     assert_eq!(&audio[4..8], b"ftyp", "an MP4 file");
@@ -946,7 +949,7 @@ fn hi_res_files_transcode_to_compact_opus() {
     let (track, _) = pair.desktop.upsert_scanned(&track).expect("scan");
     pair.sync();
     pair.phone
-        .update_companion_host_prefs(HOST, CompanionAudioQuality::Opus160, 4096)
+        .update_companion_host_prefs(&HOST, CompanionAudioQuality::Opus160, 4096)
         .expect("prefs");
     let cached_path = pair.download(pair.phone_id(track));
     assert_eq!(
@@ -977,7 +980,7 @@ fn a_half_written_file_is_not_transcoded_in_place_of_the_whole_one() {
     let (track, _) = pair.desktop.upsert_scanned(&track).expect("scan");
     pair.sync();
     pair.phone
-        .update_companion_host_prefs(HOST, CompanionAudioQuality::Aac256, 4096)
+        .update_companion_host_prefs(&HOST, CompanionAudioQuality::Aac256, 4096)
         .expect("prefs");
     let local = pair.phone_id(track);
     let get =
@@ -1025,7 +1028,7 @@ fn a_file_changed_since_the_scan_is_not_kept_under_the_scanned_hash() {
         .expect("mtime");
     pair.sync();
     pair.phone
-        .update_companion_host_prefs(HOST, CompanionAudioQuality::Aac256, 4096)
+        .update_companion_host_prefs(&HOST, CompanionAudioQuality::Aac256, 4096)
         .expect("prefs");
     pair.download(pair.phone_id(track));
     let kept: Vec<String> = std::fs::read_dir(pair.dir.path().join("transcodes"))
@@ -1186,7 +1189,7 @@ fn a_desktop_from_before_opus_sends_aac_instead() {
         asked
     });
     pair.phone
-        .update_companion_host_prefs(HOST, CompanionAudioQuality::Opus160, 4096)
+        .update_companion_host_prefs(&HOST, CompanionAudioQuality::Opus160, 4096)
         .expect("prefs");
     let mut host = pair.host();
     host.base_url = url;
@@ -1231,7 +1234,7 @@ fn a_turned_down_edit_is_kept_with_the_reason() {
     let vibe = pair.phone.create_vibe(&path("Nowhere")).expect("vibe");
     pair.phone.assign_vibe(&[local], vibe.id).expect("assign");
     pair.queue(&CompanionOp::VibeAssign {
-        remote_track_id: track.0,
+        remote_track_id: RemoteTrackId(track.0),
         vibe_slug: "nowhere".to_string(),
         vibe_id: None,
     });
@@ -1273,7 +1276,7 @@ fn a_catalog_import_does_not_undo_an_edit_that_is_still_queued() {
     // The user edits on the phone between the push and the import of a sync.
     pair.phone.assign_vibe(&[local], dubs).expect("assign");
     pair.queue(&CompanionOp::VibeAssign {
-        remote_track_id: track.0,
+        remote_track_id: RemoteTrackId(track.0),
         vibe_slug: "dubs".to_string(),
         vibe_id: None,
     });
@@ -1281,7 +1284,7 @@ fn a_catalog_import_does_not_undo_an_edit_that_is_still_queued() {
         .set_user_field(local, MetadataField::Label, Some("Mine"))
         .expect("label");
     pair.queue(&CompanionOp::SetFieldOverride {
-        remote_track_id: track.0,
+        remote_track_id: RemoteTrackId(track.0),
         field: MetadataField::Label,
         value: Some("Mine".to_string()),
     });
@@ -1289,7 +1292,7 @@ fn a_catalog_import_does_not_undo_an_edit_that_is_still_queued() {
         .set_review(local, ReviewStatus::VerifiedOk)
         .expect("review");
     pair.queue(&CompanionOp::SetReview {
-        remote_track_id: track.0,
+        remote_track_id: RemoteTrackId(track.0),
         review: ReviewStatus::VerifiedOk,
     });
 
@@ -1297,8 +1300,8 @@ fn a_catalog_import_does_not_undo_an_edit_that_is_still_queued() {
     pair.desktop
         .create_vibe(&path("Rollers"))
         .expect("bump the revision");
-    let catalog = overtone_companion::export_catalog(&pair.desktop, HOST, 0).expect("catalog");
-    overtone_companion::import_catalog(&mut pair.phone, HOST, &catalog).expect("import");
+    let catalog = overtone_companion::export_catalog(&pair.desktop, &HOST, 0).expect("catalog");
+    overtone_companion::import_catalog(&mut pair.phone, &HOST, &catalog).expect("import");
     let on_phone = pair.phone.track(local).expect("track");
     assert_eq!(on_phone.vibes, [dubs], "the assignment is still there");
     assert_eq!(
@@ -1340,7 +1343,7 @@ fn an_edit_made_while_a_catalog_is_being_imported_is_not_undone() {
     // Stands in for the user, who edits the second track while the import is
     // at the first.
     let payload = serde_json::to_string(&CompanionOp::SetFieldOverride {
-        remote_track_id: second.0,
+        remote_track_id: RemoteTrackId(second.0),
         field: MetadataField::Label,
         value: Some("Mine".to_string()),
     })
@@ -1354,16 +1357,17 @@ fn an_edit_made_while_a_catalog_is_being_imported_is_not_undone() {
              INSERT INTO track_field_overrides (track_id, field, value, source, set_at)
              VALUES ({local}, 'label', 'Mine', 'user', 1);
              INSERT INTO companion_outbox (op_id, host_id, kind, remote_track_id, payload, created_at)
-             VALUES ('mid-import', '{HOST}', 'set_field_override', {second}, '{payload}', 1);
+             VALUES ('mid-import', '{host}', 'set_field_override', {second}, '{payload}', 1);
          END;",
+        host = *HOST,
         first = first.0,
         second = second.0,
         local = local.0,
     ))
     .expect("trigger");
 
-    let catalog = overtone_companion::export_catalog(&pair.desktop, HOST, 0).expect("catalog");
-    overtone_companion::import_catalog(&mut pair.phone, HOST, &catalog).expect("import");
+    let catalog = overtone_companion::export_catalog(&pair.desktop, &HOST, 0).expect("catalog");
+    overtone_companion::import_catalog(&mut pair.phone, &HOST, &catalog).expect("import");
     assert_eq!(pair.pending(), 1, "the edit was made");
     let label = pair
         .phone
@@ -1378,7 +1382,7 @@ fn an_edit_made_while_a_catalog_is_being_imported_is_not_undone() {
 /// edit is queued when the import reaches `during`'s row, once.
 fn queue_a_no_op_edit_during_the_next_import(pair: &Pair, track: TrackId, during: TrackId) {
     let payload = serde_json::to_string(&CompanionOp::ClearFieldOverride {
-        remote_track_id: track.0,
+        remote_track_id: RemoteTrackId(track.0),
         field: MetadataField::Label,
     })
     .expect("json");
@@ -1388,8 +1392,9 @@ fn queue_a_no_op_edit_during_the_next_import(pair: &Pair, track: TrackId, during
          WHEN NEW.remote_track_id = {during}
          BEGIN
              INSERT INTO companion_outbox (op_id, host_id, kind, remote_track_id, payload, created_at)
-             VALUES ('mid-import', '{HOST}', 'clear_field_override', {track}, '{payload}', 1);
+             VALUES ('mid-import', '{host}', 'clear_field_override', {track}, '{payload}', 1);
          END;",
+        host = *HOST,
         during = during.0,
         track = track.0,
     ))
@@ -1438,7 +1443,7 @@ fn a_refused_edit_is_undone_even_if_the_catalog_cannot_be_fetched_after_it() {
     let vibe = pair.phone.create_vibe(&path("Nowhere")).expect("vibe");
     pair.phone.assign_vibe(&[local], vibe.id).expect("assign");
     pair.queue(&CompanionOp::VibeAssign {
-        remote_track_id: track.0,
+        remote_track_id: RemoteTrackId(track.0),
         vibe_slug: "nowhere".to_string(),
         vibe_id: None,
     });
@@ -1451,7 +1456,7 @@ fn a_refused_edit_is_undone_even_if_the_catalog_cannot_be_fetched_after_it() {
         .runtime
         .block_on(start_server(CompanionServerConfig {
             library_path: pair.dir.path().join("desktop.sqlite"),
-            host_id: HOST.to_string(),
+            host_id: HOST.clone(),
             host_name: "Mac".to_string(),
             transcode_cache_dir: pair.dir.path().join("transcodes"),
             transcode_cache_limit_bytes: 1 << 30,
@@ -1461,7 +1466,7 @@ fn a_refused_edit_is_undone_even_if_the_catalog_cannot_be_fetched_after_it() {
         }))
         .expect("server");
     pair.phone
-        .update_companion_host_address(HOST, &format!("http://127.0.0.1:{}", fresh.port()))
+        .update_companion_host_address(&HOST, &format!("http://127.0.0.1:{}", fresh.port()))
         .expect("address");
     let host_db = rusqlite::Connection::open(pair.dir.path().join("desktop.sqlite")).expect("open");
     host_db
@@ -1492,7 +1497,7 @@ fn a_client_of_another_epoch_is_never_told_nothing_changed() {
     let host = pair.host();
     let epoch = pair
         .phone
-        .companion_host_epoch(HOST)
+        .companion_host_epoch(&HOST)
         .expect("epoch")
         .expect("synced");
     let client = CompanionClient::new(pair.url(), &host.token);

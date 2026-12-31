@@ -6,7 +6,8 @@ use std::path::Path;
 
 use overtone_library::{CompanionTrack, Library, LibraryError, ScannedTrack};
 use overtone_model::{
-    EmbeddedKeyBpm, FieldSource, MetadataField, TrackId, UnixMillis, VibeId, VibePath,
+    DeviceId, EmbeddedKeyBpm, FieldSource, HostId, MetadataField, RemoteTrackId, RemoteVibeId,
+    TrackId, UnixMillis, VibeId, VibePath,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -32,9 +33,38 @@ pub struct SyncImportStats {
 /// Builds the synthetic `tracks.path` used for companion tracks on mobile.
 /// Including the file name as the final segment ensures filename-based UI
 /// fallbacks display the track's real file name.
-pub fn companion_track_path(host_id: &str, remote_track_id: i64, file_name: &str) -> String {
+pub fn companion_track_path(
+    host_id: &HostId,
+    remote_track_id: RemoteTrackId,
+    file_name: &str,
+) -> String {
     let clean_name = file_name.replace(['/', '\\'], "_");
     format!("companion://{host_id}/{remote_track_id}/{clean_name}")
+}
+
+/// The ID this host gives other devices for its own track `id`.
+///
+/// Only valid on the host itself: the same number means nothing on a phone or
+/// mirror, which keeps its own [`TrackId`] for the track.
+pub(crate) const fn issued_track_id(id: TrackId) -> RemoteTrackId {
+    RemoteTrackId(id.0)
+}
+
+/// The track of this library that `id` names, for an ID another device sent
+/// back. Undoes [`issued_track_id`], so it is only valid on the host that
+/// issued the ID.
+pub(crate) const fn own_track_id(id: RemoteTrackId) -> TrackId {
+    TrackId(id.0)
+}
+
+/// [`issued_track_id`] for a Vibe, and only valid on the host in the same way.
+const fn issued_vibe_id(id: VibeId) -> RemoteVibeId {
+    RemoteVibeId(id.0)
+}
+
+/// [`own_track_id`] for a Vibe: only valid on the host that issued the ID.
+const fn own_vibe_id(id: RemoteVibeId) -> VibeId {
+    VibeId(id.0)
 }
 
 /// Exports the desktop library catalog for companion clients.
@@ -43,7 +73,7 @@ pub fn companion_track_path(host_id: &str, remote_track_id: i64, file_name: &str
 /// an `unchanged: true` response with empty lists.
 pub fn export_catalog(
     lib: &Library,
-    host_id: &str,
+    host_id: &HostId,
     since_rev: u64,
 ) -> Result<CatalogResponse, CompanionError> {
     // Created before the snapshot: the first call writes a setting, which a
@@ -58,7 +88,7 @@ pub fn export_catalog(
 
 fn export_catalog_snapshot(
     lib: &Library,
-    host_id: &str,
+    host_id: &HostId,
     since_rev: u64,
 ) -> Result<CatalogResponse, CompanionError> {
     let server = lib.companion_server();
@@ -67,7 +97,7 @@ fn export_catalog_snapshot(
     if since_rev > 0 && since_rev == server_rev {
         return Ok(CatalogResponse {
             protocol_version: PROTOCOL_VERSION,
-            host_id: host_id.to_string(),
+            host_id: host_id.clone(),
             server_rev,
             catalog_epoch,
             unchanged: true,
@@ -83,7 +113,7 @@ fn export_catalog_snapshot(
     let catalog_vibes = vibes
         .into_iter()
         .map(|v| CatalogVibe {
-            remote_vibe_id: v.id.0,
+            remote_vibe_id: issued_vibe_id(v.id),
             slug: v.path.slug(),
             path: v.path.to_string(),
             created_at: v.created_at,
@@ -117,7 +147,7 @@ fn export_catalog_snapshot(
             .collect();
 
         catalog_tracks.push(CatalogTrack {
-            remote_track_id: track.id.0,
+            remote_track_id: issued_track_id(track.id),
             file_name,
             file_size: track.file_size,
             modified_at: track.modified_at,
@@ -139,7 +169,7 @@ fn export_catalog_snapshot(
 
     Ok(CatalogResponse {
         protocol_version: PROTOCOL_VERSION,
-        host_id: host_id.to_string(),
+        host_id: host_id.clone(),
         server_rev,
         catalog_epoch,
         unchanged: false,
@@ -151,7 +181,7 @@ fn export_catalog_snapshot(
 /// Imports a desktop [`CatalogResponse`] into the mobile SQLite library.
 pub fn import_catalog(
     lib: &mut Library,
-    host_id: &str,
+    host_id: &HostId,
     catalog: &CatalogResponse,
 ) -> Result<SyncImportStats, CompanionError> {
     if catalog.unchanged {
@@ -393,12 +423,12 @@ fn take_host_edits(
 /// Vibe of its own instead.
 fn reconcile_vibes(
     lib: &Library,
-    host_id: &str,
+    host_id: &HostId,
     remote: &[CatalogVibe],
 ) -> Result<HashMap<String, VibeId>, CompanionError> {
     let client = lib.companion_client();
     let known = client.companion_vibe_map(host_id)?;
-    let remote: Vec<(i64, VibePath)> = remote
+    let remote: Vec<(RemoteVibeId, VibePath)> = remote
         .iter()
         .filter_map(|v| Some((v.remote_vibe_id, VibePath::parse(&v.path).ok()?)))
         .collect();
@@ -415,7 +445,7 @@ fn reconcile_vibes(
         }
     }
 
-    let remote_ids: HashSet<i64> = remote.iter().map(|(id, _)| *id).collect();
+    let remote_ids: HashSet<RemoteVibeId> = remote.iter().map(|(id, _)| *id).collect();
     for (remote_id, &id) in &known {
         if remote_ids.contains(remote_id) {
             continue;
@@ -475,7 +505,7 @@ fn find_vibe(lib: &Library, id: VibeId) -> Result<Option<overtone_model::Vibe>, 
 
 /// Whether nothing but `host_id` uses the Vibe, so it can go when that host no
 /// longer has it.
-fn only_this_hosts(lib: &Library, id: VibeId, host_id: &str) -> Result<bool, LibraryError> {
+fn only_this_hosts(lib: &Library, id: VibeId, host_id: &HostId) -> Result<bool, LibraryError> {
     let client = lib.companion_client();
     Ok(!client.vibe_is_on_another_host(id, host_id)?
         && !client.vibe_has_tracks_outside_host(id, host_id)?)
@@ -486,7 +516,7 @@ fn rename_for_host(
     lib: &Library,
     id: VibeId,
     path: &VibePath,
-    host_id: &str,
+    host_id: &HostId,
 ) -> Result<bool, LibraryError> {
     let shared = lib
         .companion_client()
@@ -555,7 +585,7 @@ pub(crate) fn drop_cached_audio(lib: &Library, track: &CompanionTrack) -> Result
 /// queue and tries again.
 pub fn apply_ops(
     lib: &mut Library,
-    device_id: &str,
+    device_id: &DeviceId,
     batch: &OpsBatchRequest,
 ) -> Result<OpsBatchResponse, CompanionError> {
     let received_at = now_millis();
@@ -640,16 +670,20 @@ fn find_vibe_by_slug(lib: &Library, slug: &str) -> Result<Option<VibeId>, Librar
 /// Vibe was deleted, even if another Vibe has taken its name.
 fn find_vibe_for_op(
     lib: &Library,
-    vibe_id: Option<i64>,
+    vibe_id: Option<RemoteVibeId>,
     slug: &str,
 ) -> Result<Option<VibeId>, LibraryError> {
     match vibe_id {
-        Some(id) => Ok(find_vibe(lib, VibeId(id))?.map(|v| v.id)),
+        Some(id) => Ok(find_vibe(lib, own_vibe_id(id))?.map(|v| v.id)),
         None => find_vibe_by_slug(lib, slug),
     }
 }
 
-fn require_vibe(lib: &Library, vibe_id: Option<i64>, slug: &str) -> Result<VibeId, OpError> {
+fn require_vibe(
+    lib: &Library,
+    vibe_id: Option<RemoteVibeId>,
+    slug: &str,
+) -> Result<VibeId, OpError> {
     find_vibe_for_op(lib, vibe_id, slug)?.ok_or_else(|| {
         OpError::Rejected(if vibe_id.is_some() {
             format!("vibe '{slug}' was deleted")
@@ -673,7 +707,7 @@ fn require_vibe(lib: &Library, vibe_id: Option<i64>, slug: &str) -> Result<VibeI
 /// they can see was lost.
 fn apply_if_last(
     lib: &Library,
-    device_id: &str,
+    device_id: &DeviceId,
     (track, what): (TrackId, &str),
     edited_at: UnixMillis,
     latest: Option<UnixMillis>,
@@ -683,7 +717,7 @@ fn apply_if_last(
     let at = match latest {
         Some(latest) if latest > edited_at => {
             let author = lib.companion_edit_author(track, what)?;
-            if author != Some((device_id.to_owned(), latest)) {
+            if author != Some((device_id.clone(), latest)) {
                 if is_so_already()? {
                     return Ok(());
                 }
@@ -702,14 +736,14 @@ fn apply_if_last(
 
 fn apply_single_op(
     lib: &Library,
-    device_id: &str,
+    device_id: &DeviceId,
     op: &CompanionOp,
     edited_at: UnixMillis,
     trust_ids: bool,
 ) -> Result<(), OpError> {
     // Without trust, a Vibe is found by its slug, as for a sender that sent no
     // ID.
-    let trusted_id = |sent: &Option<i64>| sent.filter(|_| trust_ids);
+    let trusted_id = |sent: &Option<RemoteVibeId>| sent.filter(|_| trust_ids);
     let apply_if_last =
         |track,
          what: &str,
@@ -772,7 +806,7 @@ fn apply_single_op(
             vibe_id,
         } => {
             let vibe = require_vibe(lib, trusted_id(vibe_id), vibe_slug)?;
-            let track = TrackId(*remote_track_id);
+            let track = own_track_id(*remote_track_id);
             let latest = lib.vibe_pair_changed_at(track, vibe)?;
             apply_if_last(
                 track,
@@ -789,7 +823,7 @@ fn apply_single_op(
         } => {
             // Nothing to remove from a Vibe that is gone.
             if let Some(vibe) = find_vibe_for_op(lib, trusted_id(vibe_id), vibe_slug)? {
-                let track = TrackId(*remote_track_id);
+                let track = own_track_id(*remote_track_id);
                 let latest = lib.vibe_pair_changed_at(track, vibe)?;
                 apply_if_last(
                     track,
@@ -804,7 +838,7 @@ fn apply_single_op(
             remote_track_id,
             review,
         } => {
-            let track = TrackId(*remote_track_id);
+            let track = own_track_id(*remote_track_id);
             let latest = lib.review_changed_at(track)?;
             apply_if_last(
                 track,
@@ -824,7 +858,7 @@ fn apply_single_op(
             field,
             value,
         } => {
-            let track = TrackId(*remote_track_id);
+            let track = own_track_id(*remote_track_id);
             let latest = lib.field_override_changed_at(track, *field)?;
             apply_if_last(
                 track,
@@ -845,7 +879,7 @@ fn apply_single_op(
             remote_track_id,
             field,
         } => {
-            let track = TrackId(*remote_track_id);
+            let track = own_track_id(*remote_track_id);
             let latest = lib.field_override_changed_at(track, *field)?;
             apply_if_last(
                 track,

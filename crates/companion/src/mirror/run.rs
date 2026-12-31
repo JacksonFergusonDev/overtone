@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use overtone_fs::ProtectedRoots;
 use overtone_library::{Library, MirrorConfig, MirrorState};
-use overtone_model::{TrackId, VibeId, VibePath};
+use overtone_model::{HostId, RemoteTrackId, TrackId, VibeId, VibePath};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -32,7 +32,7 @@ pub struct MirrorProgress {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ServerMirrorFailure {
-    pub remote_track_id: i64,
+    pub remote_track_id: RemoteTrackId,
     pub file_name: String,
     pub reason: String,
 }
@@ -102,13 +102,13 @@ pub fn run_mirror(
         .iter()
         .map(|v| (v.slug.as_str(), v.path.as_str()))
         .collect();
-    let by_remote: HashMap<i64, &CatalogTrack> = ctx
+    let by_remote: HashMap<RemoteTrackId, &CatalogTrack> = ctx
         .catalog
         .tracks
         .iter()
         .map(|t| (t.remote_track_id, t))
         .collect();
-    let vibes_of = |remote: i64| -> &[String] {
+    let vibes_of = |remote: RemoteTrackId| -> &[String] {
         by_remote
             .get(&remote)
             .map_or(&[][..], |t| t.vibe_slugs.as_slice())
@@ -354,7 +354,7 @@ fn download_one(
 /// matched; others are matched by name.
 fn map_server_vibes(
     lib: &Library,
-    host_id: &str,
+    host_id: &HostId,
     catalog: &CatalogResponse,
 ) -> Result<(), CompanionError> {
     let mut map = lib.companion_client().companion_vibe_map(host_id)?;
@@ -416,7 +416,7 @@ mod tests {
         let health_ok = || {
             Ok(crate::protocol::HealthResponse {
                 protocol_version: 1,
-                host_id: "h".to_owned(),
+                host_id: HostId::new("h"),
                 host_name: "Pi".to_owned(),
                 server_rev: 1,
                 track_count: 0,
@@ -458,7 +458,11 @@ mod tests {
         assert_eq!(stop(&http(), &folder_ok, &health_ok), None);
         assert_eq!(stop(&broken_file(), &folder_ok, &health_down), None);
         assert_eq!(
-            stop(&CompanionError::TrackNotFound(1), &folder_ok, &health_down),
+            stop(
+                &CompanionError::TrackNotFound(RemoteTrackId(1)),
+                &folder_ok,
+                &health_down
+            ),
             None
         );
         assert_eq!(

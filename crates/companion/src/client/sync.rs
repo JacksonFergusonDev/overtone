@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use overtone_library::{CompanionHost, CompanionOutboxEntry, Library, SteadyTime, on_todays_clock};
+use overtone_model::{HostId, OpId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -22,7 +23,7 @@ const OPS_PER_REQUEST: usize = 500;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct SyncSummary {
-    pub host_id: String,
+    pub host_id: HostId,
     pub ops_pushed: usize,
     pub ops_skipped: usize,
     pub import: SyncImportStats,
@@ -54,7 +55,7 @@ pub fn push_outbox(
     let mut ops_pushed = 0usize;
     let mut ops_skipped = 0usize;
 
-    let queued: HashMap<String, CompanionOutboxEntry> = outbox
+    let queued: HashMap<OpId, CompanionOutboxEntry> = outbox
         .iter()
         .map(|entry| (entry.op_id.clone(), entry.clone()))
         .collect();

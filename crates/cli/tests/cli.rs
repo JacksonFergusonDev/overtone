@@ -1077,8 +1077,8 @@ fn cli_edits_on_a_mirrored_library_enqueue_companion_outbox_ops() {
     use overtone_companion::CompanionOp;
     use overtone_core::library::{Library, MirrorConfig, MirrorState, ScannedTrack};
     use overtone_core::model::{
-        AudioProperties, EmbeddedKeyBpm, MetadataField, NewSuggestion, QualityReport,
-        QualityVerdict, ReviewStatus, TrackTags,
+        AudioProperties, EmbeddedKeyBpm, HostId, MetadataField, NewSuggestion, QualityReport,
+        QualityVerdict, RemoteTrackId, RemoteVibeId, ReviewStatus, TrackTags,
     };
 
     let dir = TempDir::new().expect("tempdir");
@@ -1090,11 +1090,16 @@ fn cli_edits_on_a_mirrored_library_enqueue_companion_outbox_ops() {
     let (mirrored_id, local_id, suggestion_id) = {
         let library = Library::open(&library_path).expect("open");
         library
-            .upsert_companion_host("home", "Home Server", "http://home:4242", "tok-home")
+            .upsert_companion_host(
+                &HostId::new("home"),
+                "Home Server",
+                "http://home:4242",
+                "tok-home",
+            )
             .expect("mirror host");
         library
             .set_mirror_config(&MirrorConfig {
-                host_id: "home".to_owned(),
+                host_id: HostId::new("home"),
                 root: mirror_root.display().to_string(),
                 all_tracks: true,
                 vibe_slugs: Vec::new(),
@@ -1121,7 +1126,13 @@ fn cli_edits_on_a_mirrored_library_enqueue_companion_outbox_ops() {
             .upsert_scanned(&scanned("/local/unmirrored.flac", "hash-l"))
             .expect("local track");
         library
-            .link_mirror_track("home", mirrored_id, 42, Some("hash-m"), MirrorState::Linked)
+            .link_mirror_track(
+                &HostId::new("home"),
+                mirrored_id,
+                RemoteTrackId(42),
+                Some("hash-m"),
+                MirrorState::Linked,
+            )
             .expect("link mirror");
 
         let report = QualityReport {
@@ -1179,7 +1190,10 @@ fn cli_edits_on_a_mirrored_library_enqueue_companion_outbox_ops() {
             .expect("query")
             .expect("dubs");
         library
-            .replace_companion_vibe_map("home", &HashMap::from([(7, dubs.id)]))
+            .replace_companion_vibe_map(
+                &HostId::new("home"),
+                &HashMap::from([(RemoteVibeId(7), dubs.id)]),
+            )
             .expect("map vibe");
     }
     must_ok(&["vibe", "rename", "Dubs", "Rollers"]);
@@ -1199,7 +1213,9 @@ fn cli_edits_on_a_mirrored_library_enqueue_companion_outbox_ops() {
     must_ok(&["review", &local_arg, "ok"]);
 
     let library = Library::open(&library_path).expect("open");
-    let entries = library.list_companion_outbox("home").expect("outbox");
+    let entries = library
+        .list_companion_outbox(&HostId::new("home"))
+        .expect("outbox");
     let ops: Vec<CompanionOp> = entries
         .iter()
         .map(|entry| serde_json::from_str(&entry.payload).expect("json"))
@@ -1214,50 +1230,50 @@ fn cli_edits_on_a_mirrored_library_enqueue_companion_outbox_ops() {
             CompanionOp::VibeRename {
                 old_slug: "dubs".to_owned(),
                 new_path: "Rollers".to_owned(),
-                vibe_id: Some(7),
+                vibe_id: Some(RemoteVibeId(7)),
             },
             CompanionOp::VibeAssign {
-                remote_track_id: 42,
+                remote_track_id: RemoteTrackId(42),
                 vibe_slug: "rollers".to_owned(),
-                vibe_id: Some(7),
+                vibe_id: Some(RemoteVibeId(7)),
             },
             CompanionOp::VibeUnassign {
-                remote_track_id: 42,
+                remote_track_id: RemoteTrackId(42),
                 vibe_slug: "rollers".to_owned(),
-                vibe_id: Some(7),
+                vibe_id: Some(RemoteVibeId(7)),
             },
             CompanionOp::VibeCreate {
                 path: "Late Night".to_owned(),
             },
             CompanionOp::VibeAssign {
-                remote_track_id: 42,
+                remote_track_id: RemoteTrackId(42),
                 vibe_slug: "late-night".to_owned(),
                 vibe_id: None,
             },
             CompanionOp::SetFieldOverride {
-                remote_track_id: 42,
+                remote_track_id: RemoteTrackId(42),
                 field: MetadataField::Genre,
                 value: Some("Dubstep".to_owned()),
             },
             CompanionOp::ClearFieldOverride {
-                remote_track_id: 42,
+                remote_track_id: RemoteTrackId(42),
                 field: MetadataField::Genre,
             },
             CompanionOp::SetFieldOverride {
-                remote_track_id: 42,
+                remote_track_id: RemoteTrackId(42),
                 field: MetadataField::Label,
                 value: Some("Hyperdub".to_owned()),
             },
             CompanionOp::SetReview {
-                remote_track_id: 42,
+                remote_track_id: RemoteTrackId(42),
                 review: ReviewStatus::VerifiedOk,
             },
         ]
     );
     assert_eq!(
         library
-            .companion_pending_track_ids("home")
+            .companion_pending_track_ids(&HostId::new("home"))
             .expect("pending"),
-        HashSet::from([42])
+        HashSet::from([RemoteTrackId(42)])
     );
 }

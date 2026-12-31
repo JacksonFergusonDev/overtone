@@ -6,7 +6,7 @@ use std::process::Command;
 use std::time::{Duration, UNIX_EPOCH};
 
 use overtone_library::CompanionAudioQuality;
-use overtone_model::{AudioFormat, UnixMillis};
+use overtone_model::{AudioFormat, TrackId, UnixMillis};
 
 use crate::CompanionError;
 use crate::token::now_millis;
@@ -35,7 +35,7 @@ pub struct AudioSource<'a> {
     pub format: Option<AudioFormat>,
     pub sample_rate_hz: Option<u32>,
     pub audio_hash: Option<&'a str>,
-    pub track_id: i64,
+    pub track_id: TrackId,
     pub file_size: u64,
     pub modified_at: UnixMillis,
 }
@@ -48,7 +48,7 @@ impl AudioSource<'_> {
             || {
                 format!(
                     "track-{}-{}-{}",
-                    self.track_id, self.file_size, self.modified_at
+                    self.track_id.0, self.file_size, self.modified_at
                 )
             },
             |hash| hash.replace([':', '/'], "_"),
@@ -383,7 +383,7 @@ mod tests {
             format: Some(AudioFormat::Flac),
             sample_rate_hz: Some(44_100),
             audio_hash: None,
-            track_id: 7,
+            track_id: TrackId(7),
             file_size: 10,
             modified_at: 1,
         };
@@ -400,7 +400,7 @@ mod tests {
             format: Some(AudioFormat::Flac),
             sample_rate_hz: Some(44_100),
             audio_hash: Some("blake3-payload-v1:abc"),
-            track_id: 1,
+            track_id: TrackId(1),
             file_size: 10,
             modified_at: 1,
         }

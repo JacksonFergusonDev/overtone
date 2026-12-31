@@ -18,7 +18,7 @@ use overtone_core::fs::ProtectedRoots;
 use overtone_core::library::{
     CompanionHost, CompanionRejectedOp, Library, MirrorConfig, MirrorLink, MirrorState,
 };
-use overtone_core::model::TrackId;
+use overtone_core::model::{HostId, TrackId};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use tauri::ipc::Channel;
@@ -97,7 +97,7 @@ fn open(state: &AppState) -> Result<Library, CommandError> {
 
 fn host_and_config(
     library: &Library,
-    host_id: &str,
+    host_id: &HostId,
 ) -> Result<(CompanionHost, MirrorConfig), CommandError> {
     let host = library
         .companion_host(host_id)
@@ -232,7 +232,7 @@ fn check_folder(root: &str) -> Result<(), CommandError> {
 #[tauri::command(async)]
 pub fn mirror_set_scope(
     state: State<'_, AppState>,
-    host_id: String,
+    host_id: HostId,
     root: String,
     all_tracks: bool,
     vibe_slugs: Vec<String>,
@@ -242,7 +242,7 @@ pub fn mirror_set_scope(
 
 pub(crate) fn set_scope(
     state: &AppState,
-    host_id: String,
+    host_id: HostId,
     root: String,
     all_tracks: bool,
     vibe_slugs: Vec<String>,
@@ -280,7 +280,7 @@ fn client_for(host: &CompanionHost) -> CompanionClient {
 #[tauri::command]
 pub async fn mirror_preview(
     state: State<'_, AppState>,
-    host_id: String,
+    host_id: HostId,
 ) -> Result<MirrorPreview, CommandError> {
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
@@ -314,7 +314,7 @@ pub async fn mirror_preview(
 #[tauri::command]
 pub async fn mirror_run(
     state: State<'_, AppState>,
-    host_id: String,
+    host_id: HostId,
     on_progress: Channel<MirrorProgress>,
 ) -> Result<ServerMirrorReport, CommandError> {
     let guard = state
@@ -382,7 +382,7 @@ pub async fn mirror_run(
 #[tauri::command]
 pub async fn mirror_reconnect(
     state: State<'_, AppState>,
-    host_id: String,
+    host_id: HostId,
     base_urls: Vec<String>,
     code: Option<String>,
 ) -> Result<MirrorStatus, CommandError> {
@@ -391,7 +391,7 @@ pub async fn mirror_reconnect(
 
 pub(crate) async fn reconnect(
     state: &AppState,
-    host_id: String,
+    host_id: HostId,
     base_urls: Vec<String>,
     code: Option<String>,
 ) -> Result<MirrorStatus, CommandError> {
@@ -412,7 +412,7 @@ pub(crate) async fn reconnect(
 
 fn reconnect_to(
     library_path: &Path,
-    host_id: &str,
+    host_id: &HostId,
     base_urls: &[String],
     code: Option<&str>,
 ) -> Result<MirrorStatus, CommandError> {
@@ -441,7 +441,7 @@ fn reconnect_to(
                 &PairRequest {
                     code: code.to_owned(),
                     device_name: DEVICE_NAME.to_owned(),
-                    host_id: Some(host_id.to_owned()),
+                    host_id: Some(host_id.clone()),
                     previous_token: Some(host.token.clone()),
                 },
             )
@@ -482,11 +482,11 @@ pub fn mirror_cancel(state: State<'_, AppState>) {
 
 /// Stops mirroring and forgets the server. Every file and every track stays.
 #[tauri::command(async)]
-pub fn mirror_unlink(state: State<'_, AppState>, host_id: String) -> Result<(), CommandError> {
+pub fn mirror_unlink(state: State<'_, AppState>, host_id: HostId) -> Result<(), CommandError> {
     unlink(&state, &host_id)
 }
 
-pub(crate) fn unlink(state: &AppState, host_id: &str) -> Result<(), CommandError> {
+pub(crate) fn unlink(state: &AppState, host_id: &HostId) -> Result<(), CommandError> {
     let library = open(state)?;
     library
         .remove_mirror_config(host_id)
@@ -500,7 +500,9 @@ pub(crate) fn unlink(state: &AppState, host_id: &str) -> Result<(), CommandError
 #[cfg(test)]
 mod tests {
     use overtone_core::library::ScannedTrack;
-    use overtone_core::model::{AudioProperties, EmbeddedKeyBpm, TrackTags, VibePath};
+    use overtone_core::model::{
+        AudioProperties, EmbeddedKeyBpm, OpId, RemoteTrackId, RemoteVibeId, TrackTags, VibePath,
+    };
     use tauri::async_runtime::block_on;
     use tempfile::TempDir;
 
@@ -554,9 +556,14 @@ mod tests {
         let mac = app(&dir, "mac");
         let track = mac
             .with_library(|library| {
-                library.upsert_companion_host("pi", "Pi", "http://pi:4242", "token")?;
+                library.upsert_companion_host(
+                    &HostId::new("pi"),
+                    "Pi",
+                    "http://pi:4242",
+                    "token",
+                )?;
                 library.set_mirror_config(&MirrorConfig {
-                    host_id: "pi".to_owned(),
+                    host_id: HostId::new("pi"),
                     root: "/m".to_owned(),
                     all_tracks: true,
                     vibe_slugs: Vec::new(),
@@ -571,7 +578,13 @@ mod tests {
                     tags: TrackTags::default(),
                     embedded: EmbeddedKeyBpm::default(),
                 })?;
-                library.link_mirror_track("pi", track, 42, Some("a"), MirrorState::Linked)?;
+                library.link_mirror_track(
+                    &HostId::new("pi"),
+                    track,
+                    RemoteTrackId(42),
+                    Some("a"),
+                    MirrorState::Linked,
+                )?;
                 library.create_vibe(&VibePath::parse("Mine").expect("path"))?;
                 Ok(track)
             })
@@ -580,7 +593,7 @@ mod tests {
         vibes::assign(&mac, &[track], vibe).expect("assign");
         vibes::delete(&mac, vibe).expect("delete");
         let queued: Vec<String> = mac
-            .with_library(|library| Ok(library.list_companion_outbox("pi")?))
+            .with_library(|library| Ok(library.list_companion_outbox(&HostId::new("pi"))?))
             .expect("outbox")
             .into_iter()
             .map(|entry| entry.kind)
@@ -592,7 +605,7 @@ mod tests {
     fn an_edit_to_a_mirrored_track_is_queued_for_its_server() {
         let library = Library::open_in_memory().expect("library");
         library
-            .upsert_companion_host("pi", "Pi", "http://pi:4242", "token")
+            .upsert_companion_host(&HostId::new("pi"), "Pi", "http://pi:4242", "token")
             .expect("host");
         let scanned = |path: &str, hash: &str| ScannedTrack {
             path: path.to_owned(),
@@ -610,7 +623,13 @@ mod tests {
             .upsert_scanned(&scanned("/m/b.flac", "b"))
             .expect("b");
         library
-            .link_mirror_track("pi", mirrored, 42, Some("a"), MirrorState::Linked)
+            .link_mirror_track(
+                &HostId::new("pi"),
+                mirrored,
+                RemoteTrackId(42),
+                Some("a"),
+                MirrorState::Linked,
+            )
             .expect("link");
         let review = |remote_track_id| overtone_companion::CompanionOp::SetReview {
             remote_track_id,
@@ -621,16 +640,18 @@ mod tests {
         overtone_companion::outbox::record_track_op(&library, other, review)
             .expect("nothing to queue");
 
-        let queued = library.list_companion_outbox("pi").expect("outbox");
+        let queued = library
+            .list_companion_outbox(&HostId::new("pi"))
+            .expect("outbox");
         assert_eq!(queued.len(), 1, "only the mirrored track's edit is sent");
         assert!(queued[0].payload.contains("\"remote_track_id\":42"));
     }
 
     /// What a reconnect must leave alone: the mirror's configuration, its
     /// links, the edits waiting to be sent, and the tracks in the library.
-    type Kept = (MirrorConfig, Vec<MirrorLink>, Vec<String>, usize);
+    type Kept = (MirrorConfig, Vec<MirrorLink>, Vec<OpId>, usize);
 
-    fn kept(mac: &AppState, host_id: &str) -> Kept {
+    fn kept(mac: &AppState, host_id: &HostId) -> Kept {
         mac.with_library(|library| {
             Ok((
                 library.mirror_config(host_id)?.expect("config"),
@@ -648,7 +669,7 @@ mod tests {
 
     /// A Mac that mirrors `server`, with a Vibe chosen, a track linked, and an
     /// edit waiting to be sent.
-    fn mirroring(dir: &TempDir, server: &AppState) -> (AppState, String) {
+    fn mirroring(dir: &TempDir, server: &AppState) -> (AppState, HostId) {
         let mac = app(dir, "mac");
         let root = dir.path().join("Mirror");
         std::fs::create_dir(&root).expect("mkdir");
@@ -675,7 +696,7 @@ mod tests {
             library.set_mirror_vibes(
                 &host_id,
                 &["peak".to_owned()],
-                &[("peak".to_owned(), 3)].into_iter().collect(),
+                &[("peak".to_owned(), RemoteVibeId(3))].into_iter().collect(),
             )?;
             let (track, _) = library.upsert_scanned(&ScannedTrack {
                 path: root.join("a.flac").to_string_lossy().into_owned(),
@@ -686,8 +707,20 @@ mod tests {
                 tags: TrackTags::default(),
                 embedded: EmbeddedKeyBpm::default(),
             })?;
-            library.link_mirror_track(&host_id, track, 42, Some("a"), MirrorState::Linked)?;
-            library.enqueue_companion_op("op-1", &host_id, "set_review", Some(42), "{}")?;
+            library.link_mirror_track(
+                &host_id,
+                track,
+                RemoteTrackId(42),
+                Some("a"),
+                MirrorState::Linked,
+            )?;
+            library.enqueue_companion_op(
+                &OpId::new("op-1"),
+                &host_id,
+                "set_review",
+                Some(RemoteTrackId(42)),
+                "{}",
+            )?;
             Ok(())
         })
         .expect("seed");
@@ -696,13 +729,13 @@ mod tests {
 
     fn reconnect_mirror(
         mac: &AppState,
-        host_id: &str,
+        host_id: &HostId,
         address: &str,
         code: Option<&str>,
     ) -> Result<CompanionHost, CommandError> {
         block_on(reconnect(
             mac,
-            host_id.to_owned(),
+            host_id.clone(),
             vec![address.to_owned()],
             code.map(str::to_owned),
         ))
@@ -773,7 +806,9 @@ mod tests {
         // Nothing was imported, and the setup is as it was.
         assert_eq!(kept(&mac, &host_id), before);
         let placeholders = mac
-            .with_library(|library| Ok(library.companion_track_by_remote_id(&host_id, 1)?))
+            .with_library(|library| {
+                Ok(library.companion_track_by_remote_id(&host_id, RemoteTrackId(1))?)
+            })
             .expect("query");
         assert!(placeholders.is_none(), "no placeholder track was made");
     }
@@ -846,7 +881,7 @@ mod tests {
         };
         // `peak` is chosen, and its server ID (3) is known.
         let more = set(&["peak", "rollers"]);
-        assert_eq!(more.vibe_ids.get("peak"), Some(&3));
+        assert_eq!(more.vibe_ids.get("peak"), Some(&RemoteVibeId(3)));
         assert_eq!(more.vibe_ids.get("rollers"), None, "not known yet");
         let fewer = set(&["rollers"]);
         assert!(fewer.vibe_ids.is_empty(), "its ID went with it");

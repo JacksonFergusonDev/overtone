@@ -29,26 +29,30 @@ fn insert_dummy_track(lib: &mut Library, path: &str) -> TrackId {
         .0
 }
 
+fn host_1() -> HostId {
+    HostId::new("host-1")
+}
+
 #[test]
 fn host_device_outbox_and_eviction_roundtrip() {
     let mut lib = Library::open_in_memory().expect("open");
 
     let host = lib
         .companion_client()
-        .upsert_companion_host("host-1", "MacBook Air", "http://192.168.1.10:4242", "tok")
+        .upsert_companion_host(&host_1(), "MacBook Air", "http://192.168.1.10:4242", "tok")
         .expect("upsert host");
     assert_eq!(host.audio_quality, CompanionAudioQuality::Original);
     assert_eq!(host.cache_limit_mb, 4096);
 
     lib.companion_client()
-        .update_companion_host_prefs("host-1", CompanionAudioQuality::Aac256, 2048)
+        .update_companion_host_prefs(&host_1(), CompanionAudioQuality::Aac256, 2048)
         .expect("prefs");
     lib.companion_client()
-        .update_companion_host_sync("host-1", 42)
+        .update_companion_host_sync(&host_1(), 42)
         .expect("sync");
     let updated = lib
         .companion_client()
-        .companion_host("host-1")
+        .companion_host(&host_1())
         .expect("get")
         .expect("some");
     assert_eq!(updated.last_rev, 42);
@@ -57,7 +61,7 @@ fn host_device_outbox_and_eviction_roundtrip() {
 
     let dev = lib
         .companion_server()
-        .insert_companion_device("dev-1", "Galaxy S25", "sha256:deadbeef")
+        .insert_companion_device(&DeviceId::new("dev-1"), "Galaxy S25", "sha256:deadbeef")
         .expect("insert dev");
     assert!(dev.revoked_at.is_none());
     assert!(
@@ -68,7 +72,7 @@ fn host_device_outbox_and_eviction_roundtrip() {
     );
     assert!(
         lib.companion_server()
-            .revoke_companion_device("dev-1")
+            .revoke_companion_device(&DeviceId::new("dev-1"))
             .expect("revoke")
     );
     assert!(
@@ -81,10 +85,10 @@ fn host_device_outbox_and_eviction_roundtrip() {
     let t1 = insert_dummy_track(&mut lib, "companion://host-1/10");
     let t2 = insert_dummy_track(&mut lib, "companion://host-1/20");
     lib.companion_client()
-        .upsert_companion_track(t1, "host-1", 10, Some("hash-10"))
+        .upsert_companion_track(t1, &host_1(), RemoteTrackId(10), Some("hash-10"))
         .expect("map t1");
     lib.companion_client()
-        .upsert_companion_track(t2, "host-1", 20, Some("hash-20"))
+        .upsert_companion_track(t2, &host_1(), RemoteTrackId(20), Some("hash-20"))
         .expect("map t2");
     lib.companion_client()
         .update_companion_track_cache(
@@ -104,7 +108,7 @@ fn host_device_outbox_and_eviction_roundtrip() {
         .expect("cache t2");
     assert_eq!(
         lib.companion_client()
-            .companion_cache_total_bytes("host-1")
+            .companion_cache_total_bytes(&host_1())
             .expect("sum"),
         12_000
     );
@@ -117,58 +121,64 @@ fn host_device_outbox_and_eviction_roundtrip() {
         .assign_vibe(&[t1], vibe.id)
         .expect("assign");
     lib.companion_client()
-        .pin_companion_vibe("host-1", &vibe.path.slug())
+        .pin_companion_vibe(&host_1(), &vibe.path.slug())
         .expect("pin");
 
     // t1 is pinned, so only t2 should appear as an eviction candidate.
     let candidates = lib
         .companion_client()
-        .companion_cache_eviction_candidates("host-1")
+        .companion_cache_eviction_candidates(&host_1())
         .expect("candidates");
     assert_eq!(candidates.len(), 1);
     assert_eq!(candidates[0].track_id, t2);
 
     // Outbox + applied ops dedup.
     lib.companion_client()
-        .enqueue_companion_op("op-1", "host-1", "set_review", Some(10), "{}")
+        .enqueue_companion_op(
+            &OpId::new("op-1"),
+            &host_1(),
+            "set_review",
+            Some(RemoteTrackId(10)),
+            "{}",
+        )
         .expect("enqueue");
     lib.companion_client()
-        .enqueue_companion_op("op-2", "host-1", "vibe_create", None, "{}")
+        .enqueue_companion_op(&OpId::new("op-2"), &host_1(), "vibe_create", None, "{}")
         .expect("enqueue global");
     assert_eq!(
         lib.companion_client()
-            .companion_outbox_count("host-1")
+            .companion_outbox_count(&host_1())
             .expect("count"),
         2
     );
     assert_eq!(
         lib.companion_client()
-            .companion_pending_track_ids("host-1")
+            .companion_pending_track_ids(&host_1())
             .expect("pending"),
-        HashSet::from([10])
+        HashSet::from([RemoteTrackId(10)])
     );
     let ops = lib
         .companion_client()
-        .list_companion_outbox("host-1")
+        .list_companion_outbox(&host_1())
         .expect("list");
-    assert_eq!(ops[0].op_id, "op-1");
+    assert_eq!(ops[0].op_id, OpId::new("op-1"));
     assert_eq!(
         lib.companion_client()
-            .delete_companion_outbox_ops(&["op-1".to_string(), "op-2".to_string()])
+            .delete_companion_outbox_ops(&[OpId::new("op-1"), OpId::new("op-2")])
             .expect("delete"),
         2
     );
     assert!(
         !lib.companion_server()
-            .has_applied_companion_op("op-1")
+            .has_applied_companion_op(&OpId::new("op-1"))
             .expect("not applied")
     );
     lib.companion_server()
-        .record_applied_companion_op("op-1", "dev-1")
+        .record_applied_companion_op(&OpId::new("op-1"), &DeviceId::new("dev-1"))
         .expect("record");
     assert!(
         lib.companion_server()
-            .has_applied_companion_op("op-1")
+            .has_applied_companion_op(&OpId::new("op-1"))
             .expect("applied")
     );
 }
@@ -250,11 +260,11 @@ fn every_kind_of_catalog_change_raises_the_revision() {
 #[test]
 fn pending_work_leaves_out_tracks_whose_files_are_on_the_desktop() {
     let mut lib = Library::open_in_memory().expect("open");
-    lib.upsert_companion_host("h", "Mac", "http://mac", "tok")
+    lib.upsert_companion_host(&HostId::new("h"), "Mac", "http://mac", "tok")
         .expect("host");
     let local = insert_dummy_track(&mut lib, "/m/a.flac");
     let remote = insert_dummy_track(&mut lib, "companion://h/1/b.flac");
-    lib.upsert_companion_track(remote, "h", 1, None)
+    lib.upsert_companion_track(remote, &HostId::new("h"), RemoteTrackId(1), None)
         .expect("map");
     let analyzer = crate::Analyzer {
         algorithm: "test",
@@ -279,18 +289,20 @@ fn pending_work_leaves_out_tracks_whose_files_are_on_the_desktop() {
 #[test]
 fn pins_follow_renames_and_deletes() {
     let lib = Library::open_in_memory().expect("open");
-    lib.upsert_companion_host("h", "Mac", "http://mac", "tok")
+    lib.upsert_companion_host(&HostId::new("h"), "Mac", "http://mac", "tok")
         .expect("host");
     let dubs = lib.create_vibe(&"Dubs".parse().expect("path")).expect("a");
     lib.create_vibe(&"Dubs/Deep".parse().expect("path"))
         .expect("b");
-    lib.pin_companion_vibe("h", "dubs").expect("pin");
-    lib.pin_companion_vibe("h", "dubs/deep").expect("pin");
+    lib.pin_companion_vibe(&HostId::new("h"), "dubs")
+        .expect("pin");
+    lib.pin_companion_vibe(&HostId::new("h"), "dubs/deep")
+        .expect("pin");
 
     lib.rename_vibe(dubs.id, &"Rollers".parse().expect("path"))
         .expect("rename");
     let pins = |lib: &Library| -> Vec<String> {
-        lib.list_pinned_companion_vibes("h")
+        lib.list_pinned_companion_vibes(&HostId::new("h"))
             .expect("pins")
             .into_iter()
             .map(|p| p.vibe_slug)

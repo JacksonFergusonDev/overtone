@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use overtone_model::{TrackId, UnixMillis, VibeId};
+use overtone_model::{HostId, OpId, RemoteTrackId, RemoteVibeId, TrackId, UnixMillis, VibeId};
 use rusqlite::{OptionalExtension, params};
 
 use super::{
@@ -20,7 +20,7 @@ fn decode_host(row: &rusqlite::Row<'_>) -> rusqlite::Result<CompanionHost> {
         rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(err))
     })?;
     Ok(CompanionHost {
-        host_id: row.get(0)?,
+        host_id: HostId::new(row.get::<_, String>(0)?),
         name: row.get(1)?,
         base_url: row.get(2)?,
         token: row.get(3)?,
@@ -44,8 +44,8 @@ fn decode_companion_track(row: &rusqlite::Row<'_>) -> rusqlite::Result<Companion
         })?;
     Ok(CompanionTrack {
         track_id: TrackId(row.get(0)?),
-        host_id: row.get(1)?,
-        remote_track_id: row.get(2)?,
+        host_id: HostId::new(row.get::<_, String>(1)?),
+        remote_track_id: RemoteTrackId(row.get(2)?),
         remote_audio_hash: row.get(3)?,
         cache_path: cache_path.map(PathBuf::from),
         cache_quality,
@@ -75,7 +75,7 @@ impl<'a> CompanionClientRepo<'a> {
     /// next sync in case the desktop library was replaced.
     pub fn upsert_companion_host(
         &self,
-        host_id: &str,
+        host_id: &HostId,
         name: &str,
         base_url: &str,
         token: &str,
@@ -89,7 +89,7 @@ impl<'a> CompanionClientRepo<'a> {
                 base_url = excluded.base_url, \
                 token = excluded.token, \
                 last_rev = 0",
-            params![host_id, name, base_url, token, now],
+            params![host_id.as_str(), name, base_url, token, now],
         )?;
         self.companion_host(host_id)?
             .ok_or_else(|| LibraryError::Corrupt {
@@ -98,7 +98,7 @@ impl<'a> CompanionClientRepo<'a> {
             })
     }
 
-    pub fn companion_host(&self, host_id: &str) -> Result<Option<CompanionHost>, LibraryError> {
+    pub fn companion_host(&self, host_id: &HostId) -> Result<Option<CompanionHost>, LibraryError> {
         Ok(self
             .library
             .conn
@@ -106,7 +106,7 @@ impl<'a> CompanionClientRepo<'a> {
                 "SELECT host_id, name, base_url, token, last_rev, last_synced_at, \
                         audio_quality, cache_limit_mb, created_at \
                  FROM companion_hosts WHERE host_id = ?1",
-                [host_id],
+                [host_id.as_str()],
                 decode_host,
             )
             .optional()?)
@@ -124,13 +124,13 @@ impl<'a> CompanionClientRepo<'a> {
 
     pub fn update_companion_host_sync(
         &self,
-        host_id: &str,
+        host_id: &HostId,
         last_rev: u64,
     ) -> Result<(), LibraryError> {
         let now = now_millis();
         self.library.conn.execute(
             "UPDATE companion_hosts SET last_rev = ?2, last_synced_at = ?3 WHERE host_id = ?1",
-            params![host_id, last_rev, now],
+            params![host_id.as_str(), last_rev, now],
         )?;
         Ok(())
     }
@@ -138,22 +138,22 @@ impl<'a> CompanionClientRepo<'a> {
     /// Makes the next sync with `host_id` take the full catalog, as if it had
     /// not synced before. Leaves `last_synced_at` alone: the data on the phone
     /// is as recent as it was.
-    pub fn forget_companion_host_rev(&self, host_id: &str) -> Result<(), LibraryError> {
+    pub fn forget_companion_host_rev(&self, host_id: &HostId) -> Result<(), LibraryError> {
         self.library.conn.execute(
             "UPDATE companion_hosts SET last_rev = 0 WHERE host_id = ?1",
-            [host_id],
+            [host_id.as_str()],
         )?;
         Ok(())
     }
 
     /// The catalog epoch this device last synced `host_id` with, if any.
-    pub fn companion_host_epoch(&self, host_id: &str) -> Result<Option<String>, LibraryError> {
+    pub fn companion_host_epoch(&self, host_id: &HostId) -> Result<Option<String>, LibraryError> {
         Ok(self
             .library
             .conn
             .query_row(
                 "SELECT catalog_epoch FROM companion_hosts WHERE host_id = ?1",
-                [host_id],
+                [host_id.as_str()],
                 |row| row.get::<_, Option<String>>(0),
             )
             .optional()?
@@ -161,10 +161,14 @@ impl<'a> CompanionClientRepo<'a> {
     }
 
     /// Remembers the catalog epoch of the last sync with `host_id`.
-    pub fn set_companion_host_epoch(&self, host_id: &str, epoch: &str) -> Result<(), LibraryError> {
+    pub fn set_companion_host_epoch(
+        &self,
+        host_id: &HostId,
+        epoch: &str,
+    ) -> Result<(), LibraryError> {
         self.library.conn.execute(
             "UPDATE companion_hosts SET catalog_epoch = ?2 WHERE host_id = ?1",
-            params![host_id, epoch],
+            params![host_id.as_str(), epoch],
         )?;
         Ok(())
     }
@@ -173,38 +177,41 @@ impl<'a> CompanionClientRepo<'a> {
     /// gave it a new address. Everything else about the pairing stays.
     pub fn update_companion_host_address(
         &self,
-        host_id: &str,
+        host_id: &HostId,
         base_url: &str,
     ) -> Result<(), LibraryError> {
         self.library.conn.execute(
             "UPDATE companion_hosts SET base_url = ?2 WHERE host_id = ?1",
-            params![host_id, base_url],
+            params![host_id.as_str(), base_url],
         )?;
         Ok(())
     }
 
     pub fn update_companion_host_prefs(
         &self,
-        host_id: &str,
+        host_id: &HostId,
         audio_quality: CompanionAudioQuality,
         cache_limit_mb: u64,
     ) -> Result<(), LibraryError> {
         self.library.conn.execute(
             "UPDATE companion_hosts SET audio_quality = ?2, cache_limit_mb = ?3 \
              WHERE host_id = ?1",
-            params![host_id, audio_quality.as_str(), cache_limit_mb],
+            params![host_id.as_str(), audio_quality.as_str(), cache_limit_mb],
         )?;
         Ok(())
     }
 
     /// Removes a paired desktop host and all of its companion track rows.
-    pub fn delete_companion_host(&self, host_id: &str) -> Result<bool, LibraryError> {
+    pub fn delete_companion_host(&self, host_id: &HostId) -> Result<bool, LibraryError> {
         let tx = self.library.write_tx()?;
         tx.execute(
             "DELETE FROM tracks WHERE id IN (SELECT track_id FROM companion_tracks WHERE host_id = ?1)",
-            [host_id],
+            [host_id.as_str()],
         )?;
-        let deleted = tx.execute("DELETE FROM companion_hosts WHERE host_id = ?1", [host_id])?;
+        let deleted = tx.execute(
+            "DELETE FROM companion_hosts WHERE host_id = ?1",
+            [host_id.as_str()],
+        )?;
         tx.commit()?;
         Ok(deleted > 0)
     }
@@ -214,8 +221,8 @@ impl<'a> CompanionClientRepo<'a> {
     pub fn upsert_companion_track(
         &self,
         track_id: TrackId,
-        host_id: &str,
-        remote_track_id: i64,
+        host_id: &HostId,
+        remote_track_id: RemoteTrackId,
         remote_audio_hash: Option<&str>,
     ) -> Result<(), LibraryError> {
         self.library.conn.execute(
@@ -223,7 +230,12 @@ impl<'a> CompanionClientRepo<'a> {
              VALUES (?1, ?2, ?3, ?4) \
              ON CONFLICT (track_id) DO UPDATE SET \
                 remote_audio_hash = excluded.remote_audio_hash",
-            params![track_id.0, host_id, remote_track_id, remote_audio_hash],
+            params![
+                track_id.0,
+                host_id.as_str(),
+                remote_track_id.0,
+                remote_audio_hash
+            ],
         )?;
         Ok(())
     }
@@ -248,8 +260,8 @@ impl<'a> CompanionClientRepo<'a> {
 
     pub fn companion_track_by_remote_id(
         &self,
-        host_id: &str,
-        remote_track_id: i64,
+        host_id: &HostId,
+        remote_track_id: RemoteTrackId,
     ) -> Result<Option<CompanionTrack>, LibraryError> {
         Ok(self
             .library
@@ -259,7 +271,7 @@ impl<'a> CompanionClientRepo<'a> {
                         cache_path, cache_quality, cache_bytes, last_played_at, remote_waveform_at, \
                         remote_music_map_at, music_map_fetched_at \
                  FROM companion_tracks WHERE host_id = ?1 AND remote_track_id = ?2",
-                params![host_id, remote_track_id],
+                params![host_id.as_str(), remote_track_id.0],
                 decode_companion_track,
             )
             .optional()?)
@@ -270,8 +282,8 @@ impl<'a> CompanionClientRepo<'a> {
     /// after its outer transaction commits.
     pub fn forget_absent_companion_tracks(
         &self,
-        host_id: &str,
-        present: &HashSet<i64>,
+        host_id: &HostId,
+        present: &HashSet<RemoteTrackId>,
     ) -> Result<(usize, Vec<PathBuf>), LibraryError> {
         let tx = self.library.write_tx()?;
         let prefix = format!("companion://{host_id}/");
@@ -281,10 +293,10 @@ impl<'a> CompanionClientRepo<'a> {
                  JOIN tracks t ON t.id = c.track_id
                  WHERE c.host_id = ?1 AND substr(t.path, 1, length(?2)) = ?2",
             )?;
-            let rows = stmt.query_map(params![host_id, prefix], |row| {
+            let rows = stmt.query_map(params![host_id.as_str(), prefix], |row| {
                 Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, i64>(1)?,
+                    TrackId(row.get(0)?),
+                    RemoteTrackId(row.get(1)?),
                     row.get::<_, Option<String>>(2)?,
                 ))
             })?;
@@ -297,7 +309,7 @@ impl<'a> CompanionClientRepo<'a> {
             self.library.backup_before_bulk_edit()?;
             let mut delete = tx.prepare("DELETE FROM tracks WHERE id = ?1")?;
             for (track, _, _) in &removed {
-                delete.execute([track])?;
+                delete.execute([track.0])?;
             }
         }
         tx.commit()?;
@@ -391,11 +403,11 @@ impl<'a> CompanionClientRepo<'a> {
         Ok(())
     }
 
-    pub fn companion_cache_total_bytes(&self, host_id: &str) -> Result<u64, LibraryError> {
+    pub fn companion_cache_total_bytes(&self, host_id: &HostId) -> Result<u64, LibraryError> {
         Ok(self.library.conn.query_row(
             "SELECT COALESCE(SUM(cache_bytes), 0) FROM companion_tracks \
              WHERE host_id = ?1 AND cache_path IS NOT NULL",
-            [host_id],
+            [host_id.as_str()],
             |row| row.get::<_, u64>(0),
         )?)
     }
@@ -403,7 +415,7 @@ impl<'a> CompanionClientRepo<'a> {
     /// Every track from `host_id` recorded as having cached audio.
     pub fn companion_cached_tracks(
         &self,
-        host_id: &str,
+        host_id: &HostId,
     ) -> Result<Vec<CompanionTrack>, LibraryError> {
         let mut stmt = self.library.conn.prepare(
             "SELECT track_id, host_id, remote_track_id, remote_audio_hash, \
@@ -411,7 +423,7 @@ impl<'a> CompanionClientRepo<'a> {
                         remote_music_map_at, music_map_fetched_at \
              FROM companion_tracks WHERE host_id = ?1 AND cache_path IS NOT NULL",
         )?;
-        let rows = stmt.query_map([host_id], decode_companion_track)?;
+        let rows = stmt.query_map([host_id.as_str()], decode_companion_track)?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
@@ -419,7 +431,7 @@ impl<'a> CompanionClientRepo<'a> {
     /// ordered least-recently-played first for LRU eviction.
     pub fn companion_cache_eviction_candidates(
         &self,
-        host_id: &str,
+        host_id: &HostId,
     ) -> Result<Vec<CompanionTrack>, LibraryError> {
         let mut stmt = self.library.conn.prepare(
             "SELECT ct.track_id, ct.host_id, ct.remote_track_id, ct.remote_audio_hash, \
@@ -437,19 +449,24 @@ impl<'a> CompanionClientRepo<'a> {
                ) \
              ORDER BY COALESCE(ct.last_played_at, 0) ASC, ct.track_id ASC",
         )?;
-        let rows = stmt.query_map([host_id], decode_companion_track)?;
+        let rows = stmt.query_map([host_id.as_str()], decode_companion_track)?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     // --- Vibe mapping ---
 
     /// The local Vibe for each desktop Vibe of `host_id` seen in the last sync.
-    pub fn companion_vibe_map(&self, host_id: &str) -> Result<HashMap<i64, VibeId>, LibraryError> {
+    pub fn companion_vibe_map(
+        &self,
+        host_id: &HostId,
+    ) -> Result<HashMap<RemoteVibeId, VibeId>, LibraryError> {
         let mut stmt = self
             .library
             .conn
             .prepare("SELECT remote_vibe_id, vibe_id FROM companion_vibes WHERE host_id = ?1")?;
-        let rows = stmt.query_map([host_id], |row| Ok((row.get(0)?, VibeId(row.get(1)?))))?;
+        let rows = stmt.query_map([host_id.as_str()], |row| {
+            Ok((RemoteVibeId(row.get(0)?), VibeId(row.get(1)?)))
+        })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
@@ -457,11 +474,11 @@ impl<'a> CompanionClientRepo<'a> {
     pub fn vibe_is_on_another_host(
         &self,
         vibe: VibeId,
-        host_id: &str,
+        host_id: &HostId,
     ) -> Result<bool, LibraryError> {
         Ok(self.library.conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM companion_vibes WHERE vibe_id = ?1 AND host_id <> ?2)",
-            params![vibe.0, host_id],
+            params![vibe.0, host_id.as_str()],
             |row| row.get(0),
         )?)
     }
@@ -469,16 +486,19 @@ impl<'a> CompanionClientRepo<'a> {
     /// Replaces the desktop-to-local Vibe mapping of `host_id`.
     pub fn replace_companion_vibe_map(
         &self,
-        host_id: &str,
-        pairs: &HashMap<i64, VibeId>,
+        host_id: &HostId,
+        pairs: &HashMap<RemoteVibeId, VibeId>,
     ) -> Result<(), LibraryError> {
         let tx = self.library.write_tx()?;
-        tx.execute("DELETE FROM companion_vibes WHERE host_id = ?1", [host_id])?;
+        tx.execute(
+            "DELETE FROM companion_vibes WHERE host_id = ?1",
+            [host_id.as_str()],
+        )?;
         for (remote_id, vibe) in pairs {
             tx.execute(
                 "INSERT OR REPLACE INTO companion_vibes (vibe_id, host_id, remote_vibe_id) \
                  VALUES (?1, ?2, ?3)",
-                params![vibe.0, host_id, remote_id],
+                params![vibe.0, host_id.as_str(), remote_id.0],
             )?;
         }
         tx.commit()?;
@@ -490,7 +510,7 @@ impl<'a> CompanionClientRepo<'a> {
     pub fn vibe_has_tracks_outside_host(
         &self,
         vibe: VibeId,
-        host_id: &str,
+        host_id: &HostId,
     ) -> Result<bool, LibraryError> {
         Ok(self.library.conn.query_row(
             "SELECT EXISTS ( \
@@ -501,47 +521,51 @@ impl<'a> CompanionClientRepo<'a> {
                  LEFT JOIN companion_tracks ct \
                     ON ct.track_id = tv.track_id AND ct.host_id = ?2 \
                  WHERE root.id = ?1 AND ct.track_id IS NULL)",
-            params![vibe.0, host_id],
+            params![vibe.0, host_id.as_str()],
             |row| row.get(0),
         )?)
     }
 
     // --- Offline Vibe pins ---
 
-    pub fn pin_companion_vibe(&self, host_id: &str, vibe_slug: &str) -> Result<(), LibraryError> {
+    pub fn pin_companion_vibe(
+        &self,
+        host_id: &HostId,
+        vibe_slug: &str,
+    ) -> Result<(), LibraryError> {
         self.library.conn.execute(
             "INSERT INTO companion_pinned_vibes (host_id, vibe_slug, pinned_at) \
              VALUES (?1, ?2, ?3) \
              ON CONFLICT (host_id, vibe_slug) DO NOTHING",
-            params![host_id, vibe_slug, now_millis()],
+            params![host_id.as_str(), vibe_slug, now_millis()],
         )?;
         Ok(())
     }
 
     pub fn unpin_companion_vibe(
         &self,
-        host_id: &str,
+        host_id: &HostId,
         vibe_slug: &str,
     ) -> Result<bool, LibraryError> {
         let deleted = self.library.conn.execute(
             "DELETE FROM companion_pinned_vibes WHERE host_id = ?1 AND vibe_slug = ?2",
-            params![host_id, vibe_slug],
+            params![host_id.as_str(), vibe_slug],
         )?;
         Ok(deleted > 0)
     }
 
     pub fn list_pinned_companion_vibes(
         &self,
-        host_id: &str,
+        host_id: &HostId,
     ) -> Result<Vec<CompanionPinnedVibe>, LibraryError> {
         let mut stmt = self.library.conn.prepare(
             "SELECT host_id, vibe_slug, pinned_at \
              FROM companion_pinned_vibes \
              WHERE host_id = ?1 ORDER BY vibe_slug ASC",
         )?;
-        let rows = stmt.query_map([host_id], |row| {
+        let rows = stmt.query_map([host_id.as_str()], |row| {
             Ok(CompanionPinnedVibe {
-                host_id: row.get(0)?,
+                host_id: HostId::new(row.get::<_, String>(0)?),
                 vibe_slug: row.get(1)?,
                 pinned_at: row.get(2)?,
             })
@@ -553,7 +577,7 @@ impl<'a> CompanionClientRepo<'a> {
     /// cached at `desired_quality`.
     pub fn list_unfetched_pinned_tracks(
         &self,
-        host_id: &str,
+        host_id: &HostId,
         desired_quality: CompanionAudioQuality,
     ) -> Result<Vec<CompanionTrack>, LibraryError> {
         let mut stmt = self.library.conn.prepare(
@@ -570,7 +594,7 @@ impl<'a> CompanionClientRepo<'a> {
              ORDER BY ct.track_id ASC",
         )?;
         let rows = stmt.query_map(
-            params![host_id, desired_quality.as_str()],
+            params![host_id.as_str(), desired_quality.as_str()],
             decode_companion_track,
         )?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -580,7 +604,7 @@ impl<'a> CompanionClientRepo<'a> {
     /// hasn't fetched, so they can be fetched for offline use.
     pub fn pinned_tracks_needing_music_map(
         &self,
-        host_id: &str,
+        host_id: &HostId,
     ) -> Result<Vec<TrackId>, LibraryError> {
         let mut stmt = self.library.conn.prepare(
             "SELECT DISTINCT ct.track_id \
@@ -594,7 +618,7 @@ impl<'a> CompanionClientRepo<'a> {
                AND ct.remote_music_map_at IS NOT ct.music_map_fetched_at \
              ORDER BY ct.track_id ASC",
         )?;
-        let rows = stmt.query_map([host_id], |row| Ok(TrackId(row.get(0)?)))?;
+        let rows = stmt.query_map([host_id.as_str()], |row| Ok(TrackId(row.get(0)?)))?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
@@ -602,10 +626,10 @@ impl<'a> CompanionClientRepo<'a> {
 
     /// The newest edit queued for `host_id`, as its place in the queue. Cheap
     /// enough to ask between tracks of a catalog import.
-    pub fn companion_outbox_head(&self, host_id: &str) -> Result<i64, LibraryError> {
+    pub fn companion_outbox_head(&self, host_id: &HostId) -> Result<i64, LibraryError> {
         Ok(self.library.conn.query_row(
             "SELECT COALESCE(MAX(seq), 0) FROM companion_outbox WHERE host_id = ?1",
-            [host_id],
+            [host_id.as_str()],
             |row| row.get(0),
         )?)
     }
@@ -613,21 +637,24 @@ impl<'a> CompanionClientRepo<'a> {
     /// Track IDs on `host_id` (the host's own IDs) that have a queued edit not
     /// yet sent. A catalog import leaves their Vibes, overrides, and review
     /// alone, so it does not undo an edit that is still on its way.
-    pub fn companion_pending_track_ids(&self, host_id: &str) -> Result<HashSet<i64>, LibraryError> {
+    pub fn companion_pending_track_ids(
+        &self,
+        host_id: &HostId,
+    ) -> Result<HashSet<RemoteTrackId>, LibraryError> {
         let mut stmt = self.library.conn.prepare(
             "SELECT DISTINCT remote_track_id FROM companion_outbox \
              WHERE host_id = ?1 AND remote_track_id IS NOT NULL",
         )?;
-        let rows = stmt.query_map([host_id], |row| row.get::<_, i64>(0))?;
+        let rows = stmt.query_map([host_id.as_str()], |row| Ok(RemoteTrackId(row.get(0)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
     pub fn enqueue_companion_op(
         &self,
-        op_id: &str,
-        host_id: &str,
+        op_id: &OpId,
+        host_id: &HostId,
         kind: &str,
-        remote_track_id: Option<i64>,
+        remote_track_id: Option<RemoteTrackId>,
         payload: &str,
     ) -> Result<i64, LibraryError> {
         let steady = SteadyTime::now();
@@ -636,10 +663,10 @@ impl<'a> CompanionClientRepo<'a> {
              (op_id, host_id, kind, remote_track_id, payload, created_at, boot_id, since_boot_ms) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
-                op_id,
-                host_id,
+                op_id.as_str(),
+                host_id.as_str(),
                 kind,
-                remote_track_id,
+                remote_track_id.map(|id| id.0),
                 payload,
                 now_millis(),
                 steady.as_ref().map(|time| &time.boot_id),
@@ -654,10 +681,10 @@ impl<'a> CompanionClientRepo<'a> {
     /// an edit at a known time.
     pub fn enqueue_companion_op_at(
         &self,
-        op_id: &str,
-        host_id: &str,
+        op_id: &OpId,
+        host_id: &HostId,
         kind: &str,
-        remote_track_id: Option<i64>,
+        remote_track_id: Option<RemoteTrackId>,
         payload: &str,
         created_at: i64,
     ) -> Result<i64, LibraryError> {
@@ -665,24 +692,31 @@ impl<'a> CompanionClientRepo<'a> {
             "INSERT INTO companion_outbox \
              (op_id, host_id, kind, remote_track_id, payload, created_at, boot_id, since_boot_ms) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, NULL)",
-            params![op_id, host_id, kind, remote_track_id, payload, created_at],
+            params![
+                op_id.as_str(),
+                host_id.as_str(),
+                kind,
+                remote_track_id.map(|id| id.0),
+                payload,
+                created_at
+            ],
         )?;
         Ok(self.library.conn.last_insert_rowid())
     }
 
     pub fn list_companion_outbox(
         &self,
-        host_id: &str,
+        host_id: &HostId,
     ) -> Result<Vec<CompanionOutboxEntry>, LibraryError> {
         let mut stmt = self.library.conn.prepare(
             "SELECT seq, op_id, host_id, kind, payload, created_at, boot_id, since_boot_ms \
              FROM companion_outbox WHERE host_id = ?1 ORDER BY seq ASC",
         )?;
-        let rows = stmt.query_map([host_id], |row| {
+        let rows = stmt.query_map([host_id.as_str()], |row| {
             Ok(CompanionOutboxEntry {
                 seq: row.get(0)?,
-                op_id: row.get(1)?,
-                host_id: row.get(2)?,
+                op_id: OpId::new(row.get::<_, String>(1)?),
+                host_id: HostId::new(row.get::<_, String>(2)?),
                 kind: row.get(3)?,
                 payload: row.get(4)?,
                 created_at: row.get(5)?,
@@ -697,22 +731,25 @@ impl<'a> CompanionClientRepo<'a> {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    pub fn delete_companion_outbox_ops(&self, op_ids: &[String]) -> Result<usize, LibraryError> {
+    pub fn delete_companion_outbox_ops(&self, op_ids: &[OpId]) -> Result<usize, LibraryError> {
         // A savepoint inside [`Library::transaction`], so a caller can settle
         // the queue and record why in one step.
         let tx = self.library.write_tx()?;
         let mut deleted = 0usize;
         for op_id in op_ids {
-            deleted += tx.execute("DELETE FROM companion_outbox WHERE op_id = ?1", [op_id])?;
+            deleted += tx.execute(
+                "DELETE FROM companion_outbox WHERE op_id = ?1",
+                [op_id.as_str()],
+            )?;
         }
         tx.commit()?;
         Ok(deleted)
     }
 
-    pub fn companion_outbox_count(&self, host_id: &str) -> Result<u64, LibraryError> {
+    pub fn companion_outbox_count(&self, host_id: &HostId) -> Result<u64, LibraryError> {
         Ok(self.library.conn.query_row(
             "SELECT COUNT(*) FROM companion_outbox WHERE host_id = ?1",
-            [host_id],
+            [host_id.as_str()],
             |row| row.get::<_, u64>(0),
         )?)
     }
@@ -720,7 +757,7 @@ impl<'a> CompanionClientRepo<'a> {
     /// Keeps an edit the host turned down, with the reason it gave.
     pub fn record_rejected_companion_op(
         &self,
-        host_id: &str,
+        host_id: &HostId,
         entry: &CompanionOutboxEntry,
         reason: &str,
     ) -> Result<(), LibraryError> {
@@ -729,8 +766,8 @@ impl<'a> CompanionClientRepo<'a> {
              (host_id, op_id, kind, payload, reason, created_at, rejected_at) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
-                host_id,
-                entry.op_id,
+                host_id.as_str(),
+                entry.op_id.as_str(),
                 entry.kind,
                 entry.payload,
                 reason,
@@ -750,7 +787,7 @@ impl<'a> CompanionClientRepo<'a> {
         let rows = stmt.query_map([], |row| {
             Ok(CompanionRejectedOp {
                 id: row.get(0)?,
-                host_id: row.get(1)?,
+                host_id: HostId::new(row.get::<_, String>(1)?),
                 kind: row.get(2)?,
                 payload: row.get(3)?,
                 reason: row.get(4)?,
@@ -783,7 +820,7 @@ impl<'a> CompanionClientRepo<'a> {
 impl Library {
     pub fn upsert_companion_host(
         &self,
-        host_id: &str,
+        host_id: &HostId,
         name: &str,
         base_url: &str,
         token: &str,
@@ -792,7 +829,7 @@ impl Library {
             .upsert_companion_host(host_id, name, base_url, token)
     }
 
-    pub fn companion_host(&self, host_id: &str) -> Result<Option<CompanionHost>, LibraryError> {
+    pub fn companion_host(&self, host_id: &HostId) -> Result<Option<CompanionHost>, LibraryError> {
         self.companion_client().companion_host(host_id)
     }
 
@@ -802,29 +839,33 @@ impl Library {
 
     pub fn update_companion_host_sync(
         &self,
-        host_id: &str,
+        host_id: &HostId,
         last_rev: u64,
     ) -> Result<(), LibraryError> {
         self.companion_client()
             .update_companion_host_sync(host_id, last_rev)
     }
 
-    pub fn forget_companion_host_rev(&self, host_id: &str) -> Result<(), LibraryError> {
+    pub fn forget_companion_host_rev(&self, host_id: &HostId) -> Result<(), LibraryError> {
         self.companion_client().forget_companion_host_rev(host_id)
     }
 
-    pub fn companion_host_epoch(&self, host_id: &str) -> Result<Option<String>, LibraryError> {
+    pub fn companion_host_epoch(&self, host_id: &HostId) -> Result<Option<String>, LibraryError> {
         self.companion_client().companion_host_epoch(host_id)
     }
 
-    pub fn set_companion_host_epoch(&self, host_id: &str, epoch: &str) -> Result<(), LibraryError> {
+    pub fn set_companion_host_epoch(
+        &self,
+        host_id: &HostId,
+        epoch: &str,
+    ) -> Result<(), LibraryError> {
         self.companion_client()
             .set_companion_host_epoch(host_id, epoch)
     }
 
     pub fn update_companion_host_address(
         &self,
-        host_id: &str,
+        host_id: &HostId,
         base_url: &str,
     ) -> Result<(), LibraryError> {
         self.companion_client()
@@ -833,7 +874,7 @@ impl Library {
 
     pub fn update_companion_host_prefs(
         &self,
-        host_id: &str,
+        host_id: &HostId,
         audio_quality: CompanionAudioQuality,
         cache_limit_mb: u64,
     ) -> Result<(), LibraryError> {
@@ -841,15 +882,15 @@ impl Library {
             .update_companion_host_prefs(host_id, audio_quality, cache_limit_mb)
     }
 
-    pub fn delete_companion_host(&self, host_id: &str) -> Result<bool, LibraryError> {
+    pub fn delete_companion_host(&self, host_id: &HostId) -> Result<bool, LibraryError> {
         self.companion_client().delete_companion_host(host_id)
     }
 
     pub fn upsert_companion_track(
         &self,
         track_id: TrackId,
-        host_id: &str,
-        remote_track_id: i64,
+        host_id: &HostId,
+        remote_track_id: RemoteTrackId,
         remote_audio_hash: Option<&str>,
     ) -> Result<(), LibraryError> {
         self.companion_client().upsert_companion_track(
@@ -870,8 +911,8 @@ impl Library {
 
     pub fn companion_track_by_remote_id(
         &self,
-        host_id: &str,
-        remote_track_id: i64,
+        host_id: &HostId,
+        remote_track_id: RemoteTrackId,
     ) -> Result<Option<CompanionTrack>, LibraryError> {
         self.companion_client()
             .companion_track_by_remote_id(host_id, remote_track_id)
@@ -879,8 +920,8 @@ impl Library {
 
     pub fn forget_absent_companion_tracks(
         &self,
-        host_id: &str,
-        present: &HashSet<i64>,
+        host_id: &HostId,
+        present: &HashSet<RemoteTrackId>,
     ) -> Result<(usize, Vec<PathBuf>), LibraryError> {
         self.companion_client()
             .forget_absent_companion_tracks(host_id, present)
@@ -942,33 +983,36 @@ impl Library {
             .touch_companion_track_played(track_id)
     }
 
-    pub fn companion_cache_total_bytes(&self, host_id: &str) -> Result<u64, LibraryError> {
+    pub fn companion_cache_total_bytes(&self, host_id: &HostId) -> Result<u64, LibraryError> {
         self.companion_client().companion_cache_total_bytes(host_id)
     }
 
     pub fn companion_cached_tracks(
         &self,
-        host_id: &str,
+        host_id: &HostId,
     ) -> Result<Vec<CompanionTrack>, LibraryError> {
         self.companion_client().companion_cached_tracks(host_id)
     }
 
     pub fn companion_cache_eviction_candidates(
         &self,
-        host_id: &str,
+        host_id: &HostId,
     ) -> Result<Vec<CompanionTrack>, LibraryError> {
         self.companion_client()
             .companion_cache_eviction_candidates(host_id)
     }
 
-    pub fn companion_vibe_map(&self, host_id: &str) -> Result<HashMap<i64, VibeId>, LibraryError> {
+    pub fn companion_vibe_map(
+        &self,
+        host_id: &HostId,
+    ) -> Result<HashMap<RemoteVibeId, VibeId>, LibraryError> {
         self.companion_client().companion_vibe_map(host_id)
     }
 
     pub fn vibe_is_on_another_host(
         &self,
         vibe: VibeId,
-        host_id: &str,
+        host_id: &HostId,
     ) -> Result<bool, LibraryError> {
         self.companion_client()
             .vibe_is_on_another_host(vibe, host_id)
@@ -976,8 +1020,8 @@ impl Library {
 
     pub fn replace_companion_vibe_map(
         &self,
-        host_id: &str,
-        pairs: &HashMap<i64, VibeId>,
+        host_id: &HostId,
+        pairs: &HashMap<RemoteVibeId, VibeId>,
     ) -> Result<(), LibraryError> {
         self.companion_client()
             .replace_companion_vibe_map(host_id, pairs)
@@ -986,20 +1030,24 @@ impl Library {
     pub fn vibe_has_tracks_outside_host(
         &self,
         vibe: VibeId,
-        host_id: &str,
+        host_id: &HostId,
     ) -> Result<bool, LibraryError> {
         self.companion_client()
             .vibe_has_tracks_outside_host(vibe, host_id)
     }
 
-    pub fn pin_companion_vibe(&self, host_id: &str, vibe_slug: &str) -> Result<(), LibraryError> {
+    pub fn pin_companion_vibe(
+        &self,
+        host_id: &HostId,
+        vibe_slug: &str,
+    ) -> Result<(), LibraryError> {
         self.companion_client()
             .pin_companion_vibe(host_id, vibe_slug)
     }
 
     pub fn unpin_companion_vibe(
         &self,
-        host_id: &str,
+        host_id: &HostId,
         vibe_slug: &str,
     ) -> Result<bool, LibraryError> {
         self.companion_client()
@@ -1008,14 +1056,14 @@ impl Library {
 
     pub fn list_pinned_companion_vibes(
         &self,
-        host_id: &str,
+        host_id: &HostId,
     ) -> Result<Vec<CompanionPinnedVibe>, LibraryError> {
         self.companion_client().list_pinned_companion_vibes(host_id)
     }
 
     pub fn list_unfetched_pinned_tracks(
         &self,
-        host_id: &str,
+        host_id: &HostId,
         desired_quality: CompanionAudioQuality,
     ) -> Result<Vec<CompanionTrack>, LibraryError> {
         self.companion_client()
@@ -1024,26 +1072,29 @@ impl Library {
 
     pub fn pinned_tracks_needing_music_map(
         &self,
-        host_id: &str,
+        host_id: &HostId,
     ) -> Result<Vec<TrackId>, LibraryError> {
         self.companion_client()
             .pinned_tracks_needing_music_map(host_id)
     }
 
-    pub fn companion_outbox_head(&self, host_id: &str) -> Result<i64, LibraryError> {
+    pub fn companion_outbox_head(&self, host_id: &HostId) -> Result<i64, LibraryError> {
         self.companion_client().companion_outbox_head(host_id)
     }
 
-    pub fn companion_pending_track_ids(&self, host_id: &str) -> Result<HashSet<i64>, LibraryError> {
+    pub fn companion_pending_track_ids(
+        &self,
+        host_id: &HostId,
+    ) -> Result<HashSet<RemoteTrackId>, LibraryError> {
         self.companion_client().companion_pending_track_ids(host_id)
     }
 
     pub fn enqueue_companion_op(
         &self,
-        op_id: &str,
-        host_id: &str,
+        op_id: &OpId,
+        host_id: &HostId,
         kind: &str,
-        remote_track_id: Option<i64>,
+        remote_track_id: Option<RemoteTrackId>,
         payload: &str,
     ) -> Result<i64, LibraryError> {
         self.companion_client()
@@ -1052,10 +1103,10 @@ impl Library {
 
     pub fn enqueue_companion_op_at(
         &self,
-        op_id: &str,
-        host_id: &str,
+        op_id: &OpId,
+        host_id: &HostId,
         kind: &str,
-        remote_track_id: Option<i64>,
+        remote_track_id: Option<RemoteTrackId>,
         payload: &str,
         created_at: i64,
     ) -> Result<i64, LibraryError> {
@@ -1071,22 +1122,22 @@ impl Library {
 
     pub fn list_companion_outbox(
         &self,
-        host_id: &str,
+        host_id: &HostId,
     ) -> Result<Vec<CompanionOutboxEntry>, LibraryError> {
         self.companion_client().list_companion_outbox(host_id)
     }
 
-    pub fn delete_companion_outbox_ops(&self, op_ids: &[String]) -> Result<usize, LibraryError> {
+    pub fn delete_companion_outbox_ops(&self, op_ids: &[OpId]) -> Result<usize, LibraryError> {
         self.companion_client().delete_companion_outbox_ops(op_ids)
     }
 
-    pub fn companion_outbox_count(&self, host_id: &str) -> Result<u64, LibraryError> {
+    pub fn companion_outbox_count(&self, host_id: &HostId) -> Result<u64, LibraryError> {
         self.companion_client().companion_outbox_count(host_id)
     }
 
     pub fn record_rejected_companion_op(
         &self,
-        host_id: &str,
+        host_id: &HostId,
         entry: &CompanionOutboxEntry,
         reason: &str,
     ) -> Result<(), LibraryError> {

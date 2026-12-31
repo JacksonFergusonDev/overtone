@@ -156,7 +156,8 @@ mod tests {
     use std::collections::BTreeMap;
 
     use overtone_model::{
-        IntegrityCheck, MetadataField, NewSuggestion, QualityReport, QualityVerdict, ReviewStatus,
+        HostId, IntegrityCheck, MetadataField, NewSuggestion, QualityReport, QualityVerdict,
+        ReviewStatus,
     };
 
     use super::*;
@@ -190,11 +191,16 @@ mod tests {
     #[test]
     fn write_methods_compose_inside_transaction_and_roll_back_on_error() {
         let lib = Library::open_in_memory().expect("open");
-        lib.upsert_companion_host("host-1", "Server", "http://127.0.0.1:1234", "tok")
-            .expect("host");
+        lib.upsert_companion_host(
+            &HostId::new("host-1"),
+            "Server",
+            "http://127.0.0.1:1234",
+            "tok",
+        )
+        .expect("host");
 
         let config = MirrorConfig {
-            host_id: "host-1".to_owned(),
+            host_id: HostId::new("host-1"),
             root: "/tmp/mirror".to_owned(),
             all_tracks: true,
             vibe_slugs: Vec::new(),
@@ -259,7 +265,11 @@ mod tests {
         assert_eq!(lib.setting::<String>("k1").expect("k1"), None);
         assert_eq!(lib.setting::<Vec<String>>("k2").expect("k2"), None);
         assert!(lib.tracks().expect("tracks").is_empty());
-        assert!(lib.mirror_config("host-1").expect("mirror").is_none());
+        assert!(
+            lib.mirror_config(&HostId::new("host-1"))
+                .expect("mirror")
+                .is_none()
+        );
 
         // Commit path: all nested writes succeed together.
         lib.transaction(run_writes).expect("commit");
@@ -280,7 +290,10 @@ mod tests {
                 .data,
             vec![5, 6, 7]
         );
-        assert_eq!(lib.mirror_config("host-1").expect("mirror"), Some(config));
+        assert_eq!(
+            lib.mirror_config(&HostId::new("host-1")).expect("mirror"),
+            Some(config)
+        );
     }
 
     #[test]

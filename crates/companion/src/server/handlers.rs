@@ -10,7 +10,7 @@ use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use overtone_library::Library;
-use overtone_model::{AudioFormat, TrackId};
+use overtone_model::{AudioFormat, DeviceId, RemoteTrackId, TrackId};
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
@@ -19,7 +19,7 @@ use uuid::Uuid;
 use super::ServerState;
 use super::catalog_cache::{CachedCatalog, accepts_gzip, gzip, json_response};
 use crate::CompanionError;
-use crate::catalog::{apply_ops, export_catalog};
+use crate::catalog::{apply_ops, export_catalog, own_track_id};
 use crate::protocol::{
     AudioQuery, CATALOG_FORMATS, HealthResponse, IdentityResponse, MusicMapResponse,
     OpsBatchRequest, OpsBatchResponse, PROTOCOL_VERSION, PairRequest, PairResponse,
@@ -113,7 +113,7 @@ fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
         .filter(|t| !t.is_empty())
 }
 
-fn authenticate_request(lib: &Library, headers: &HeaderMap) -> Result<String, ApiError> {
+fn authenticate_request(lib: &Library, headers: &HeaderMap) -> Result<DeviceId, ApiError> {
     let token = extract_bearer_token(headers)
         .ok_or_else(|| ApiError::unauthorized("missing bearer token"))?;
     let hashed = hash_token(token);
@@ -146,7 +146,7 @@ pub(super) async fn handle_pair(
     } else {
         device_name
     };
-    let device_id = Uuid::new_v4().to_string();
+    let device_id = DeviceId::new(Uuid::new_v4().to_string());
     let token = generate_token();
     let token_hash = hash_token(&token);
     let lib_path = state.config.library_path.clone();
@@ -344,14 +344,14 @@ pub(super) async fn handle_catalog(
 pub(super) async fn handle_waveform(
     State(state): State<ServerState>,
     headers: HeaderMap,
-    AxumPath(id): AxumPath<i64>,
+    AxumPath(id): AxumPath<RemoteTrackId>,
 ) -> Result<Response, ApiError> {
     let lib_path = state.config.library_path.clone();
 
     let data = tokio::task::spawn_blocking(move || -> Result<Option<Vec<u8>>, ApiError> {
         let lib = Library::open(&lib_path)?;
         let _device_id = authenticate_request(&lib, &headers)?;
-        let stored = lib.waveform(TrackId(id))?;
+        let stored = lib.waveform(own_track_id(id))?;
         Ok(stored.map(|w| w.data))
     })
     .await??;
@@ -373,7 +373,7 @@ pub(super) async fn handle_waveform(
 pub(super) async fn handle_music_map(
     State(state): State<ServerState>,
     headers: HeaderMap,
-    AxumPath(id): AxumPath<i64>,
+    AxumPath(id): AxumPath<RemoteTrackId>,
 ) -> Result<Response, ApiError> {
     let lib_path = state.config.library_path.clone();
     let wants_gzip = accepts_gzip(&headers);
@@ -381,10 +381,10 @@ pub(super) async fn handle_music_map(
     let body = tokio::task::spawn_blocking(move || -> Result<Option<Vec<u8>>, ApiError> {
         let lib = Library::open(&lib_path)?;
         let _device_id = authenticate_request(&lib, &headers)?;
-        let Some(stored) = lib.music_map(TrackId(id))? else {
+        let Some(stored) = lib.music_map(own_track_id(id))? else {
             return Ok(None);
         };
-        let current_audio = lib.track(TrackId(id))?.audio_hash;
+        let current_audio = lib.track(own_track_id(id))?.audio_hash;
         if stored.data.is_empty()
             || (stored.audio_hash.is_some() && stored.audio_hash != current_audio)
         {
@@ -422,7 +422,7 @@ struct PreparedAudio {
     format: Option<AudioFormat>,
     sample_rate_hz: Option<u32>,
     audio_hash: Option<String>,
-    track_id: i64,
+    track_id: TrackId,
     file_size: u64,
     modified_at: overtone_model::UnixMillis,
 }
@@ -449,7 +449,7 @@ enum AudioResolution {
 pub(super) async fn handle_audio(
     State(state): State<ServerState>,
     headers: HeaderMap,
-    AxumPath(id): AxumPath<i64>,
+    AxumPath(id): AxumPath<RemoteTrackId>,
     Query(query): Query<AudioQuery>,
 ) -> Result<Response, ApiError> {
     let lib_path = state.config.library_path.clone();
@@ -468,7 +468,7 @@ pub(super) async fn handle_audio(
         let lib = Library::open(&lib_path)?;
         let _device_id = authenticate_request(&lib, &headers)?;
         let track = lib
-            .track(TrackId(id))
+            .track(own_track_id(id))
             .map_err(|_| ApiError::not_found(format!("track {id} not found")))?;
         let source = PathBuf::from(&track.path);
         if !source.is_file() {
@@ -481,7 +481,7 @@ pub(super) async fn handle_audio(
             format: track.properties.format,
             sample_rate_hz: track.properties.sample_rate_hz,
             audio_hash: track.audio_hash.as_deref(),
-            track_id: id,
+            track_id: track.id,
             file_size: track.file_size,
             modified_at: track.modified_at,
         };

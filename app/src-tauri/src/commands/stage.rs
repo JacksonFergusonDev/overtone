@@ -400,6 +400,7 @@ mod tests {
     #[test]
     fn a_paired_desktops_track_is_tinted_by_its_downloaded_copy() {
         use overtone_core::library::{CompanionAudioQuality, ScannedTrack};
+        use overtone_core::model::{HostId, RemoteTrackId};
 
         let dir = TempDir::new().expect("tempdir");
         let state = scanned_state(&dir, 1);
@@ -411,8 +412,13 @@ mod tests {
                     path: "companion://mac/1/a.flac".into(),
                     ..ScannedTrack::default()
                 })?;
-                library.upsert_companion_host("mac", "Mac", "http://127.0.0.1:9", "t")?;
-                library.upsert_companion_track(id, "mac", 1, None)?;
+                library.upsert_companion_host(
+                    &HostId::new("mac"),
+                    "Mac",
+                    "http://127.0.0.1:9",
+                    "t",
+                )?;
+                library.upsert_companion_track(id, &HostId::new("mac"), RemoteTrackId(1), None)?;
                 Ok(id)
             })
             .expect("track");

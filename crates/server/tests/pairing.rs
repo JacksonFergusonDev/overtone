@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use overtone_companion::{CompanionClient, CompanionError, PairRequest};
 use overtone_library::Library;
+use overtone_model::HostId;
 use overtone_server::pairing::{begin_pairing, list_devices, phone_urls, render_qr, revoke_device};
 use overtone_server::{RunningServer, ServerConfig, ServerError};
 use tempfile::TempDir;
@@ -126,7 +127,7 @@ fn a_code_for_another_server_is_refused_without_using_it_up() {
     let env = env();
     let payload = terminal_pairing(&env);
     let mut wrong_host = pair_request(&payload.code, "Pixel");
-    wrong_host.host_id = Some("some-other-host".to_owned());
+    wrong_host.host_id = Some(HostId::new("some-other-host"));
     let err = CompanionClient::pair_with(&env.url, &wrong_host).expect_err("refused");
     assert!(
         matches!(err, CompanionError::HttpStatus { status: 409, .. }),
@@ -171,10 +172,10 @@ fn devices_are_listed_and_revoked_by_name_or_id() {
 
     // By ID too, and a second revoke finds nothing active.
     let tablet = devices.iter().find(|d| d.name == "Tablet").expect("tablet");
-    revoke_device(&env.state, &tablet.device_id).expect("by id");
+    revoke_device(&env.state, tablet.device_id.as_str()).expect("by id");
     assert!(CompanionClient::new(&env.url, other).health().is_err());
     assert!(matches!(
-        revoke_device(&env.state, &tablet.device_id),
+        revoke_device(&env.state, tablet.device_id.as_str()),
         Err(ServerError::NoSuchDevice(_))
     ));
     env.runtime.block_on(env.server.shutdown());

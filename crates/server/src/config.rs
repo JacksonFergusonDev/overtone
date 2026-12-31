@@ -4,6 +4,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
+use overtone_core::model::{DeviceId, HostId};
 use overtone_core::scan::add_root;
 use overtone_fs::ProtectedRoots;
 use overtone_library::Library;
@@ -147,7 +148,7 @@ pub struct Prepared {
     pub transcode_dir: PathBuf,
     /// Remembers the highest catalog revision phones were told.
     pub epoch_marker: PathBuf,
-    pub host_id: String,
+    pub host_id: HostId,
     /// Canonical music folders.
     pub music_roots: Vec<PathBuf>,
 }
@@ -189,8 +190,8 @@ pub enum ServerError {
     BadPublicUrl(String),
     #[error("no active paired phone matches {0}. Run `devices list`")]
     NoSuchDevice(String),
-    #[error("several active phones are named {name}: revoke one by its ID ({})", ids.join(", "))]
-    AmbiguousDevice { name: String, ids: Vec<String> },
+    #[error("several active phones are named {name}: revoke one by its ID ({})", ids.iter().map(DeviceId::as_str).collect::<Vec<_>>().join(", "))]
+    AmbiguousDevice { name: String, ids: Vec<DeviceId> },
     #[error("could not draw the QR code: {0}")]
     Qr(String),
     #[error("the scan stopped unexpectedly: {0}")]

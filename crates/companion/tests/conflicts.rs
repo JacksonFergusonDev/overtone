@@ -12,8 +12,9 @@ use overtone_companion::{
 };
 use overtone_library::{Library, ScannedTrack};
 use overtone_model::{
-    AudioFormat, AudioProperties, EmbeddedKeyBpm, MetadataField, QualityReport, QualityVerdict,
-    ReviewStatus, TrackId, TrackTags, VibeId, VibePath,
+    AudioFormat, AudioProperties, DeviceId, EmbeddedKeyBpm, HostId, MetadataField, OpId,
+    QualityReport, QualityVerdict, RemoteTrackId, RemoteVibeId, ReviewStatus, TrackId, TrackTags,
+    VibeId, VibePath,
 };
 
 struct Host {
@@ -98,11 +99,11 @@ impl Host {
         self.next_op += 1;
         apply_ops(
             &mut self.lib,
-            device,
+            &DeviceId::new(device),
             &OpsBatchRequest {
                 sent_at: NOW_ON_DEVICE,
                 ops: vec![CompanionOpEnvelope {
-                    op_id: format!("op-{}", self.next_op),
+                    op_id: OpId::new(format!("op-{}", self.next_op)),
                     created_at: NOW_ON_DEVICE - age_ms,
                     op,
                 }],
@@ -116,9 +117,9 @@ impl Host {
     fn assign(&self, vibe: VibeId, age_ms: i64) -> (CompanionOp, i64) {
         (
             CompanionOp::VibeAssign {
-                remote_track_id: self.track.0,
+                remote_track_id: RemoteTrackId(self.track.0),
                 vibe_slug: "dubs".to_owned(),
-                vibe_id: Some(vibe.0),
+                vibe_id: Some(RemoteVibeId(vibe.0)),
             },
             age_ms,
         )
@@ -151,15 +152,15 @@ impl Host {
 
 fn unassign(host: &Host, vibe: VibeId) -> CompanionOp {
     CompanionOp::VibeUnassign {
-        remote_track_id: host.track.0,
+        remote_track_id: RemoteTrackId(host.track.0),
         vibe_slug: "dubs".to_owned(),
-        vibe_id: Some(vibe.0),
+        vibe_id: Some(RemoteVibeId(vibe.0)),
     }
 }
 
 fn set_title(host: &Host, value: &str) -> CompanionOp {
     CompanionOp::SetFieldOverride {
-        remote_track_id: host.track.0,
+        remote_track_id: RemoteTrackId(host.track.0),
         field: MetadataField::Title,
         value: Some(value.to_owned()),
     }
@@ -167,14 +168,14 @@ fn set_title(host: &Host, value: &str) -> CompanionOp {
 
 fn clear_title(host: &Host) -> CompanionOp {
     CompanionOp::ClearFieldOverride {
-        remote_track_id: host.track.0,
+        remote_track_id: RemoteTrackId(host.track.0),
         field: MetadataField::Title,
     }
 }
 
 fn review(host: &Host, status: ReviewStatus) -> CompanionOp {
     CompanionOp::SetReview {
-        remote_track_id: host.track.0,
+        remote_track_id: RemoteTrackId(host.track.0),
         review: status,
     }
 }
@@ -358,7 +359,7 @@ fn ops_name_a_vibe_by_id_so_a_rename_does_not_lose_them() {
 
     // An older host or phone that only knows the slug still works.
     let by_slug = CompanionOp::VibeAssign {
-        remote_track_id: host.track.0,
+        remote_track_id: RemoteTrackId(host.track.0),
         vibe_slug: "rollers".to_owned(),
         vibe_id: None,
     };
@@ -423,7 +424,7 @@ fn resending_an_op_does_not_apply_it_twice() {
     let mut host = Host::new();
     let vibe = host.vibe("Dubs");
     let envelope = CompanionOpEnvelope {
-        op_id: "same".to_owned(),
+        op_id: OpId::new("same"),
         created_at: NOW_ON_DEVICE - 1000,
         op: host.assign(vibe, 0).0,
     };
@@ -433,12 +434,12 @@ fn resending_an_op_does_not_apply_it_twice() {
         catalog_epoch: None,
         last_rev: None,
     };
-    apply_ops(&mut host.lib, "device", &batch).expect("first");
+    apply_ops(&mut host.lib, &DeviceId::new("device"), &batch).expect("first");
     host.lib
         .unassign_vibe(&[host.track], vibe)
         .expect("unassign");
-    let second = apply_ops(&mut host.lib, "device", &batch).expect("second");
-    assert_eq!(second.applied, ["same"]);
+    let second = apply_ops(&mut host.lib, &DeviceId::new("device"), &batch).expect("second");
+    assert_eq!(second.applied, [OpId::new("same")]);
     assert!(!host.assigned(vibe), "the repeat changed nothing");
 }
 
@@ -507,7 +508,8 @@ fn edits_arriving_at_the_same_moment_still_resolve_by_time() {
     let send_all = |device: &str, age_ms: i64, assign: bool| {
         let mut lib = Library::open(&path).expect("library");
         for track in &tracks {
-            let (remote_track_id, vibe_slug, vibe_id) = (track.0, "dubs".to_owned(), Some(vibe.0));
+            let remote_track_id = RemoteTrackId(track.0);
+            let (vibe_slug, vibe_id) = ("dubs".to_owned(), Some(RemoteVibeId(vibe.0)));
             let op = if assign {
                 CompanionOp::VibeAssign {
                     remote_track_id,
@@ -524,11 +526,11 @@ fn edits_arriving_at_the_same_moment_still_resolve_by_time() {
             start.wait();
             apply_ops(
                 &mut lib,
-                device,
+                &DeviceId::new(device),
                 &OpsBatchRequest {
                     sent_at: NOW_ON_DEVICE,
                     ops: vec![CompanionOpEnvelope {
-                        op_id: format!("{device}-{}", track.0),
+                        op_id: OpId::new(format!("{device}-{}", track.0)),
                         created_at: NOW_ON_DEVICE - age_ms,
                         op,
                     }],
@@ -596,17 +598,17 @@ fn a_delete_from_before_a_restore_never_removes_a_vibe_by_its_name() {
     let batch = OpsBatchRequest {
         sent_at: NOW_ON_DEVICE,
         ops: vec![CompanionOpEnvelope {
-            op_id: "stale".to_owned(),
+            op_id: OpId::new("stale"),
             created_at: NOW_ON_DEVICE,
             op: CompanionOp::VibeDelete {
                 slug: "dubs".to_owned(),
-                vibe_id: Some(vibe.0),
+                vibe_id: Some(RemoteVibeId(vibe.0)),
             },
         }],
         catalog_epoch: Some("an-earlier-epoch".to_owned()),
         last_rev: Some(1),
     };
-    let kept = apply_ops(&mut host.lib, "phone", &batch).expect("apply");
+    let kept = apply_ops(&mut host.lib, &DeviceId::new("phone"), &batch).expect("apply");
     let left = host.lib.vibes().expect("vibes").len();
     assert_eq!((kept.skipped.len(), left), (1, 1), "{kept:?}");
     assert!(
@@ -624,18 +626,18 @@ fn a_delete_from_the_current_epoch_removes_the_vibe() {
     let batch = OpsBatchRequest {
         sent_at: NOW_ON_DEVICE,
         ops: vec![CompanionOpEnvelope {
-            op_id: "current".to_owned(),
+            op_id: OpId::new("current"),
             created_at: NOW_ON_DEVICE,
             op: CompanionOp::VibeDelete {
                 slug: "dubs".to_owned(),
-                vibe_id: Some(vibe.0),
+                vibe_id: Some(RemoteVibeId(vibe.0)),
             },
         }],
         catalog_epoch: Some(epoch),
         last_rev: Some(1),
     };
-    let response = apply_ops(&mut host.lib, "phone", &batch).expect("apply");
-    assert_eq!(response.applied, ["current"]);
+    let response = apply_ops(&mut host.lib, &DeviceId::new("phone"), &batch).expect("apply");
+    assert_eq!(response.applied, [OpId::new("current")]);
     assert!(host.lib.vibes().expect("vibes").is_empty());
 }
 
@@ -688,7 +690,10 @@ fn renaming_a_vibe_the_host_never_had_is_not_an_error() {
     assert_eq!(response.applied.len(), 1, "{:?}", response.skipped);
     assert!(host.lib.vibes().expect("vibes").is_empty());
     // One the host did have, and that is gone, is worth telling the user.
-    assert_eq!(host.send(rename(Some(99)), 0).skipped.len(), 1);
+    assert_eq!(
+        host.send(rename(Some(RemoteVibeId(99))), 0).skipped.len(),
+        1
+    );
     // And a rename by name still works, for a Vibe created just before.
     host.vibe("Mine");
     assert_eq!(host.send(rename(None), 0).applied.len(), 1);
@@ -701,7 +706,7 @@ fn renaming_a_vibe_the_host_never_had_is_not_an_error() {
 /// The Vibe names of the one track a phone has from `host`.
 fn vibes_of_track_from(phone: &Library, host: &str) -> Vec<String> {
     let track = phone
-        .companion_track_by_remote_id(host, 1)
+        .companion_track_by_remote_id(&HostId::new(host), RemoteTrackId(1))
         .expect("query")
         .expect("track")
         .track_id;
@@ -719,21 +724,26 @@ fn two_hosts_with_a_vibe_of_the_same_name_do_not_take_it_from_each_other() {
     let (mac, pi) = (Host::new(), Host::new());
     let mut phone = Library::open_in_memory().expect("phone");
     let sync = |phone: &mut Library, name: &str, host: &Host| {
-        let catalog = export_catalog(&host.lib, name, 0).expect("catalog");
-        import_catalog(phone, name, &catalog).expect("import");
+        let catalog = export_catalog(&host.lib, &HostId::new(name), 0).expect("catalog");
+        import_catalog(phone, &HostId::new(name), &catalog).expect("import");
     };
     for (name, host) in [("mac", &mac), ("pi", &pi)] {
         host.vibe("Padding");
         let dubs = host.vibe("Dubs");
         host.lib.assign_vibe(&[host.track], dubs).expect("assign");
         phone
-            .upsert_companion_host(name, name, "http://host", "token")
+            .upsert_companion_host(&HostId::new(name), name, "http://host", "token")
             .expect("host");
         sync(&mut phone, name, host);
     }
-    phone.pin_companion_vibe("mac", "dubs").expect("pin");
-    phone.pin_companion_vibe("pi", "dubs").expect("pin");
-    let map = |phone: &Library, host: &str| phone.companion_vibe_map(host).expect("map");
+    phone
+        .pin_companion_vibe(&HostId::new("mac"), "dubs")
+        .expect("pin");
+    phone
+        .pin_companion_vibe(&HostId::new("pi"), "dubs")
+        .expect("pin");
+    let map =
+        |phone: &Library, host: &str| phone.companion_vibe_map(&HostId::new(host)).expect("map");
     assert_eq!(map(&phone, "mac"), map(&phone, "pi"), "one Vibe, two hosts");
     assert_eq!(map(&phone, "mac").len(), 2);
 
@@ -749,7 +759,9 @@ fn two_hosts_with_a_vibe_of_the_same_name_do_not_take_it_from_each_other() {
         assert_eq!(vibes_of_track_from(&phone, "pi"), ["Dubs"]);
     }
     let pins = |host: &str| -> Vec<String> {
-        let pins = phone.list_pinned_companion_vibes(host).expect("pins");
+        let pins = phone
+            .list_pinned_companion_vibes(&HostId::new(host))
+            .expect("pins");
         pins.into_iter().map(|pin| pin.vibe_slug).collect()
     };
     assert_eq!(
