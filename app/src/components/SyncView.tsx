@@ -122,6 +122,82 @@ function RunningIndicators({
   );
 }
 
+type SyncBusy = ReturnType<typeof useSyncPlan>["busy"];
+
+function PreviewButton({
+  busy,
+  onPreview,
+}: {
+  busy: SyncBusy;
+  onPreview: () => Promise<void>;
+}) {
+  return (
+    <button
+      type="button"
+      className="btn"
+      disabled={busy !== null}
+      onClick={() => void onPreview()}
+    >
+      {busy === "plan" ? "Previewing…" : "Preview"}
+    </button>
+  );
+}
+
+/** Applies a previewed sync. Also off while the target is busy. */
+function ApplyButton({
+  busy,
+  disabled,
+  title,
+  onApply,
+}: {
+  busy: SyncBusy;
+  disabled: boolean;
+  title: string | undefined;
+  onApply: () => Promise<void>;
+}) {
+  return (
+    <button
+      type="button"
+      className="btn btn-primary"
+      disabled={busy !== null || disabled}
+      title={title}
+      onClick={() => void onApply()}
+    >
+      {busy === "write" ? "Applying…" : "Apply"}
+    </button>
+  );
+}
+
+function PlaylistTable({
+  playlists,
+}: {
+  playlists: { path: string[]; track_count: number }[];
+}) {
+  if (playlists.length === 0) return null;
+  return (
+    <table className="data-table">
+      <thead>
+        <tr>
+          <th scope="col">Playlist</th>
+          <th scope="col" className="num">
+            Tracks
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {playlists.map((playlist) => (
+          <tr key={playlist.path.join("/")}>
+            <td className="truncate" title={playlist.path.join(" / ")}>
+              {playlist.path.join(" / ")}
+            </td>
+            <td className="num">{playlist.track_count}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 function actionText(action: SeratoFileAction): string {
   switch (action.action) {
     case "create":
@@ -263,20 +339,10 @@ function SeratoSection({ running }: { running: RunningApps | null }) {
       description="Each vibe becomes a crate under the Overtone crate; nested vibes become subcrates."
       actions={
         <>
-          <button
-            type="button"
-            className="btn"
-            disabled={busy !== null}
-            onClick={() => void preview()}
-          >
-            {busy === "plan" ? "Previewing…" : "Preview"}
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={
-              busy !== null || plans === null || seratoRunning || noChanges
-            }
+          <PreviewButton busy={busy} onPreview={preview} />
+          <ApplyButton
+            busy={busy}
+            disabled={plans === null || seratoRunning || noChanges}
             title={
               seratoRunning
                 ? "Quit Serato first"
@@ -284,10 +350,8 @@ function SeratoSection({ running }: { running: RunningApps | null }) {
                   ? "Preview the changes first"
                   : undefined
             }
-            onClick={() => void apply()}
-          >
-            {busy === "write" ? "Applying…" : "Apply"}
-          </button>
+            onApply={apply}
+          />
         </>
       }
     >
@@ -349,14 +413,7 @@ function TagMirrorSection() {
       description="Optional: mirror vibes as hashtags such as #dubs/deep in each file's Comment, for smart crates and CDJ screens."
       actions={
         <>
-          <button
-            type="button"
-            className="btn"
-            disabled={busy !== null}
-            onClick={() => void preview()}
-          >
-            {busy === "plan" ? "Previewing…" : "Preview"}
-          </button>
+          <PreviewButton busy={busy} onPreview={preview} />
           <button
             type="button"
             className="btn btn-danger"
@@ -435,14 +492,7 @@ export function RekordboxSection({ running }: { running: RunningApps | null }) {
       description="Each vibe becomes a playlist under an Overtone folder in a rekordbox.xml file that Rekordbox imports."
       actions={
         <>
-          <button
-            type="button"
-            className="btn"
-            disabled={busy !== null}
-            onClick={() => void preview()}
-          >
-            {busy === "plan" ? "Previewing…" : "Preview"}
-          </button>
+          <PreviewButton busy={busy} onPreview={preview} />
           <button
             type="button"
             className="btn btn-primary"
@@ -474,28 +524,7 @@ export function RekordboxSection({ running }: { running: RunningApps | null }) {
                 ? "differs from the current file"
                 : "already up to date"}
           </p>
-          {plan.playlists.length > 0 && (
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th scope="col">Playlist</th>
-                  <th scope="col" className="num">
-                    Tracks
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {plan.playlists.map((playlist) => (
-                  <tr key={playlist.path.join("/")}>
-                    <td className="truncate" title={playlist.path.join(" / ")}>
-                      {playlist.path.join(" / ")}
-                    </td>
-                    <td className="num">{playlist.track_count}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
+          <PlaylistTable playlists={plan.playlists} />
         </div>
       )}
       {report && (
@@ -552,20 +581,10 @@ export function RekordboxTagsSection({
       description="Each vibe becomes a My Tag in an Overtone category of Rekordbox's own database, so you can filter by vibe without importing anything."
       actions={
         <>
-          <button
-            type="button"
-            className="btn"
-            disabled={busy !== null}
-            onClick={() => void preview()}
-          >
-            {busy === "plan" ? "Previewing…" : "Preview"}
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={
-              busy !== null || plan === null || !plan.changed || blocked
-            }
+          <PreviewButton busy={busy} onPreview={preview} />
+          <ApplyButton
+            busy={busy}
+            disabled={plan === null || !plan.changed || blocked}
             title={
               plan === null
                 ? "Preview the changes first"
@@ -573,10 +592,8 @@ export function RekordboxTagsSection({
                   ? "Quit Rekordbox and rekordboxAgent first"
                   : undefined
             }
-            onClick={() => void apply()}
-          >
-            {busy === "write" ? "Applying…" : "Apply"}
-          </button>
+            onApply={apply}
+          />
         </>
       }
     >
@@ -675,20 +692,10 @@ export function TraktorSection({ running }: { running: RunningApps | null }) {
       description="Each vibe becomes a playlist under an Overtone folder in Traktor's collection. Your own playlists stay as they are."
       actions={
         <>
-          <button
-            type="button"
-            className="btn"
-            disabled={busy !== null}
-            onClick={() => void preview()}
-          >
-            {busy === "plan" ? "Previewing…" : "Preview"}
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={
-              busy !== null || plan === null || !plan.changed || traktorRunning
-            }
+          <PreviewButton busy={busy} onPreview={preview} />
+          <ApplyButton
+            busy={busy}
+            disabled={plan === null || !plan.changed || traktorRunning}
             title={
               plan === null
                 ? "Preview the changes first"
@@ -696,10 +703,8 @@ export function TraktorSection({ running }: { running: RunningApps | null }) {
                   ? "Quit Traktor first"
                   : undefined
             }
-            onClick={() => void apply()}
-          >
-            {busy === "write" ? "Applying…" : "Apply"}
-          </button>
+            onApply={apply}
+          />
         </>
       }
     >
@@ -716,28 +721,7 @@ export function TraktorSection({ running }: { running: RunningApps | null }) {
                 ? "updates the Overtone folder"
                 : "adds an Overtone folder"}
           </p>
-          {plan.playlists.length > 0 && (
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th scope="col">Playlist</th>
-                  <th scope="col" className="num">
-                    Tracks
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {plan.playlists.map((playlist) => (
-                  <tr key={playlist.path.join("/")}>
-                    <td className="truncate" title={playlist.path.join(" / ")}>
-                      {playlist.path.join(" / ")}
-                    </td>
-                    <td className="num">{playlist.track_count}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
+          <PlaylistTable playlists={plan.playlists} />
           {plan.skipped_tracks.length > 0 && (
             <details>
               <summary>
