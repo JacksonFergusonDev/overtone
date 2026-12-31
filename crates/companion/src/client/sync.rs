@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use overtone_library::{CompanionHost, CompanionOutboxEntry, Library, SteadyTime, on_todays_clock};
-use overtone_model::{HostId, OpId};
+use overtone_model::{HostId, OpId, now_millis};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -11,7 +11,6 @@ use super::http::CompanionClient;
 use crate::CompanionError;
 use crate::catalog::{SyncImportStats, import_catalog};
 use crate::protocol::{CompanionOp, CompanionOpEnvelope};
-use crate::token::now_millis;
 
 /// How long an edit the host turned down stays in the list (30 days).
 const REJECTED_OP_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;

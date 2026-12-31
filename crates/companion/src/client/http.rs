@@ -5,13 +5,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use overtone_library::CompanionAudioQuality;
-use overtone_model::{HostId, RemoteTrackId, Secret};
+use overtone_model::{HostId, RemoteTrackId, Secret, now_millis};
 
 use crate::protocol::{
     CATALOG_FORMATS, CatalogResponse, CompanionOpEnvelope, HealthResponse, IdentityResponse,
     MusicMapResponse, OpsBatchRequest, OpsBatchResponse, PairRequest, PairResponse,
 };
-use crate::token::now_millis;
 use crate::{CompanionError, is_plain_host_id};
 
 /// Time allowed to reach the desktop, so an offline Mac fails quickly.

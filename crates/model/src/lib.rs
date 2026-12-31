@@ -85,6 +85,11 @@ pub fn unix_millis(time: SystemTime) -> UnixMillis {
     }
 }
 
+/// The current time, or 0 when the clock is set before 1970.
+pub fn now_millis() -> UnixMillis {
+    unix_millis(SystemTime::now()).max(0)
+}
+
 /// DJ applications Overtone syncs with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, TS, Deserialize)]
 #[ts(export)]

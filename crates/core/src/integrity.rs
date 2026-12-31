@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use overtone_ffmpeg::{Ffmpeg, FfmpegError};
 use overtone_library::Library;
-use overtone_model::{IntegrityCheck, TrackId, UnixMillis};
+use overtone_model::{IntegrityCheck, TrackId, UnixMillis, now_millis};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -63,13 +63,6 @@ impl Default for IntegrityOptions {
             cancel: None,
         }
     }
-}
-
-fn now_millis() -> UnixMillis {
-    let since_epoch = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    i64::try_from(since_epoch.as_millis()).unwrap_or(i64::MAX)
 }
 
 /// Why a track wasn't checked.

@@ -6,10 +6,9 @@ use std::process::Command;
 use std::time::Duration;
 
 use overtone_library::CompanionAudioQuality;
-use overtone_model::{AudioFormat, TrackId, UnixMillis, unix_millis};
+use overtone_model::{AudioFormat, TrackId, UnixMillis, now_millis, unix_millis};
 
 use crate::CompanionError;
-use crate::token::now_millis;
 
 /// Returns the MIME content type for a given [`AudioFormat`].
 pub const fn content_type_for_format(format: Option<AudioFormat>) -> &'static str {

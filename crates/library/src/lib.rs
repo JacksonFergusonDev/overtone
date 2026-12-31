@@ -60,6 +60,7 @@ pub use migrations::SCHEMA_VERSION;
 pub use mirror::{MirrorConfig, MirrorLink, MirrorState};
 pub use music_maps::{MapVersion, StoredMusicMap};
 pub use overtone_model as model;
+pub(crate) use overtone_model::now_millis;
 pub use play_history::{
     HistoryChanges, HistoryDecisions, HistorySource, NewEntry, NewSession, PlayHistoryRepo,
     SetLabel, StoredEntry, StoredSession, same_session,
@@ -200,14 +201,6 @@ impl Library {
     pub fn backup_to(&self, dest: &Path) -> Result<(), LibraryError> {
         backups::copy_database(&self.conn, dest)
     }
-}
-
-/// Current time in Unix milliseconds.
-pub(crate) fn now_millis() -> i64 {
-    let since_epoch = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    i64::try_from(since_epoch.as_millis()).unwrap_or(i64::MAX)
 }
 
 #[cfg(test)]

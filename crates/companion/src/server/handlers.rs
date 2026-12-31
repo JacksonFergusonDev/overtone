@@ -10,7 +10,7 @@ use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use overtone_library::Library;
-use overtone_model::{AudioFormat, DeviceId, RemoteTrackId, Secret, TrackId};
+use overtone_model::{AudioFormat, DeviceId, RemoteTrackId, Secret, TrackId, now_millis};
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
@@ -24,7 +24,7 @@ use crate::protocol::{
     AudioQuery, CATALOG_FORMATS, HealthResponse, IdentityResponse, MusicMapResponse,
     OpsBatchRequest, OpsBatchResponse, PROTOCOL_VERSION, PairRequest, PairResponse,
 };
-use crate::token::{MAX_PAIRING_ATTEMPTS, generate_token, hash_token, now_millis};
+use crate::token::{MAX_PAIRING_ATTEMPTS, generate_token, hash_token};
 use crate::transcode::{AudioSource, TranscodeCache, needs_transcode, resolve_audio_file};
 
 /// Typed HTTP error preserving exact `(StatusCode, String)` responses.

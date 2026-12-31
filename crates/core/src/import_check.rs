@@ -15,7 +15,7 @@ use overtone_audio::import_check::repair::{RepairPlan, plan_repair, write_repair
 use overtone_audio::import_check::{CHECKER_VERSION, check_file};
 use overtone_fs::ProtectedRoots;
 use overtone_library::Library;
-use overtone_model::{ImportCheck, ImportIssue, TrackId, UnixMillis};
+use overtone_model::{ImportCheck, ImportIssue, TrackId, UnixMillis, now_millis};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -66,13 +66,6 @@ pub fn visible_check(library: &Library, id: TrackId) -> Result<Option<ImportChec
         hide_findings(&mut check, &hidden);
         check
     }))
-}
-
-fn now_millis() -> UnixMillis {
-    let since_epoch = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    i64::try_from(since_epoch.as_millis()).unwrap_or(i64::MAX)
 }
 
 /// Summary of a check run.

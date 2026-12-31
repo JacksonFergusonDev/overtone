@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use overtone_core::CoreError;
 use overtone_core::library::Library;
-use overtone_core::model::TrackId;
+use overtone_core::model::{TrackId, now_millis};
 use overtone_core::play_history::{
     self, DEFINITIONS, Definition, History, HistoryComparison, HistoryDecision,
     HistoryImportReport, HistoryLogRow, HistoryQuery, HistorySources, HistoryTable,
@@ -52,7 +52,7 @@ pub async fn import_play_history(
         } else {
             play_history::import
         };
-        Ok(import(&library, &sources, play_history::now_millis())?)
+        Ok(import(&library, &sources, now_millis())?)
     })
     .await
     .map_err(|err| join_error(&err))?
