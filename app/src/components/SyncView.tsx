@@ -143,7 +143,10 @@ function PreviewButton({
   );
 }
 
-/** Applies a previewed sync. Also off while the target is busy. */
+/**
+ * Applies a previewed sync. Off while a preview or write runs, or when
+ * `disabled`: nothing previewed, nothing to change, or the DJ app is open.
+ */
 function ApplyButton({
   busy,
   disabled,
