@@ -3,9 +3,8 @@ use overtone_core::CoreError;
 use overtone_core::fs::ProtectedRoots;
 use overtone_core::import_check::repair_tracks;
 use overtone_core::library::Library;
-use overtone_core::model::TrackId;
 
-use super::resolve_track;
+use super::resolve_tracks;
 use crate::output::Output;
 
 #[derive(Debug, Args)]
@@ -19,11 +18,7 @@ pub struct RepairArgs {
 }
 
 pub fn run(library: &mut Library, args: &RepairArgs, out: &Output) -> Result<(), CoreError> {
-    let ids: Vec<TrackId> = args
-        .tracks
-        .iter()
-        .map(|t| resolve_track(library, t).map(|t| t.id))
-        .collect::<Result<_, _>>()?;
+    let ids = resolve_tracks(library, &args.tracks)?;
     let ids = (!ids.is_empty()).then_some(ids);
     let report = repair_tracks(
         library,

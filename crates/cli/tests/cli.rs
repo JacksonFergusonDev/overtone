@@ -516,6 +516,44 @@ fn audit_review_spectrogram_and_comment_mirroring() {
 }
 
 #[test]
+fn audit_takes_named_pending_or_all_present_tracks() {
+    let dir = TempDir::new().expect("tempdir");
+    let music = dir.path().join("music");
+    std::fs::create_dir_all(&music).expect("mkdir");
+    let signal = overtone_testkit::Signal::noise(22_050.0);
+    let fixture = overtone_testkit::Fixture::Flac { bits: 16 };
+    let first = music.join("first.flac");
+    let second = music.join("second.flac");
+    overtone_testkit::write_fixture(&first, &signal, fixture).expect("first");
+    overtone_testkit::write_fixture(&second, &signal, fixture).expect("second");
+    let (ok, _) = run_json(&dir, &["scan", music.to_str().expect("utf8")]);
+    assert!(ok);
+
+    let analyzed = |args: &[&str]| {
+        let (ok, report) = run_json(&dir, args);
+        assert!(ok, "{report}");
+        report["analyzed"].clone()
+    };
+    assert_eq!(analyzed(&["audit", first.to_str().expect("utf8")]), 1);
+    assert_eq!(analyzed(&["audit"]), 1, "only the other one is pending");
+    assert_eq!(analyzed(&["audit"]), 0);
+    assert_eq!(analyzed(&["audit", "--all"]), 2);
+
+    std::fs::remove_file(&second).expect("remove");
+    let (ok, _) = run_json(&dir, &["scan"]);
+    assert!(ok);
+    assert_eq!(
+        analyzed(&["audit", "--all"]),
+        1,
+        "missing files are left out"
+    );
+
+    let (ok, err) = run_json(&dir, &["audit", "999"]);
+    assert!(!ok);
+    assert_eq!(err["error"]["code"], "not_found");
+}
+
+#[test]
 fn rekordbox_tags_dry_run_then_sync_into_a_fixture_db() {
     use overtone_sync_rekordbox::master_db::{MasterDb, fixture};
 

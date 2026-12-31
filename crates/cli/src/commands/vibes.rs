@@ -2,9 +2,8 @@ use clap::Subcommand;
 use overtone_companion::edits;
 use overtone_core::CoreError;
 use overtone_core::library::Library;
-use overtone_core::model::TrackId;
 
-use super::{find_vibe, parse_vibe, resolve_track};
+use super::{find_vibe, parse_vibe, resolve_tracks};
 use crate::output::{Output, table};
 
 #[derive(Debug, Subcommand)]
@@ -91,7 +90,7 @@ pub fn run(library: &mut Library, command: &VibeCommand, out: &Output) -> Result
         VibeCommand::Add { vibe, tracks } => {
             let path = parse_vibe(vibe)?;
             let (ids, updated) = library.transaction(|library| {
-                let ids = resolve_all(library, tracks)?;
+                let ids = resolve_tracks(library, tracks)?;
                 let updated = edits::assign_vibe_at_path(library, &ids, &path)?;
                 Ok::<_, CoreError>((ids, updated))
             })?;
@@ -108,7 +107,7 @@ pub fn run(library: &mut Library, command: &VibeCommand, out: &Output) -> Result
             let path = parse_vibe(vibe)?;
             let (ids, updated) = library.transaction(|library| {
                 let target = find_vibe(library, &path)?;
-                let ids = resolve_all(library, tracks)?;
+                let ids = resolve_tracks(library, tracks)?;
                 edits::unassign_vibe(library, &ids, target.id)?;
                 let updated = library.vibe(target.id)?;
                 Ok::<_, CoreError>((ids, updated))
@@ -124,11 +123,4 @@ pub fn run(library: &mut Library, command: &VibeCommand, out: &Output) -> Result
         }
     }
     Ok(())
-}
-
-fn resolve_all(library: &Library, selectors: &[String]) -> Result<Vec<TrackId>, CoreError> {
-    selectors
-        .iter()
-        .map(|s| resolve_track(library, s).map(|t| t.id))
-        .collect()
 }

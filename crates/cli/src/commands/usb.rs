@@ -2,13 +2,12 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 use clap::{Args, Subcommand, ValueEnum};
-use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use overtone_core::CoreError;
 use overtone_core::export::usb::{self, UsbAction, UsbLayout, UsbPlan, UsbProfile, UsbSelection};
 use overtone_core::library::{Library, LibraryError};
 use overtone_core::players::Player;
 
-use super::{find_vibe, named, parse_vibe, resolve_track};
+use super::{find_vibe, named, parse_vibe, resolve_tracks};
 use crate::output::Output;
 
 #[derive(Debug, Subcommand)]
@@ -93,11 +92,7 @@ fn selection(
                 .map(|vibe| vibe.id)
         })
         .transpose()?;
-    let track_ids = args
-        .tracks
-        .iter()
-        .map(|track| resolve_track(library, track).map(|track| track.id))
-        .collect::<Result<_, _>>()?;
+    let track_ids = resolve_tracks(library, &args.tracks)?;
     Ok((profile, UsbSelection { vibe_id, track_ids }))
 }
 
@@ -215,15 +210,7 @@ pub fn run(library: &Library, command: &UsbCommand, out: &Output) -> Result<(), 
         }
         UsbCommand::Export(args) => {
             let (profile, selection) = selection(library, args)?;
-            let bar = if out.is_json() {
-                ProgressBar::hidden()
-            } else {
-                ProgressBar::with_draw_target(None, ProgressDrawTarget::stderr())
-            };
-            bar.set_style(
-                ProgressStyle::with_template("Exporting {wide_bar} {pos}/{len} {eta}")
-                    .expect("valid template"),
-            );
+            let bar = out.progress("Exporting", None);
             let report = usb::export(
                 library,
                 &profile,
