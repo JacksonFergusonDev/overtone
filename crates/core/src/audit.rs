@@ -624,6 +624,19 @@ mod tests {
     }
 
     #[test]
+    fn a_spectrogram_that_cant_be_saved_is_an_io_error() {
+        let mut temp = TempLibrary::new();
+        let id = add(&mut temp, "spec", &Signal::noise(16_000.0));
+        let track = temp.library.track(id).expect("track");
+        // A file where the folder should be.
+        let blocked = temp.dir.path().join("file");
+        std::fs::write(&blocked, b"").expect("write");
+        let err = render_track_spectrogram(&track, blocked.join("spec.png"), false)
+            .expect_err("can't be saved");
+        assert_eq!(err.code(), overtone_model::ErrorCode::Io, "{err:?}");
+    }
+
+    #[test]
     fn render_track_spectrogram_reuses_current_verdict_and_reanalyzes_stale_ones() {
         let mut temp = TempLibrary::new();
         let id = add(&mut temp, "spec", &Signal::noise(16_000.0));

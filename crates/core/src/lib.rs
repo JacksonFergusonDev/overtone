@@ -147,29 +147,15 @@ impl CoreError {
             Self::Sets(_) => ErrorCode::Sets,
             Self::PlayHistory(_) => ErrorCode::PlayHistory,
             Self::CollectionChanged => ErrorCode::CollectionChanged,
-            Self::Audio(_) => ErrorCode::Audio,
-            Self::Fs(FsError::Protected { .. })
-            | Self::Library(LibraryError::Fs(FsError::Protected { .. })) => {
-                ErrorCode::ProtectedPath
-            }
+            Self::Fs(err)
+            | Self::Library(LibraryError::Fs(err))
+            | Self::Audio(AudioError::Fs(err)) => fs_code(err),
             #[cfg(feature = "dj-sync")]
-            Self::Serato(SeratoError::Fs(FsError::Protected { .. }))
-            | Self::Rekordbox(RekordboxError::Fs(FsError::Protected { .. })) => {
-                ErrorCode::ProtectedPath
+            Self::Serato(SeratoError::Fs(err)) | Self::Rekordbox(RekordboxError::Fs(err)) => {
+                fs_code(err)
             }
-            Self::Fs(FsError::Busy) | Self::Library(LibraryError::Fs(FsError::Busy)) => {
-                ErrorCode::SyncBusy
-            }
-            Self::Fs(FsError::Unfinished(_))
-            | Self::Library(LibraryError::Fs(FsError::Unfinished(_)))
-            | Self::Interrupted(_)
-            | Self::OpenedPartway(_) => ErrorCode::SyncInterrupted,
-            Self::Fs(FsError::Damaged { .. })
-            | Self::Library(LibraryError::Fs(FsError::Damaged { .. })) => ErrorCode::BackupDamaged,
-            Self::Fs(FsError::InUse(_)) | Self::Library(LibraryError::Fs(FsError::InUse(_))) => {
-                ErrorCode::DjAppRunning
-            }
-            Self::Fs(_) | Self::Library(LibraryError::Fs(_)) => ErrorCode::Io,
+            Self::Audio(_) => ErrorCode::Audio,
+            Self::Interrupted(_) | Self::OpenedPartway(_) => ErrorCode::SyncInterrupted,
             Self::Restore(_) => ErrorCode::Restore,
             Self::RestoreChanged => ErrorCode::RestoreChanged,
             Self::Library(LibraryError::NotFound { .. } | LibraryError::NotFoundByName { .. }) => {
@@ -222,6 +208,18 @@ impl CoreError {
             Self::Worker(_) => ErrorCode::Worker,
             Self::ExportRefused(_) => ErrorCode::ExportRefused,
         }
+    }
+}
+
+/// The code for a guarded file operation that failed, whichever error wraps it.
+fn fs_code(err: &FsError) -> ErrorCode {
+    match err {
+        FsError::Protected { .. } => ErrorCode::ProtectedPath,
+        FsError::Busy => ErrorCode::SyncBusy,
+        FsError::InUse(_) => ErrorCode::DjAppRunning,
+        FsError::Unfinished(_) => ErrorCode::SyncInterrupted,
+        FsError::Damaged { .. } => ErrorCode::BackupDamaged,
+        FsError::Changed { .. } | FsError::Io { .. } => ErrorCode::Io,
     }
 }
 
@@ -305,6 +303,49 @@ mod tests {
     }
 
     #[test]
+    fn a_file_error_has_one_code_whatever_wraps_it() {
+        type Make = fn(PathBuf) -> FsError;
+        type Wrap = fn(FsError) -> CoreError;
+        let path = || PathBuf::from("/data/file");
+        let cases: [(Make, ErrorCode); 7] = [
+            (
+                |path| FsError::Protected {
+                    root: path.clone(),
+                    path,
+                },
+                ErrorCode::ProtectedPath,
+            ),
+            (|_| FsError::Busy, ErrorCode::SyncBusy),
+            (|_| FsError::InUse("open".into()), ErrorCode::DjAppRunning),
+            (
+                |_| FsError::Unfinished(Box::new(FsError::Busy)),
+                ErrorCode::SyncInterrupted,
+            ),
+            (|path| FsError::Damaged { path }, ErrorCode::BackupDamaged),
+            (|path| FsError::Changed { path }, ErrorCode::Io),
+            (
+                |path| FsError::io(path, std::io::Error::other("full")),
+                ErrorCode::Io,
+            ),
+        ];
+        let wrappers: &[(&str, Wrap)] = &[
+            ("none", CoreError::Fs),
+            ("library", |err| LibraryError::Fs(err).into()),
+            ("audio", |err| AudioError::Fs(err).into()),
+            #[cfg(feature = "dj-sync")]
+            ("serato", |err| SeratoError::Fs(err).into()),
+            #[cfg(feature = "dj-sync")]
+            ("rekordbox", |err| RekordboxError::Fs(err).into()),
+        ];
+        for (make, code) in cases {
+            for (name, wrap) in wrappers {
+                let err = wrap(make(path()));
+                assert_eq!(err.code(), code, "{name}: {err:?}");
+            }
+        }
+    }
+
+    #[test]
     fn error_codes_are_stable() {
         let err = CoreError::from(LibraryError::VibeExists("Dubs".into()));
         assert_eq!(err.code(), ErrorCode::VibeExists);
@@ -319,6 +360,10 @@ mod tests {
         assert_eq!(CoreError::NoDataDir.code(), ErrorCode::NoDataDir);
         #[cfg(feature = "dj-sync")]
         {
+            assert_eq!(
+                CoreError::from(SeratoError::StalePlan("plan again".into())).code(),
+                ErrorCode::Serato
+            );
             assert_eq!(
                 CoreError::from(SeratoError::SeratoRunning).code(),
                 ErrorCode::DjAppRunning
