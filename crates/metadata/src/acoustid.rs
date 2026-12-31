@@ -3,6 +3,7 @@
 //! key (<https://acoustid.org/new-application>).
 //! <https://acoustid.org/webservice#lookup>
 
+use overtone_model::Secret;
 use serde::Deserialize;
 
 use crate::musicbrainz::MusicBrainz;
@@ -48,12 +49,12 @@ pub struct Fingerprint {
 
 pub struct AcoustId<'a> {
     http: &'a dyn Http,
-    key: String,
+    key: Secret,
 }
 
 impl<'a> AcoustId<'a> {
-    pub fn new(http: &'a dyn Http, key: &str) -> Result<Self, LookupError> {
-        let key = key.trim();
+    pub fn new(http: &'a dyn Http, key: &Secret) -> Result<Self, LookupError> {
+        let key = key.expose().trim();
         if key.is_empty() {
             return Err(LookupError::NotConfigured {
                 provider: PROVIDER,
@@ -62,7 +63,7 @@ impl<'a> AcoustId<'a> {
         }
         Ok(Self {
             http,
-            key: key.to_string(),
+            key: Secret::new(key),
         })
     }
 
@@ -71,7 +72,7 @@ impl<'a> AcoustId<'a> {
     pub fn lookup(&self, fingerprint: &Fingerprint) -> Result<Vec<(f64, String)>, LookupError> {
         let url = format!(
             "https://api.acoustid.org/v2/lookup?client={}&meta=recordingids&duration={}&fingerprint={}",
-            encode(&self.key),
+            encode(self.key.expose()),
             fingerprint.duration_secs,
             encode(&fingerprint.encoded)
         );
@@ -152,7 +153,7 @@ mod tests {
             ("acoustid.org", 200, lookup.into()),
             ("musicbrainz.org/ws/2/recording/", 200, recording.into()),
         ]);
-        let acoustid = AcoustId::new(&http, "key").expect("key");
+        let acoustid = AcoustId::new(&http, &Secret::new("key")).expect("key");
         let fingerprint = Fingerprint {
             encoded: "AQAA".into(),
             duration_secs: 320,
@@ -174,7 +175,7 @@ mod tests {
             400,
             r#"{"status":"error","error":{"code":4,"message":"invalid API key"}}"#.into(),
         )]);
-        let err = AcoustId::new(&http, "bad")
+        let err = AcoustId::new(&http, &Secret::new("bad"))
             .expect("key")
             .lookup(&Fingerprint {
                 encoded: "x".into(),
@@ -191,7 +192,7 @@ mod tests {
             502,
             "<html><body>502 Bad Gateway</body></html>".into(),
         )]);
-        let err = AcoustId::new(&http, "key")
+        let err = AcoustId::new(&http, &Secret::new("key"))
             .expect("key")
             .lookup(&Fingerprint {
                 encoded: "x".into(),

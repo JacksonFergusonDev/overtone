@@ -18,7 +18,7 @@ use overtone_metadata::discogs::Discogs;
 use overtone_metadata::matching::DEFAULT_STRICTNESS;
 use overtone_metadata::musicbrainz::MusicBrainz;
 use overtone_metadata::{Http, LookupError, Match, Query, UreqHttp, best_match, user_agent};
-use overtone_model::{MetadataField, TrackId};
+use overtone_model::{MetadataField, Secret, TrackId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -58,8 +58,8 @@ impl Provider {
 /// Credentials and contact for the providers.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LookupConfig {
-    pub discogs_token: Option<String>,
-    pub acoustid_key: Option<String>,
+    pub discogs_token: Option<Secret>,
+    pub acoustid_key: Option<Secret>,
     /// Sent in the User-Agent when set (MusicBrainz asks for one).
     pub contact: Option<String>,
 }
@@ -78,8 +78,8 @@ impl LookupConfig {
                 .filter(|v| !v.trim().is_empty()))
         };
         Ok(Self {
-            discogs_token: read("OVERTONE_DISCOGS_TOKEN", SETTING_DISCOGS_TOKEN)?,
-            acoustid_key: read("OVERTONE_ACOUSTID_KEY", SETTING_ACOUSTID_KEY)?,
+            discogs_token: read("OVERTONE_DISCOGS_TOKEN", SETTING_DISCOGS_TOKEN)?.map(Secret::new),
+            acoustid_key: read("OVERTONE_ACOUSTID_KEY", SETTING_ACOUSTID_KEY)?.map(Secret::new),
             contact: read("OVERTONE_LOOKUP_CONTACT", SETTING_CONTACT)?,
         })
     }
@@ -102,13 +102,13 @@ impl LookupConfig {
 /// Returns the reloaded effective [`LookupConfig`].
 pub fn save_settings(
     library: &Library,
-    acoustid_key: Option<&str>,
-    discogs_token: Option<&str>,
+    acoustid_key: Option<&Secret>,
+    discogs_token: Option<&Secret>,
     contact: Option<&str>,
 ) -> Result<LookupConfig, CoreError> {
     for (key, value) in [
-        (SETTING_ACOUSTID_KEY, acoustid_key),
-        (SETTING_DISCOGS_TOKEN, discogs_token),
+        (SETTING_ACOUSTID_KEY, acoustid_key.map(Secret::expose)),
+        (SETTING_DISCOGS_TOKEN, discogs_token.map(Secret::expose)),
         (SETTING_CONTACT, contact),
     ] {
         if let Some(value) = value {
@@ -226,11 +226,11 @@ pub fn lookup_tracks_with(
     let musicbrainz = MusicBrainz::new(http);
     let discogs = config
         .discogs_token
-        .as_deref()
+        .as_ref()
         .and_then(|t| Discogs::new(http, t).ok());
     let acoustid = config
         .acoustid_key
-        .as_deref()
+        .as_ref()
         .and_then(|k| AcoustId::new(http, k).ok());
 
     let total = u32::try_from(ids.len()).unwrap_or(u32::MAX);
@@ -456,7 +456,7 @@ mod tests {
             ),
         ]);
         let config = LookupConfig {
-            discogs_token: Some("bad".into()),
+            discogs_token: Some(Secret::new("bad")),
             ..LookupConfig::default()
         };
         let report = lookup_tracks_with(
@@ -485,11 +485,22 @@ mod tests {
     fn providers_need_their_credentials() {
         assert_eq!(LookupConfig::default().available(), [Provider::MusicBrainz]);
         let config = LookupConfig {
-            discogs_token: Some("t".into()),
-            acoustid_key: Some("k".into()),
+            discogs_token: Some(Secret::new("t")),
+            acoustid_key: Some(Secret::new("k")),
             contact: None,
         };
         assert_eq!(config.available(), Provider::ALL);
+    }
+
+    #[test]
+    fn debug_output_hides_credentials() {
+        let config = LookupConfig {
+            discogs_token: Some(Secret::new("discogs-hunter2")),
+            acoustid_key: Some(Secret::new("acoustid-hunter2")),
+            contact: None,
+        };
+        let debug = format!("{config:?}");
+        assert!(!debug.contains("hunter2"), "{debug}");
     }
 
     #[test]
@@ -497,20 +508,20 @@ mod tests {
         let library = Library::open_in_memory().expect("open");
         let saved = save_settings(
             &library,
-            Some(" key-1 "),
-            Some("tok-1"),
+            Some(&Secret::new(" key-1 ")),
+            Some(&Secret::new("tok-1")),
             Some("me@example.com"),
         )
         .expect("save");
-        assert_eq!(saved.acoustid_key.as_deref(), Some("key-1"));
-        assert_eq!(saved.discogs_token.as_deref(), Some("tok-1"));
+        assert_eq!(saved.acoustid_key, Some(Secret::new("key-1")));
+        assert_eq!(saved.discogs_token, Some(Secret::new("tok-1")));
         assert_eq!(
             library.setting::<String>(SETTING_CONTACT).expect("setting"),
             Some("me@example.com".to_owned())
         );
 
         // `None` keeps existing values; whitespace clears them.
-        save_settings(&library, None, Some("  "), Some("")).expect("update");
+        save_settings(&library, None, Some(&Secret::new("  ")), Some("")).expect("update");
         assert_eq!(
             library
                 .setting::<String>(SETTING_ACOUSTID_KEY)

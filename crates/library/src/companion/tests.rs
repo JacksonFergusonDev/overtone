@@ -1,7 +1,9 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use overtone_model::{AudioFormat, AudioProperties, TrackId, TrackTags, UnixMillis, VibePath};
+use overtone_model::{
+    AudioFormat, AudioProperties, Secret, TrackId, TrackTags, UnixMillis, VibePath,
+};
 
 use super::*;
 use crate::ScannedTrack;
@@ -34,12 +36,28 @@ fn host_1() -> HostId {
 }
 
 #[test]
+fn a_host_keeps_its_token_out_of_debug_and_json() {
+    let lib = Library::open_in_memory().expect("open");
+    let host = lib
+        .upsert_companion_host(&host_1(), "Mac", "http://mac", &Secret::new("hunter2"))
+        .expect("host");
+    assert_eq!(host.token.expose(), "hunter2");
+    let shown = format!("{host:?} {}", serde_json::to_string(&host).expect("json"));
+    assert!(!shown.contains("hunter2"), "{shown}");
+}
+
+#[test]
 fn host_device_outbox_and_eviction_roundtrip() {
     let mut lib = Library::open_in_memory().expect("open");
 
     let host = lib
         .companion_client()
-        .upsert_companion_host(&host_1(), "MacBook Air", "http://192.168.1.10:4242", "tok")
+        .upsert_companion_host(
+            &host_1(),
+            "MacBook Air",
+            "http://192.168.1.10:4242",
+            &Secret::new("tok"),
+        )
         .expect("upsert host");
     assert_eq!(host.audio_quality, CompanionAudioQuality::Original);
     assert_eq!(host.cache_limit_mb, 4096);
@@ -260,7 +278,7 @@ fn every_kind_of_catalog_change_raises_the_revision() {
 #[test]
 fn pending_work_leaves_out_tracks_whose_files_are_on_the_desktop() {
     let mut lib = Library::open_in_memory().expect("open");
-    lib.upsert_companion_host(&HostId::new("h"), "Mac", "http://mac", "tok")
+    lib.upsert_companion_host(&HostId::new("h"), "Mac", "http://mac", &Secret::new("tok"))
         .expect("host");
     let local = insert_dummy_track(&mut lib, "/m/a.flac");
     let remote = insert_dummy_track(&mut lib, "companion://h/1/b.flac");
@@ -289,7 +307,7 @@ fn pending_work_leaves_out_tracks_whose_files_are_on_the_desktop() {
 #[test]
 fn pins_follow_renames_and_deletes() {
     let lib = Library::open_in_memory().expect("open");
-    lib.upsert_companion_host(&HostId::new("h"), "Mac", "http://mac", "tok")
+    lib.upsert_companion_host(&HostId::new("h"), "Mac", "http://mac", &Secret::new("tok"))
         .expect("host");
     let dubs = lib.create_vibe(&"Dubs".parse().expect("path")).expect("a");
     lib.create_vibe(&"Dubs/Deep".parse().expect("path"))

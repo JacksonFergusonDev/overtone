@@ -1,14 +1,22 @@
+use std::convert::Infallible;
+
 use clap::Subcommand;
 use overtone_companion::{CompanionOp, outbox};
 use overtone_core::CoreError;
 use overtone_core::library::{Library, LibraryError};
 use overtone_core::model::{
-    FieldSource, FieldValue, MetadataField, MetadataSuggestion, SuggestionId, SuggestionStatus,
-    TrackId,
+    FieldSource, FieldValue, MetadataField, MetadataSuggestion, Secret, SuggestionId,
+    SuggestionStatus, TrackId,
 };
 
 use super::resolve_track;
 use crate::output::{Output, or_blank, table};
+
+/// Takes any text, as clap does for a `String`.
+#[allow(clippy::unnecessary_wraps)] // The signature clap calls.
+fn secret(value: &str) -> Result<Secret, Infallible> {
+    Ok(Secret::new(value))
+}
 
 #[derive(Debug, Subcommand)]
 pub enum MetaCommand {
@@ -62,10 +70,10 @@ pub enum MetaCommand {
     /// personal token (discogs.com/settings/developers). Pass an empty
     /// value to remove one.
     Config {
-        #[arg(long)]
-        acoustid_key: Option<String>,
-        #[arg(long)]
-        discogs_token: Option<String>,
+        #[arg(long, value_parser = secret)]
+        acoustid_key: Option<Secret>,
+        #[arg(long, value_parser = secret)]
+        discogs_token: Option<Secret>,
         /// A contact (email or URL) sent to MusicBrainz in the User-Agent
         /// instead of the Overtone project's own.
         #[arg(long)]
@@ -327,8 +335,8 @@ pub fn run(library: &mut Library, command: &MetaCommand, out: &Output) -> Result
         } => {
             let config = overtone_core::lookup::save_settings(
                 library,
-                acoustid_key.as_deref(),
-                discogs_token.as_deref(),
+                acoustid_key.as_ref(),
+                discogs_token.as_ref(),
                 contact.as_deref(),
             )?;
             let available: Vec<&str> = config.available().iter().map(|p| p.as_str()).collect();

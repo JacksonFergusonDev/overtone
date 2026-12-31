@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use overtone_companion::{CompanionClient, CompanionError, PairRequest};
 use overtone_library::Library;
-use overtone_model::HostId;
+use overtone_model::{HostId, Secret};
 use overtone_server::pairing::{begin_pairing, list_devices, phone_urls, render_qr, revoke_device};
 use overtone_server::{RunningServer, ServerConfig, ServerError};
 use tempfile::TempDir;
@@ -66,7 +66,7 @@ fn pair_request(code: &str, name: &str) -> PairRequest {
     }
 }
 
-fn pair(env: &Env, code: &str, name: &str) -> Result<String, CompanionError> {
+fn pair(env: &Env, code: &str, name: &str) -> Result<Secret, CompanionError> {
     CompanionClient::pair_at_any(std::slice::from_ref(&env.url), &pair_request(code, name))
         .map(|(_, response)| response.token)
 }
@@ -90,7 +90,7 @@ fn a_code_from_the_terminal_pairs_a_phone_once() {
     assert_eq!(payload.urls, std::slice::from_ref(&env.url));
 
     let token = pair(&env, &payload.code, "Pixel").expect("pair");
-    let client = CompanionClient::new(&env.url, token);
+    let client = CompanionClient::new(&env.url, &token);
     assert_eq!(client.health().expect("health").host_name, "Pi");
     assert!(matches!(
         pair(&env, &payload.code, "Second"),
@@ -162,18 +162,14 @@ fn devices_are_listed_and_revoked_by_name_or_id() {
     );
 
     // The revoked phone is locked out at once; the other still works.
-    let client = CompanionClient::new(&env.url, token);
+    let client = CompanionClient::new(&env.url, &token);
     assert!(matches!(client.health(), Err(CompanionError::Unauthorized)));
-    assert!(
-        CompanionClient::new(&env.url, other.clone())
-            .health()
-            .is_ok()
-    );
+    assert!(CompanionClient::new(&env.url, &other).health().is_ok());
 
     // By ID too, and a second revoke finds nothing active.
     let tablet = devices.iter().find(|d| d.name == "Tablet").expect("tablet");
     revoke_device(&env.state, tablet.device_id.as_str()).expect("by id");
-    assert!(CompanionClient::new(&env.url, other).health().is_err());
+    assert!(CompanionClient::new(&env.url, &other).health().is_err());
     assert!(matches!(
         revoke_device(&env.state, tablet.device_id.as_str()),
         Err(ServerError::NoSuchDevice(_))

@@ -99,7 +99,7 @@ pub(crate) mod tests {
     use overtone_companion::sync_with_host;
     use overtone_core::library::{MapVersion, ScannedTrack};
     use overtone_core::model::{
-        AudioProperties, EmbeddedKeyBpm, ErrorCode, HostId, MetadataField, NewSuggestion,
+        AudioProperties, EmbeddedKeyBpm, ErrorCode, HostId, MetadataField, NewSuggestion, Secret,
         TrackTags, VibePath,
     };
     use overtone_core::music_map;
@@ -432,14 +432,12 @@ pub(crate) mod tests {
         for host_id in ["..", ".", "", absolute.as_str()].map(HostId::new) {
             phone
                 .with_library(|library| {
-                    Ok(
-                        library.upsert_companion_host(
-                            &host_id,
-                            "Mac",
-                            "http://127.0.0.1:9",
-                            "t",
-                        )?,
-                    )
+                    Ok(library.upsert_companion_host(
+                        &host_id,
+                        "Mac",
+                        "http://127.0.0.1:9",
+                        &Secret::new("t"),
+                    )?)
                 })
                 .expect("host");
             assert!(
@@ -458,7 +456,7 @@ pub(crate) mod tests {
                     &HostId::new("other-mac"),
                     "Mac",
                     "http://127.0.0.1:9",
-                    "t",
+                    &Secret::new("t"),
                 )?)
             })
             .expect("host");

@@ -16,7 +16,8 @@ use overtone_companion::{
 use overtone_library::{CompanionAudioQuality, CompanionHost, Library, ScannedTrack};
 use overtone_model::{
     AudioFormat, AudioProperties, EmbeddedKeyBpm, HostId, KeyBpmSource, MetadataField, OpId,
-    QualityReport, QualityVerdict, RemoteTrackId, ReviewStatus, TrackId, TrackTags, Vibe, VibePath,
+    QualityReport, QualityVerdict, RemoteTrackId, ReviewStatus, Secret, TrackId, TrackTags, Vibe,
+    VibePath,
 };
 
 static HOST: LazyLock<HostId> = LazyLock::new(|| HostId::new("mac"));
@@ -289,7 +290,7 @@ fn a_stranger_at_the_first_address_gets_no_secrets_and_does_not_hide_the_answer(
     let (url, received) = stranger();
     let urls = [url, pair.url()];
     let mut request = pair_request("not-it", &HOST);
-    request.previous_token = Some("earlier-token".to_string());
+    request.previous_token = Some(Secret::new("earlier-token"));
 
     let wrong = CompanionClient::pair_at_any(&urls, &request);
     assert!(
@@ -879,7 +880,12 @@ fn pairing_again_keeps_preferences_pins_and_queued_edits() {
     });
     let host = pair
         .phone
-        .upsert_companion_host(&HOST, "Mac", "http://10.0.0.2:4242", "new-token")
+        .upsert_companion_host(
+            &HOST,
+            "Mac",
+            "http://10.0.0.2:4242",
+            &Secret::new("new-token"),
+        )
         .expect("pair again");
     assert_eq!(host.cache_limit_mb, 8192);
     assert_eq!(host.last_rev, 0, "the next sync asks for everything");
@@ -1047,7 +1053,7 @@ fn a_file_changed_since_the_scan_is_not_kept_under_the_scanned_hash() {
 
 /// One plain HTTP request, so the test sees the headers `ureq` hides: the
 /// response's `Content-Encoding` and its raw body.
-fn raw_get(port: u16, path: &str, token: &str, gzip: bool) -> (String, Vec<u8>) {
+fn raw_get(port: u16, path: &str, token: &Secret, gzip: bool) -> (String, Vec<u8>) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
     let encoding = if gzip {
         "Accept-Encoding: gzip\r\n"
@@ -1056,7 +1062,8 @@ fn raw_get(port: u16, path: &str, token: &str, gzip: bool) -> (String, Vec<u8>) 
     };
     write!(
         stream,
-        "GET {path} HTTP/1.0\r\nAuthorization: Bearer {token}\r\n{encoding}\r\n"
+        "GET {path} HTTP/1.0\r\nAuthorization: Bearer {}\r\n{encoding}\r\n",
+        token.expose()
     )
     .expect("send");
     let mut response = Vec::new();

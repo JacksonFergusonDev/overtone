@@ -3,7 +3,7 @@
 //! (<https://www.discogs.com/settings/developers>).
 //! <https://www.discogs.com/developers#page:database,header:database-search>
 
-use overtone_model::MetadataField;
+use overtone_model::{MetadataField, Secret};
 use serde::Deserialize;
 
 use crate::{Candidate, Http, LookupError, Query, encode, matching};
@@ -33,12 +33,12 @@ struct Result_ {
 
 pub struct Discogs<'a> {
     http: &'a dyn Http,
-    token: String,
+    token: Secret,
 }
 
 impl<'a> Discogs<'a> {
-    pub fn new(http: &'a dyn Http, token: &str) -> Result<Self, LookupError> {
-        let token = token.trim();
+    pub fn new(http: &'a dyn Http, token: &Secret) -> Result<Self, LookupError> {
+        let token = token.expose().trim();
         if token.is_empty() {
             return Err(LookupError::NotConfigured {
                 provider: PROVIDER,
@@ -47,7 +47,7 @@ impl<'a> Discogs<'a> {
         }
         Ok(Self {
             http,
-            token: token.to_string(),
+            token: Secret::new(token),
         })
     }
 
@@ -62,7 +62,10 @@ impl<'a> Discogs<'a> {
             encode(&matching::clean_title(&query.title)),
             encode(&matching::clean_artist_searching(&query.artist)),
         );
-        let headers = [("Authorization", format!("Discogs token={}", self.token))];
+        let headers = [(
+            "Authorization",
+            format!("Discogs token={}", self.token.expose()),
+        )];
         let parsed: SearchResponse = crate::http::get_json(self.http, PROVIDER, &url, &headers)?;
         Ok(parsed
             .results
@@ -146,7 +149,7 @@ mod tests {
     fn needs_a_token() {
         let http = FakeHttp::new(Vec::new());
         assert!(matches!(
-            Discogs::new(&http, "  "),
+            Discogs::new(&http, &Secret::new("  ")),
             Err(LookupError::NotConfigured { .. })
         ));
     }
@@ -157,7 +160,7 @@ mod tests {
             "year":"2023","label":["Mph UK","Some Distributor"],"catno":"MPH001",
             "style":["UK Garage","Speed Garage"],"genre":["Electronic"]}]}"#;
         let http = FakeHttp::new(vec![("database/search", 200, body.into())]);
-        let discogs = Discogs::new(&http, "abc").expect("token");
+        let discogs = Discogs::new(&http, &Secret::new("abc")).expect("token");
         let query = Query {
             title: "Hold On (Extended Mix)".into(),
             artist: "Mph".into(),

@@ -18,6 +18,7 @@ mod metadata;
 mod music_map;
 mod playback;
 mod quality;
+mod secret;
 mod structure;
 mod track;
 mod vibe;
@@ -51,6 +52,7 @@ pub use quality::{
     ForensicFrameGrid, ForensicOpusEdge, ForensicWall, LoudnessReport, ModelOpinion,
     ModelWindowScore, QualityReport, QualityVerdict, ReviewStatus, TrackForensics, WallShape,
 };
+pub use secret::Secret;
 pub use structure::{BeatStructure, GridReview, SectionKind, TrackSection};
 pub use track::{
     AUDIO_EXTENSIONS, AudioFormat, AudioProperties, Track, TrackId, TrackTags, is_audio_extension,

@@ -1078,7 +1078,7 @@ fn cli_edits_on_a_mirrored_library_enqueue_companion_outbox_ops() {
     use overtone_core::library::{Library, MirrorConfig, MirrorState, ScannedTrack};
     use overtone_core::model::{
         AudioProperties, EmbeddedKeyBpm, HostId, MetadataField, NewSuggestion, QualityReport,
-        QualityVerdict, RemoteTrackId, RemoteVibeId, ReviewStatus, TrackTags,
+        QualityVerdict, RemoteTrackId, RemoteVibeId, ReviewStatus, Secret, TrackTags,
     };
 
     let dir = TempDir::new().expect("tempdir");
@@ -1094,7 +1094,7 @@ fn cli_edits_on_a_mirrored_library_enqueue_companion_outbox_ops() {
                 &HostId::new("home"),
                 "Home Server",
                 "http://home:4242",
-                "tok-home",
+                &Secret::new("tok-home"),
             )
             .expect("mirror host");
         library

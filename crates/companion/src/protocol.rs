@@ -3,10 +3,10 @@
 use overtone_library::CompanionAudioQuality;
 use overtone_model::{
     AudioProperties, DeviceId, GridReview, HostId, KeyBpmReading, LoudnessReport, MetadataField,
-    MusicSummary, OpId, QualityReport, RemoteTrackId, RemoteVibeId, ReviewStatus, TrackTags,
-    UnixMillis,
+    MusicSummary, OpId, QualityReport, RemoteTrackId, RemoteVibeId, ReviewStatus, Secret,
+    TrackTags, UnixMillis,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use ts_rs::TS;
 
 /// Companion HTTP protocol version.
@@ -99,8 +99,12 @@ pub struct PairRequest {
     pub host_id: Option<HostId>,
     /// The phone's token from an earlier pairing with this desktop, which the
     /// new one replaces.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub previous_token: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "send_optional_token"
+    )]
+    pub previous_token: Option<Secret>,
 }
 
 /// Response body from `POST /v1/pair`.
@@ -109,7 +113,21 @@ pub struct PairResponse {
     pub host_id: HostId,
     pub host_name: String,
     pub device_id: DeviceId,
-    pub token: String,
+    #[serde(serialize_with = "send_token")]
+    pub token: Secret,
+}
+
+/// Pairing is the one exchange that puts a token in a JSON body.
+fn send_token<S: Serializer>(token: &Secret, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(token.expose())
+}
+
+#[allow(clippy::ref_option)] // The signature serde calls.
+fn send_optional_token<S: Serializer>(
+    token: &Option<Secret>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    token.as_ref().map(Secret::expose).serialize(serializer)
 }
 
 /// A Vibe exported in the catalog snapshot.
@@ -393,6 +411,24 @@ mod tests {
         assert_eq!(serde_json::to_string(value).expect("json"), json);
     }
 
+    #[test]
+    fn debug_output_hides_tokens() {
+        let response = PairResponse {
+            host_id: HostId::new("mac"),
+            host_name: "Mac".to_owned(),
+            device_id: DeviceId::new("d-1"),
+            token: Secret::new("new-hunter2"),
+        };
+        let request = PairRequest {
+            code: "654321".to_owned(),
+            device_name: "Phone".to_owned(),
+            host_id: None,
+            previous_token: Some(Secret::new("old-hunter2")),
+        };
+        let debug = format!("{response:?} {request:?}");
+        assert!(!debug.contains("hunter2"), "{debug}");
+    }
+
     /// Phones and hosts on older versions read and write exactly this text.
     #[test]
     fn ids_are_plain_numbers_and_strings_on_the_wire() {
@@ -406,12 +442,21 @@ mod tests {
             },
         );
         assert_wire(
+            r#"{"code":"654321","device_name":"Phone","previous_token":"old"}"#,
+            &PairRequest {
+                code: "654321".to_owned(),
+                device_name: "Phone".to_owned(),
+                host_id: None,
+                previous_token: Some(Secret::new("old")),
+            },
+        );
+        assert_wire(
             r#"{"host_id":"mac","host_name":"Mac","device_id":"d-1","token":"t"}"#,
             &PairResponse {
                 host_id: HostId::new("mac"),
                 host_name: "Mac".to_owned(),
                 device_id: DeviceId::new("d-1"),
-                token: "t".to_owned(),
+                token: Secret::new("t"),
             },
         );
         assert_wire(
