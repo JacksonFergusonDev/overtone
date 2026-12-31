@@ -1,7 +1,7 @@
 //! Mirroring vibes into file Comment tags, and restoring original Comments.
 
 use overtone_core::fs::ProtectedRoots;
-use overtone_core::library::COMMENT_FIELD;
+use overtone_core::model::MetadataField;
 use overtone_core::tags::{self, CommentChange, MirrorReport};
 use tauri::{AppHandle, Manager, Runtime, State};
 
@@ -36,7 +36,7 @@ pub fn apply(
 pub fn restore(state: &AppState, roots: &ProtectedRoots) -> Result<MirrorReport, CommandError> {
     let _slot = state.start_job("a comment restore")?;
     state.with_own_library(|library| {
-        let ids = library.tracks_with_tag_snapshot(COMMENT_FIELD)?;
+        let ids = library.tracks_with_tag_snapshot(MetadataField::Comment)?;
         Ok(tags::restore_original_comments(library, &ids, roots))
     })
 }

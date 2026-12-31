@@ -81,6 +81,19 @@ pub enum DjApp {
 impl DjApp {
     pub const ALL: [Self; 3] = [Self::Serato, Self::Rekordbox, Self::Traktor];
 
+    /// The name stored in the library.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Serato => "serato",
+            Self::Rekordbox => "rekordbox",
+            Self::Traktor => "traktor",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|app| app.as_str() == value)
+    }
+
     /// Human-readable product name.
     pub fn display_name(self) -> &'static str {
         match self {
@@ -88,5 +101,24 @@ impl DjApp {
             Self::Rekordbox => "Rekordbox",
             Self::Traktor => "Traktor Pro",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dj_app_names_never_change() {
+        assert_eq!(
+            DjApp::ALL.map(DjApp::as_str),
+            ["serato", "rekordbox", "traktor"]
+        );
+        for app in DjApp::ALL {
+            assert_eq!(DjApp::parse(app.as_str()), Some(app));
+            let json = serde_json::to_string(&app).expect("json");
+            assert_eq!(json, format!("\"{}\"", app.as_str()));
+        }
+        assert_eq!(DjApp::parse("Serato"), None);
     }
 }

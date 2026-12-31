@@ -231,7 +231,7 @@ mod tests {
                 waveform: Some(vec![5, 6, 7]),
                 loudness: None,
             }])?;
-            lib.record_tag_original(track_a, "comment", Some("old"), "raw")?;
+            lib.record_tag_original(track_a, MetadataField::Comment, Some("old"), "raw")?;
             lib.save_integrity_checks(&[IntegrityCheck {
                 track_id: track_a,
                 clean: true,

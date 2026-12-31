@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use overtone_model::{TrackId, UnixMillis};
+use overtone_model::{DjApp, TrackId, UnixMillis};
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -234,7 +234,7 @@ impl<'a> PlayHistoryRepo<'a> {
     /// richer one.
     pub fn import_play_history(
         &self,
-        app: &str,
+        app: DjApp,
         sources: &[HistorySource],
         imported_at: UnixMillis,
         sessions: &[NewSession],
@@ -250,7 +250,7 @@ impl<'a> PlayHistoryRepo<'a> {
                      (app, path, fingerprint, reader_version, imported_at, problem) \
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                     params![
-                        app,
+                        app.as_str(),
                         source.path,
                         source.fingerprint,
                         source.reader_version,
@@ -263,13 +263,13 @@ impl<'a> PlayHistoryRepo<'a> {
         })
     }
 
-    pub fn play_history_sources(&self, app: &str) -> Result<Vec<HistorySource>, LibraryError> {
+    pub fn play_history_sources(&self, app: DjApp) -> Result<Vec<HistorySource>, LibraryError> {
         let mut stmt = self.library.conn.prepare(
             "SELECT path, fingerprint, reader_version, imported_at, problem \
              FROM play_history_sources \
              WHERE app = ?1 ORDER BY path",
         )?;
-        let rows = stmt.query_map([app], |row| {
+        let rows = stmt.query_map([app.as_str()], |row| {
             Ok(HistorySource {
                 path: row.get(0)?,
                 fingerprint: row.get(1)?,
@@ -391,7 +391,7 @@ impl Library {
     /// richer one.
     pub fn import_play_history(
         &self,
-        app: &str,
+        app: DjApp,
         sources: &[HistorySource],
         imported_at: UnixMillis,
         sessions: &[NewSession],
@@ -402,7 +402,7 @@ impl Library {
 
     fn import_session(
         &self,
-        app: &str,
+        app: DjApp,
         now: UnixMillis,
         session: &NewSession,
         changes: &mut HistoryChanges,
@@ -430,7 +430,7 @@ impl Library {
                  (app, source_key, started_at, ended_at, utc_offset, device, last_seen_at) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
-                    app,
+                    app.as_str(),
                     self.free_key(app, &session.source_key)?,
                     session.started_at,
                     session.ended_at,
@@ -491,7 +491,7 @@ impl Library {
     }
 
     /// `key`, or with a number after it when another session has it.
-    fn free_key(&self, app: &str, key: &str) -> Result<String, LibraryError> {
+    fn free_key(&self, app: DjApp, key: &str) -> Result<String, LibraryError> {
         let mut free = key.to_owned();
         let mut next = 2;
         while self
@@ -499,7 +499,7 @@ impl Library {
             .prepare_cached(
                 "SELECT 1 FROM play_history_sessions WHERE app = ?1 AND source_key = ?2",
             )?
-            .exists(params![app, free])?
+            .exists(params![app.as_str(), free])?
         {
             free = format!("{key}#{next}");
             next += 1;
@@ -512,14 +512,18 @@ impl Library {
     /// same track at the same moment. Two computers can start in the same
     /// second, so the start alone isn't enough. Serato's list of sessions can
     /// be missing or a second off, and then the start differs.
-    fn stored_session(&self, app: &str, session: &NewSession) -> Result<Option<i64>, LibraryError> {
+    fn stored_session(
+        &self,
+        app: DjApp,
+        session: &NewSession,
+    ) -> Result<Option<i64>, LibraryError> {
         let began_then: Vec<i64> = self
             .conn
             .prepare_cached(
                 "SELECT id FROM play_history_sessions \
                  WHERE app = ?1 AND (source_key = ?2 OR source_key LIKE ?2 || '#%') ORDER BY id",
             )?
-            .query_map(params![app, session.source_key], |row| row.get(0))?
+            .query_map(params![app.as_str(), session.source_key], |row| row.get(0))?
             .collect::<Result<_, _>>()?;
         for id in began_then {
             let stored: Vec<NewEntry> = self
@@ -545,7 +549,7 @@ impl Library {
                  AND e.loaded_at = ?2 AND e.deck = ?3 AND e.title IS ?4",
             )?
             .query_row(
-                params![app, first.loaded_at, first.deck, first.title],
+                params![app.as_str(), first.loaded_at, first.deck, first.title],
                 |row| row.get(0),
             )
             .optional()?)
@@ -608,7 +612,7 @@ impl Library {
         Ok(())
     }
 
-    pub fn play_history_sources(&self, app: &str) -> Result<Vec<HistorySource>, LibraryError> {
+    pub fn play_history_sources(&self, app: DjApp) -> Result<Vec<HistorySource>, LibraryError> {
         self.play_history().play_history_sources(app)
     }
 
@@ -725,7 +729,7 @@ mod tests {
         open.marked_played = Some(false);
         let first = session(vec![entry(1000, "a"), open]);
         let import = |at, s: &NewSession| {
-            lib.import_play_history("serato", &[source(at)], at, std::slice::from_ref(s))
+            lib.import_play_history(DjApp::Serato, &[source(at)], at, std::slice::from_ref(s))
                 .expect("import")
         };
         assert_eq!(import(1, &first).entries_added, 2);
@@ -768,7 +772,10 @@ mod tests {
         bare.released_at = None;
         bare.marked_played = Some(false);
         assert_eq!(import(5, &session(vec![bare])).entries_updated, 0);
-        assert_eq!(lib.play_history_sources("serato").expect("s"), [source(5)]);
+        assert_eq!(
+            lib.play_history_sources(DjApp::Serato).expect("s"),
+            [source(5)]
+        );
     }
 
     #[test]
@@ -776,7 +783,7 @@ mod tests {
         let lib = Library::open_in_memory().expect("open");
         let twice = session(vec![entry(1000, "a"), entry(1000, "b")]);
         let import = |s: &NewSession| {
-            lib.import_play_history("serato", &[source(1)], 1, std::slice::from_ref(s))
+            lib.import_play_history(DjApp::Serato, &[source(1)], 1, std::slice::from_ref(s))
                 .expect("import")
         };
         assert_eq!(import(&twice).entries_added, 2);
@@ -790,7 +797,7 @@ mod tests {
         assert_eq!(sessions[0].utc_offset, Some(3600));
         assert_eq!(sessions[0].device.as_deref(), Some("Controller"));
         // The same moment in another app is another session.
-        lib.import_play_history("traktor", &[source(1)], 1, &[twice])
+        lib.import_play_history(DjApp::Traktor, &[source(1)], 1, &[twice])
             .expect("import");
         assert_eq!(lib.play_history_sessions().expect("sessions").len(), 2);
     }
@@ -799,7 +806,7 @@ mod tests {
     fn two_computers_that_start_in_the_same_second_stay_apart() {
         let lib = Library::open_in_memory().expect("open");
         let import = |s: &NewSession| {
-            lib.import_play_history("serato", &[source(1)], 1, std::slice::from_ref(s))
+            lib.import_play_history(DjApp::Serato, &[source(1)], 1, std::slice::from_ref(s))
                 .expect("import")
         };
         let mine = session(vec![entry(1000, "a"), entry(1200, "b")]);
@@ -823,7 +830,7 @@ mod tests {
     fn a_label_goes_on_every_entry_and_can_be_changed_and_cleared() {
         let lib = Library::open_in_memory().expect("open");
         lib.import_play_history(
-            "serato",
+            DjApp::Serato,
             &[source(1)],
             1,
             &[session(vec![entry(1000, "a"), entry(1200, "b")])],

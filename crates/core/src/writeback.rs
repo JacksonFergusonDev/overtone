@@ -201,9 +201,7 @@ fn apply_one(
     let outcome = write_fields(roots, path, &edits);
     if !matches!(outcome, Ok(WriteOutcome::Written(_))) {
         for field in &recorded {
-            library
-                .clear_tag_snapshot(track.id, field.as_str())
-                .map_err(core)?;
+            library.clear_tag_snapshot(track.id, *field).map_err(core)?;
         }
     }
     let outcome = outcome.map_err(core)?;
@@ -222,7 +220,7 @@ fn apply_one(
 pub fn tracks_with_original_tags(library: &Library) -> Result<Vec<TrackId>, CoreError> {
     let mut ids = Vec::new();
     for field in WRITABLE_FIELDS {
-        ids.extend(library.tracks_with_tag_snapshot(field.as_str())?);
+        ids.extend(library.tracks_with_tag_snapshot(field)?);
     }
     ids.sort_unstable();
     ids.dedup();

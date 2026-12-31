@@ -83,7 +83,7 @@ fn select(
         return tags::tracks_for_vibe(library, selection.vibe.as_deref());
     }
     let mut ids: Vec<TrackId> = if selection.tracks.is_empty() {
-        library.tracks_with_tag_snapshot(overtone_core::library::COMMENT_FIELD)?
+        library.tracks_with_tag_snapshot(overtone_core::model::MetadataField::Comment)?
     } else {
         selection
             .tracks

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
 use overtone_library::{HistorySource, Library, NewEntry, NewSession, same_session};
-use overtone_model::UnixMillis;
+use overtone_model::{DjApp, UnixMillis};
 use overtone_sync_serato::SERATO_DIR_NAME;
 use overtone_sync_serato::history::{
     HISTORY_DIR, HistoryEntry, HistorySession, has_history, history_is_intact,
@@ -21,8 +21,6 @@ use ts_rs::TS;
 
 use crate::CoreError;
 use crate::rekordbox_db::working_copy;
-
-pub(super) const SERATO: &str = "serato";
 
 /// Raise it when a reader starts giving different values for the same files,
 /// so unchanged files are read again.
@@ -266,7 +264,7 @@ pub fn refresh(
     sources: &HistorySources,
     now: UnixMillis,
 ) -> Result<HistoryImportReport, CoreError> {
-    let known = library.play_history_sources(SERATO)?;
+    let known = library.play_history_sources(DjApp::Serato)?;
     let places: Vec<Place> = sources
         .places()
         .into_iter()
@@ -286,7 +284,7 @@ fn import_places(
     skip_unchanged: bool,
 ) -> Result<HistoryImportReport, CoreError> {
     let mut known: HashMap<String, HistorySource> = library
-        .play_history_sources(SERATO)?
+        .play_history_sources(DjApp::Serato)?
         .into_iter()
         .map(|source| (source.path.clone(), source))
         .collect();
@@ -347,7 +345,7 @@ fn import_places(
     }
     if !read.is_empty() {
         sessions.sort_by_key(|session| session.started_at);
-        let changes = library.import_play_history(SERATO, &read, now, &sessions)?;
+        let changes = library.import_play_history(DjApp::Serato, &read, now, &sessions)?;
         report.sessions_added = changes.sessions_added;
         report.entries_added = changes.entries_added;
         report.entries_updated = changes.entries_updated;
