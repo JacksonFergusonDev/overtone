@@ -257,14 +257,10 @@ pub fn status(library: &Library, library_path: &Path) -> Result<AppStatus, CoreE
     })
 }
 
-/// File modification time as stored in `tracks.modified_at`.
-pub(crate) fn modified_millis(metadata: &std::fs::Metadata) -> overtone_model::UnixMillis {
-    metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .and_then(|since| i64::try_from(since.as_millis()).ok())
-        .unwrap_or(0)
+/// File modification time as stored in `tracks.modified_at`, or 0 when the
+/// file system doesn't report one.
+pub fn modified_millis(metadata: &std::fs::Metadata) -> overtone_model::UnixMillis {
+    metadata.modified().map_or(0, overtone_model::unix_millis)
 }
 
 #[cfg(test)]

@@ -1,9 +1,8 @@
 //! Walking a library root for audio files.
 
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
-use overtone_model::{UnixMillis, is_audio_extension};
+use overtone_model::{UnixMillis, is_audio_extension, unix_millis};
 use walkdir::{DirEntry, WalkDir};
 
 use super::ScanFailure;
@@ -140,14 +139,6 @@ fn has_audio_extension(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(is_audio_extension)
-}
-
-/// Milliseconds since the Unix epoch, negative for earlier times.
-pub(crate) fn unix_millis(time: SystemTime) -> UnixMillis {
-    match time.duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(after) => i64::try_from(after.as_millis()).unwrap_or(i64::MAX),
-        Err(before) => -i64::try_from(before.duration().as_millis()).unwrap_or(i64::MAX),
-    }
 }
 
 /// Whether `path` is `prefix` itself or lies under it.

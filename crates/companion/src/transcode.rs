@@ -3,10 +3,10 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::Duration;
 
 use overtone_library::CompanionAudioQuality;
-use overtone_model::{AudioFormat, TrackId, UnixMillis};
+use overtone_model::{AudioFormat, TrackId, UnixMillis, unix_millis};
 
 use crate::CompanionError;
 use crate::token::now_millis;
@@ -82,13 +82,7 @@ impl AudioSource<'_> {
             source,
         };
         let meta = std::fs::metadata(self.path).map_err(io)?;
-        let modified_at = meta
-            .modified()
-            .map_err(io)?
-            .duration_since(UNIX_EPOCH)
-            .ok()
-            .and_then(|since| i64::try_from(since.as_millis()).ok())
-            .unwrap_or(0);
+        let modified_at = unix_millis(meta.modified().map_err(io)?);
         Ok((meta.len(), modified_at))
     }
 }

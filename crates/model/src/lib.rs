@@ -67,11 +67,23 @@ pub use visualizer::{
     DECON_BANDS, PARTIALS, SILENT_LUFS, SPECTRUM_BINS, VisualizerFrame, WAVEFORM_SAMPLES,
 };
 
+use std::time::SystemTime;
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 /// Milliseconds since the Unix epoch, UTC.
 pub type UnixMillis = i64;
+
+/// `time` in milliseconds since the Unix epoch, negative for earlier times.
+/// Files can be dated before 1970, so everything that stores or compares a
+/// modification time has to agree on what those become.
+pub fn unix_millis(time: SystemTime) -> UnixMillis {
+    match time.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(after) => i64::try_from(after.as_millis()).unwrap_or(i64::MAX),
+        Err(before) => -i64::try_from(before.duration().as_millis()).unwrap_or(i64::MAX),
+    }
+}
 
 /// DJ applications Overtone syncs with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, TS, Deserialize)]

@@ -25,14 +25,13 @@ use overtone_audio::AudioError;
 use overtone_audio::hash::hash_payload;
 use overtone_audio::tags::{FileMetadata, read_metadata};
 use overtone_library::{Library, LibraryRoot, ScannedTrack, StoredFileState, UpsertOutcome};
-use overtone_model::{AudioFormat, TrackId};
+use overtone_model::{AudioFormat, TrackId, unix_millis};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::CoreError;
 pub(crate) use walk::FoundFile;
-pub(crate) use walk::unix_millis;
 use walk::{RootWalk, is_at_or_under};
 
 /// Files read and hashed between database saves. Large enough that the
@@ -343,7 +342,7 @@ fn inspect_canonical_audio(path: &Path) -> Result<FoundFile, ScanFailure> {
     Ok(FoundFile {
         path: text.to_owned(),
         file_size: meta.len(),
-        modified_at: meta.modified().ok().map_or(0, unix_millis),
+        modified_at: crate::modified_millis(&meta),
     })
 }
 
