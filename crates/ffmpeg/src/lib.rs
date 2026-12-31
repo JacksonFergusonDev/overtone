@@ -33,7 +33,9 @@ pub enum FfmpegError {
     NotFound,
     #[error("Overtone's own copy of ffmpeg is missing. Reinstall Overtone to restore it")]
     NotBundled,
-    #[error("ffmpeg at {path} is version {found}; Overtone needs {MIN_MAJOR_VERSION} or newer")]
+    #[error(
+        "ffmpeg at {path} is version {found}; Overtone needs {MIN_MAJOR_VERSION} or newer. Install a newer ffmpeg and make sure it's on your PATH, or set {ENV_VAR} to its path"
+    )]
     TooOld { path: PathBuf, found: String },
     #[error("couldn't run ffmpeg at {path}: {source}")]
     Spawn {
