@@ -46,6 +46,11 @@ export function plural(
   return `${count.toLocaleString()} ${count === 1 ? noun : nouns}`;
 }
 
+/** A length in bars, such as `1 bar` or `16 bars`. */
+export function bars(count: number): string {
+  return `${count} ${count === 1 ? "bar" : "bars"}`;
+}
+
 export function formatBpm(bpm: number | null | undefined): string {
   if (bpm == null || !Number.isFinite(bpm) || bpm <= 0) return "";
   return Number.isInteger(bpm) ? String(bpm) : bpm.toFixed(1);

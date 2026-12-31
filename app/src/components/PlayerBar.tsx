@@ -13,7 +13,7 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PHONE_LAYOUT, useMediaQuery } from "../hooks/useMediaQuery";
 import { imageSrc } from "../lib/backend";
-import { formatClock, trackTitle } from "../lib/format";
+import { formatClock, plural, trackTitle } from "../lib/format";
 import {
   describeTrackMapProgress,
   ensureMusicMap,
@@ -124,11 +124,7 @@ function QueueButton() {
     <button
       type="button"
       className={`icon-button queue-button${open ? " active" : ""}`}
-      aria-label={
-        count === 0
-          ? "Queue"
-          : `Queue, ${count.toLocaleString()} ${count === 1 ? "track" : "tracks"}`
-      }
+      aria-label={count === 0 ? "Queue" : `Queue, ${plural(count, "track")}`}
       aria-pressed={open}
       title="Queue"
       onClick={() => setQueueOpen(!open)}

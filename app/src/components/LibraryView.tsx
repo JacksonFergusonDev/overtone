@@ -2,7 +2,7 @@ import { isAndroid } from "../lib/platform";
 import { Maximize2, Search, X } from "lucide-react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { LONG_INTRO_BARS, type MusicFilter } from "../lib/filter";
-import { VERDICT_LABEL } from "../lib/format";
+import { plural, VERDICT_LABEL } from "../lib/format";
 import type { QualityVerdict } from "../lib/types";
 import { useLibrary } from "../store/library";
 import {
@@ -302,7 +302,7 @@ export function LibraryView({ tableKey }: { tableKey: TableKey }) {
           {title}
         </h1>
         <span className="view-count num" aria-live="polite">
-          {ids.length.toLocaleString()} {ids.length === 1 ? "track" : "tracks"}
+          {plural(ids.length, "track")}
           {selectedCount > 0 && ` · ${selectedCount.toLocaleString()} selected`}
         </span>
         <div className="view-header-actions">

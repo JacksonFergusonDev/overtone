@@ -70,6 +70,13 @@ describe("nextSection", () => {
     });
   });
 
+  it("moves on at the moment a section starts", () => {
+    expect(nextSection(testMap(), -1).next?.kind).toBe("breakdown");
+    expect(nextSection(testMap(), 0).next?.kind).toBe("drop");
+    expect(nextSection(testMap(), 16).next?.kind).toBe("outro");
+    expect(nextSection({ ...testMap(), sections: [] }, 5).next).toBeNull();
+  });
+
   it("counts bars against an explicit fused bar grid", () => {
     // Twice as many bars (half-time Music Understanding fused to full tempo).
     const splitBars = Array.from({ length: 48 }, (_, i) => i * (BAR / 2));

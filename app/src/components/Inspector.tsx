@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { useViewCommands } from "../menu/registry";
 import { errorMessage, imageSrc } from "../lib/backend";
+import { isFlaggedVerdict } from "../lib/filter";
 import {
   formatAudio,
   formatDateTime,
@@ -55,7 +56,7 @@ export function SecondOpinionFacts({ quality }: { quality: QualityReport }) {
   const model = quality.model;
   if (!model) return null;
   const spectral = quality.spectral_verdict;
-  const spectralFlags = spectral === "warning" || spectral === "suspect";
+  const spectralFlags = isFlaggedVerdict(spectral);
   const modelFlags = model.transcode_probability >= MODEL_TRANSCODE_THRESHOLD;
   const disagree = spectral != null && spectralFlags !== modelFlags;
   return (

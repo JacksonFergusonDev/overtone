@@ -31,6 +31,7 @@ import {
 } from "../store/jobRunners";
 import { useJobs } from "../store/jobs";
 import {
+  bars,
   formatBpm,
   gridReviewText,
   plural,
@@ -377,10 +378,6 @@ function KeyBpmSources({ track }: { track: Track }) {
       {review && <p className="dim small">{gridReviewText(review)}</p>}
     </div>
   );
-}
-
-function bars(count: number): string {
-  return `${count} ${count === 1 ? "bar" : "bars"}`;
 }
 
 /**

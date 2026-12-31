@@ -6,8 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TRACK_DRAG_TYPE } from "./TrackTable";
-import { startTrackDrag } from "../store/trackDrag";
+import { startTrackDrag, TRACK_DRAG_TYPE } from "../store/trackDrag";
 import {
   handleMediaCommand,
   playTrack,

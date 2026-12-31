@@ -2,7 +2,7 @@ import { INSTRUMENTS } from "../../lib/arrangement";
 import type { MusicMap } from "../../lib/types";
 import { SECTION_COLORS_CSS } from "../../lib/visualizer/beatState";
 import { curveLevel } from "../../lib/visualizer/musicMap";
-import { clamp, timeToX } from "../../lib/waveform";
+import { canvasSize, clamp, timeToX } from "../../lib/waveform";
 import { LANE_COLORS } from "../Waveform";
 
 export const BAR = 2;
@@ -405,4 +405,33 @@ export function drawInstrumentLanesCanvas(
       ctx.fillRect(Math.min(w - 1.5, playX), 0, 1.5, LANES_TOTAL_H);
     }
   }
+}
+
+/**
+ * Sizes a canvas for the screen's pixel density and draws it, then again every
+ * frame while `playing`. Returns how to stop, for an effect to clean up with.
+ */
+export function drawCanvas(
+  canvas: HTMLCanvasElement,
+  { width, height }: { width: number; height: number },
+  playing: boolean,
+  draw: (ctx: CanvasRenderingContext2D, ratio: number) => void,
+): (() => void) | undefined {
+  const ratio = window.devicePixelRatio || 1;
+  const backing = canvasSize(width, height, ratio);
+  if (canvas.width !== backing.width) canvas.width = backing.width;
+  if (canvas.height !== backing.height) canvas.height = backing.height;
+
+  const render = () => {
+    const ctx = canvas.getContext("2d");
+    if (ctx) draw(ctx, ratio);
+  };
+
+  render();
+  if (!playing) return;
+  let frame = requestAnimationFrame(function tick() {
+    render();
+    frame = requestAnimationFrame(tick);
+  });
+  return () => cancelAnimationFrame(frame);
 }

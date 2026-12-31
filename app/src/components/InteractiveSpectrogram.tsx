@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { errorMessage, imageSrc } from "../lib/backend";
+import { isFlaggedVerdict } from "../lib/filter";
 import { formatClock, formatHz, trackTitle } from "../lib/format";
 import { frequencyFraction, nyquist } from "../lib/frequency";
 import {
@@ -262,9 +263,7 @@ export function InteractiveSpectrogram({
   }, [showGuides, topHz, sampleRate, log, viewport.freqStart, freqSpan]);
 
   // Forensic frequency-band overlays.
-  const isFlagged =
-    track.quality?.verdict === "warning" ||
-    track.quality?.verdict === "suspect";
+  const isFlagged = isFlaggedVerdict(track.quality?.verdict);
   const allowMissingBand = showEvidence && (wall !== null || isFlagged);
   const expectedCutoff = allowMissingBand
     ? (forensics?.expected_cutoff_hz ?? null)

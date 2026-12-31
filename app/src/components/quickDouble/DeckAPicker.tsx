@@ -1,6 +1,6 @@
 import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
-import { formatBpm, trackTitle } from "../../lib/format";
+import { formatBpm, plural, trackTitle } from "../../lib/format";
 import { sortTracks } from "../../lib/sort";
 import type { Track, TrackId } from "../../lib/types";
 import { openTracksInQuickDouble } from "../../store/actions";
@@ -67,8 +67,7 @@ export function DeckAPicker({
           />
         </label>
         <span className="dim small num">
-          {pickerTracks.length.toLocaleString()}{" "}
-          {pickerTracks.length === 1 ? "track" : "tracks"}
+          {plural(pickerTracks.length, "track")}
         </span>
       </div>
       <div className="qd-cand-row pick qd-cand-head" aria-hidden="true">

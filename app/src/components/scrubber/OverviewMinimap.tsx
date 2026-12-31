@@ -8,10 +8,10 @@ import {
   type InspectViewport,
 } from "../../lib/inspectViewport";
 import type { MusicMap, Track, WaveformPeaks } from "../../lib/types";
-import { canvasSize, clamp, resamplePeaks } from "../../lib/waveform";
+import { clamp, resamplePeaks } from "../../lib/waveform";
 import { playbackClock, playTrackAt, usePlayer } from "../../store/player";
 import { useTheme } from "../../store/theme";
-import { drawOverviewCanvas } from "./scrubberDraw";
+import { drawCanvas, drawOverviewCanvas } from "./scrubberDraw";
 
 export function OverviewMinimap({
   track,
@@ -65,20 +65,13 @@ export function OverviewMinimap({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || size.width === 0 || size.height === 0) return;
-    const ratio = window.devicePixelRatio || 1;
-    const backing = canvasSize(size.width, size.height, ratio);
-    if (canvas.width !== backing.width) canvas.width = backing.width;
-    if (canvas.height !== backing.height) canvas.height = backing.height;
-
     const colors = {
       rest: cssVar("--wave", "#475569"),
       played: cssVar("--wave-played", "#f472b6"),
       playhead: cssVar("--text", "#e5e7eb"),
     };
 
-    const render = () => {
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
+    return drawCanvas(canvas, size, playing && isPlayingThis, (ctx, ratio) => {
       drawOverviewCanvas(ctx, {
         width: size.width,
         height: size.height,
@@ -89,15 +82,7 @@ export function OverviewMinimap({
         playheadSec: isPlayingThis ? playbackClock().position : null,
         colors,
       });
-    };
-
-    render();
-    if (!playing || !isPlayingThis) return;
-    let frame = requestAnimationFrame(function tick() {
-      render();
-      frame = requestAnimationFrame(tick);
     });
-    return () => cancelAnimationFrame(frame);
   }, [columns, size, map, duration, isPlayingThis, playing, position, theme]);
 
   const zoomed = isTimeZoomed(viewport);

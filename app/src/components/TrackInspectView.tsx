@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { useSpectrogramHotkeys } from "../hooks/useSpectrogramHotkeys";
 import { useSpectrogramInspection } from "../hooks/useSpectrogramInspection";
+import { isFlaggedVerdict } from "../lib/filter";
 import {
   formatAudio,
   formatBpm,
@@ -91,11 +92,7 @@ function TrackInspectBody({
   onToggleGuides: () => void;
   onToggleLayer: (layer: keyof ScrubberLayers) => void;
 }) {
-  const flagged = Boolean(
-    track.quality &&
-    (track.quality.verdict === "warning" ||
-      track.quality.verdict === "suspect"),
-  );
+  const flagged = isFlaggedVerdict(track.quality?.verdict);
   const sampleRate = track.properties.sample_rate_hz ?? 44_100;
 
   const inspectReturnView = useUi((s) => s.inspectReturnView);
