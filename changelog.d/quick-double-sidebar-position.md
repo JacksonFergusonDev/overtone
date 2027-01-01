@@ -1,0 +1,1 @@
+- Switching to **Quick Double** on desktop now keeps the left sidebar items in place when the bottom player bar hides.
