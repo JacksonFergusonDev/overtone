@@ -90,14 +90,20 @@ export const useHistory = create<HistoryState>(initial);
 
 /** Only the newest request may answer. */
 let latest = 0;
+let playedGen = 0;
 let loadingPlayed: Promise<void> | null = null;
 let loadingDefaultReport: Promise<PlayHistoryReport> | null = null;
 let preloadTimer: ReturnType<typeof setTimeout> | null = null;
 
-export function resetHistory(): void {
-  latest++;
+function invalidateInFlight(): void {
+  playedGen++;
   loadingPlayed = null;
   loadingDefaultReport = null;
+}
+
+export function resetHistory(): void {
+  latest++;
+  invalidateInFlight();
   if (preloadTimer !== null) {
     clearTimeout(preloadTimer);
     preloadTimer = null;
@@ -120,11 +126,12 @@ function playedFrom(report: PlayHistoryReport): Map<TrackId, PlayedTrack> {
 }
 
 function fetchDefaultReport(): Promise<PlayHistoryReport> {
-  loadingDefaultReport ??= backend
-    .playHistoryReport(everything())
-    .finally(() => {
-      loadingDefaultReport = null;
+  if (!loadingDefaultReport) {
+    const promise = backend.playHistoryReport(everything()).finally(() => {
+      if (loadingDefaultReport === promise) loadingDefaultReport = null;
     });
+    loadingDefaultReport = promise;
+  }
   return loadingDefaultReport;
 }
 
@@ -142,6 +149,10 @@ export function preloadHistory(): () => void {
   const state = useHistory.getState();
   if (state.report !== null || state.loading || state.importing) {
     return () => {};
+  }
+  if (preloadTimer !== null) {
+    clearTimeout(preloadTimer);
+    preloadTimer = null;
   }
   const timer = setTimeout(() => {
     if (preloadTimer === timer) preloadTimer = null;
@@ -181,26 +192,34 @@ export function subscribePlayedOnSelection(): () => void {
 }
 
 function loadPlayed(): Promise<void> {
-  loadingPlayed ??= fetchDefaultReport()
-    .then((report) => {
-      useHistory.setState((state) => ({
-        played: playedFrom(report),
-        ...(state.report === null && isDefaultQuery(historyQuery(state.filter))
-          ? { report, error: null }
-          : {}),
-      }));
-    })
-    .catch((error: unknown) => {
-      console.warn(`Couldn't load play counts: ${errorMessage(error)}`);
-    })
-    .finally(() => {
-      loadingPlayed = null;
-    });
+  if (!loadingPlayed) {
+    const gen = playedGen;
+    const promise = fetchDefaultReport()
+      .then((report) => {
+        if (gen !== playedGen) return;
+        useHistory.setState((state) => ({
+          played: playedFrom(report),
+          ...(state.report === null &&
+          isDefaultQuery(historyQuery(state.filter))
+            ? { report, error: null }
+            : {}),
+        }));
+      })
+      .catch((error: unknown) => {
+        if (gen !== playedGen) return;
+        console.warn(`Couldn't load play counts: ${errorMessage(error)}`);
+      })
+      .finally(() => {
+        if (loadingPlayed === promise) loadingPlayed = null;
+      });
+    loadingPlayed = promise;
+  }
   return loadingPlayed;
 }
 
 /** After the history itself changed: every count may be different. */
 export async function historyChanged(): Promise<void> {
+  invalidateInFlight();
   const before = useHistory.getState().played;
   await loadHistory();
   // The page's own report brought them if it isn't filtered.
@@ -209,6 +228,7 @@ export async function historyChanged(): Promise<void> {
 
 /** Refresh cached history when the set of library tracks changes. */
 export async function refreshHistoryAfterScan(): Promise<void> {
+  invalidateInFlight();
   const { report, played } = useHistory.getState();
   if (report) await historyChanged();
   else if (played) await loadPlayed();
@@ -228,6 +248,7 @@ export async function loadHistory(options?: {
     if (request === latest) {
       useHistory.setState({ report, loading: false, error: null });
       if (isDefaultQuery(query)) {
+        playedGen++;
         useHistory.setState({ played: playedFrom(report) });
       }
     }

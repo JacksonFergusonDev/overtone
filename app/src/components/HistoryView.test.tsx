@@ -1,10 +1,15 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { HistoryQuery } from "../bindings/HistoryQuery";
 import { backend, resetBackend } from "../test/backendMock";
 import { TRACKS, VIBES } from "../test/fixtures";
 import { DEFAULT_RULES } from "../lib/playHistory";
-import { useHistory } from "../store/history";
+import {
+  historyChanged,
+  preloadHistory,
+  resetHistory,
+  useHistory,
+} from "../store/history";
 import { emptyHistory, historyOf } from "../test/playHistory";
 import { renderApp, resetStores } from "../test/render";
 
@@ -447,11 +452,21 @@ it("links a reviewed candidate and refreshes the history", async () => {
 
 it("preloads the default report in the background without reading Serato", async () => {
   serve();
-  const { user } = await renderApp();
-  await waitFor(() => expect(useHistory.getState().report).not.toBeNull());
-  expect(backend.playHistoryReport).toHaveBeenCalledTimes(1);
-  expect(backend.importPlayHistory).not.toHaveBeenCalled();
+  vi.useFakeTimers();
+  try {
+    const cancel = preloadHistory();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    cancel();
+    expect(useHistory.getState().report).not.toBeNull();
+    expect(backend.playHistoryReport).toHaveBeenCalledTimes(1);
+    expect(backend.importPlayHistory).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 
+  const { user } = await renderApp();
   await user.click(screen.getByRole("button", { name: "History" }));
   // Cached data renders immediately without the first-load placeholder.
   expect(
@@ -461,4 +476,60 @@ it("preloads the default report in the background without reading Serato", async
   await waitFor(() =>
     expect(backend.importPlayHistory).toHaveBeenCalledWith(true),
   );
+});
+
+it("ignores stale preloaded reports after a mutation or reset", async () => {
+  serve();
+  vi.useFakeTimers();
+  try {
+    let resolveStale!: (value: ReturnType<typeof emptyHistory>) => void;
+    const stale = new Promise<ReturnType<typeof emptyHistory>>((resolve) => {
+      resolveStale = resolve;
+    });
+    const fresh = history.report({
+      rules: DEFAULT_RULES,
+      sets: "all",
+      set: null,
+      from: null,
+      to: null,
+    });
+    backend.playHistoryReport
+      .mockImplementationOnce(() => stale)
+      .mockImplementationOnce(async () => fresh);
+
+    const cancel = preloadHistory();
+    await vi.advanceTimersByTimeAsync(250);
+    cancel();
+    expect(backend.playHistoryReport).toHaveBeenCalledTimes(1);
+
+    // A mutation starts a fresh fetch instead of reusing the stale in-flight one.
+    await historyChanged();
+    expect(backend.playHistoryReport).toHaveBeenCalledTimes(2);
+    expect(useHistory.getState().report).toEqual(fresh);
+
+    // Resolving the stale request afterwards must not overwrite the fresh state.
+    resolveStale(emptyHistory(fresh.query));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(useHistory.getState().report).toEqual(fresh);
+
+    // Same for resetHistory() while a preload is in flight.
+    let resolveBeforeReset!: (value: ReturnType<typeof emptyHistory>) => void;
+    backend.playHistoryReport.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveBeforeReset = resolve;
+        }),
+    );
+    resetHistory();
+    const cancelAgain = preloadHistory();
+    await vi.advanceTimersByTimeAsync(250);
+    cancelAgain();
+    resetHistory();
+    resolveBeforeReset(fresh);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(useHistory.getState().report).toBeNull();
+    expect(useHistory.getState().played).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
