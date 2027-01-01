@@ -49,6 +49,8 @@ export interface TrackFilter {
   importIds: ReadonlySet<TrackId> | null;
   /** Only tracks whose beat analyses disagree, to check by ear. */
   gridReview: boolean;
+  /** Only >16-bit files whose audio is zero-padded (whole file or passages). */
+  padded: boolean;
   /** Only tracks whose music summary matches; null shows all. */
   music: {
     summaries: ReadonlyMap<TrackId, MusicSummary>;
@@ -65,6 +67,7 @@ export const EMPTY_FILTER: TrackFilter = {
   damagedIds: null,
   importIds: null,
   gridReview: false,
+  padded: false,
   music: null,
 };
 
@@ -87,6 +90,11 @@ export function needsReview(track: Track): boolean {
     isFlaggedVerdict(quality.verdict) &&
     quality.review === "unreviewed"
   );
+}
+
+/** A >16-bit file whose audio is zero-padded (whole file or passages). */
+export function isPadded(track: Track): boolean {
+  return track.quality?.bit_depth_padded === true;
 }
 
 const haystacks = new WeakMap<Track, string>();
@@ -117,6 +125,7 @@ export function matchesTrack(
   if (filter.damagedIds && !filter.damagedIds.has(track.id)) return false;
   if (filter.importIds && !filter.importIds.has(track.id)) return false;
   if (filter.gridReview && !track.key_bpm.bpm_review) return false;
+  if (filter.padded && !isPadded(track)) return false;
   if (
     filter.music &&
     !musicMatches(filter.music.summaries.get(track.id), filter.music.filter)

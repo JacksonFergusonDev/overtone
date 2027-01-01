@@ -806,6 +806,7 @@ fn the_newer_edit_wins() {
         spectral_verdict: None,
         spectral_confidence: None,
         model: None,
+        bit_depth_padded: false,
     };
     pair.desktop
         .save_quality_report(track, &report)
@@ -1311,6 +1312,7 @@ fn a_catalog_import_does_not_undo_an_edit_that_is_still_queued() {
         spectral_verdict: None,
         spectral_confidence: None,
         model: None,
+        bit_depth_padded: false,
     };
     pair.desktop
         .save_quality_report(track, &report)

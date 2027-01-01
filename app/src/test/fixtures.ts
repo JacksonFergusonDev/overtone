@@ -32,6 +32,7 @@ export function quality(overrides: Partial<QualityReport> = {}): QualityReport {
     spectral_verdict: null,
     spectral_confidence: null,
     model: null,
+    bit_depth_padded: false,
     ...overrides,
   };
 }

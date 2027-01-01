@@ -253,6 +253,7 @@ function report(
     reviewed_at: null,
     spectral_verdict: verdict === "unchecked" ? null : verdict,
     spectral_confidence: confidence,
+    bit_depth_padded: false,
     model:
       verdict === "unchecked"
         ? null

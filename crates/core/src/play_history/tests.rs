@@ -1098,6 +1098,7 @@ fn quality() -> QualityReport {
         spectral_verdict: None,
         spectral_confidence: None,
         model: None,
+        bit_depth_padded: false,
     }
 }
 

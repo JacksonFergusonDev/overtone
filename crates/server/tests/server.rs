@@ -843,13 +843,10 @@ fn restoring_an_older_backup_of_the_same_library_starts_a_new_catalog_epoch() {
 /// Take the fixture back one version so server startup exercises migration.
 fn downgrade(env: &Env) -> i64 {
     let raw = rusqlite::Connection::open(env.state.join("library.sqlite")).expect("raw");
-    raw.execute_batch(
-        "DROP INDEX companion_outbox_host_track_idx;
-         ALTER TABLE companion_outbox DROP COLUMN remote_track_id;",
-    )
-    .expect("undo migration 33");
-    raw.pragma_update(None, "user_version", 32).expect("older");
-    32
+    raw.execute_batch("ALTER TABLE quality_reports DROP COLUMN bit_depth_padded;")
+        .expect("undo migration 34");
+    raw.pragma_update(None, "user_version", 33).expect("older");
+    33
 }
 
 #[test]

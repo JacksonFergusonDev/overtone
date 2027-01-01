@@ -147,6 +147,13 @@ function someGridReview(): boolean {
   return false;
 }
 
+function somePadded(): boolean {
+  for (const track of useLibrary.getState().tracks.values()) {
+    if (track.quality?.bit_depth_padded) return true;
+  }
+  return false;
+}
+
 let lastChosen: { inputs: readonly unknown[]; ids: TrackId[] } | null = null;
 
 /**
@@ -333,6 +340,10 @@ export const libraryDomain: MenuDomain = {
     "filter.gridReview": onTable((key) => toggleFilter(key, "gridReview"), {
       enabled: (_, table) => table.gridReview || someGridReview(),
       checked: (_, table) => table.gridReview,
+    }),
+    "filter.padded": onTable((key) => toggleFilter(key, "padded"), {
+      enabled: (_, table) => table.padded || somePadded(),
+      checked: (_, table) => table.padded,
     }),
     "filter.longIntro": musicFilter("long_intro"),
     "filter.instrumental": musicFilter("instrumental"),

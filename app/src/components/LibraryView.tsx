@@ -13,6 +13,7 @@ import {
 } from "../store/actions";
 import {
   useGridReviewCount,
+  usePaddedCount,
   useVibeMap,
   useVisibleIds,
 } from "../store/selectors";
@@ -69,6 +70,7 @@ function FilterBar({ tableKey }: { tableKey: TableKey }) {
   const damagedCount = useLibrary((s) => s.damaged.size);
   const importCount = useLibrary((s) => s.importProblems.size);
   const gridCount = useGridReviewCount();
+  const paddedCount = usePaddedCount();
   const hasMusic = useLibrary((s) => s.music.size > 0);
   const active = useUi((s) => s.view === tableKey);
   const vibeFilter = useUi((s) => s.vibeFilter);
@@ -170,6 +172,17 @@ function FilterBar({ tableKey }: { tableKey: TableKey }) {
             onClick={() => toggleFilter(tableKey, "gridReview")}
           >
             Check grid <span className="chip-count">{gridCount}</span>
+          </button>
+        )}
+        {(paddedCount > 0 || table.padded) && (
+          <button
+            type="button"
+            className="chip"
+            aria-pressed={table.padded}
+            title="Files declaring more than 16 bits whose audio is zero-padded (the whole file or whole passages)"
+            onClick={() => toggleFilter(tableKey, "padded")}
+          >
+            Padded <span className="chip-count">{paddedCount}</span>
           </button>
         )}
         {(hasMusic || table.music !== "any") && (

@@ -1187,6 +1187,7 @@ fn cli_edits_on_a_mirrored_library_enqueue_companion_outbox_ops() {
             spectral_verdict: None,
             spectral_confidence: None,
             model: None,
+            bit_depth_padded: false,
         };
         library
             .save_quality_report(mirrored_id, &report)
@@ -1319,4 +1320,70 @@ fn cli_edits_on_a_mirrored_library_enqueue_companion_outbox_ops() {
             .expect("pending"),
         HashSet::from([RemoteTrackId(42)])
     );
+}
+
+#[test]
+fn ls_padded_filters_to_zero_padded_bit_depth_tracks() {
+    use overtone_core::library::{Library, ScannedTrack};
+    use overtone_core::model::{
+        AudioProperties, EmbeddedKeyBpm, QualityReport, QualityVerdict, ReviewStatus, TrackTags,
+    };
+
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let db = dir.path().join("data/library.sqlite");
+    let library = Library::open(&db).expect("open");
+
+    let scan = |path: &str, title: &str| ScannedTrack {
+        path: path.to_owned(),
+        file_size: 1000,
+        modified_at: 1,
+        audio_hash: None,
+        properties: AudioProperties {
+            bit_depth: Some(24),
+            ..AudioProperties::default()
+        },
+        tags: TrackTags {
+            title: Some(title.to_owned()),
+            ..TrackTags::default()
+        },
+        embedded: EmbeddedKeyBpm::default(),
+    };
+    let (padded_id, _) = library
+        .upsert_scanned(&scan("/m/padded.flac", "Padded"))
+        .expect("padded");
+    let (clean_id, _) = library
+        .upsert_scanned(&scan("/m/clean.flac", "Clean"))
+        .expect("clean");
+    let (_unchecked_id, _) = library
+        .upsert_scanned(&scan("/m/unchecked.flac", "Unchecked"))
+        .expect("unchecked");
+
+    let report = |bit_depth_padded: bool| QualityReport {
+        verdict: QualityVerdict::Pass,
+        cutoff_hz: Some(21_000.0),
+        confidence: Some(0.95),
+        reason: Some("Full-band spectrum".to_owned()),
+        analyzer_version: 8,
+        analyzed_at: 1000,
+        review: ReviewStatus::Unreviewed,
+        reviewed_at: None,
+        spectral_verdict: Some(QualityVerdict::Pass),
+        spectral_confidence: Some(0.95),
+        model: None,
+        bit_depth_padded,
+    };
+    library
+        .save_quality_report(padded_id, &report(true))
+        .expect("save padded");
+    library
+        .save_quality_report(clean_id, &report(false))
+        .expect("save clean");
+    drop(library);
+
+    let (ok, rows) = run_json(&dir, &["ls", "--padded"]);
+    assert!(ok, "ls --padded failed: {rows}");
+    let items = rows.as_array().expect("json array");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["id"], padded_id.0);
+    assert_eq!(items[0]["quality"]["bit_depth_padded"], true);
 }

@@ -670,6 +670,7 @@ pub(crate) mod tests {
             spectral_verdict: None,
             spectral_confidence: None,
             model: None,
+            bit_depth_padded: false,
         });
         let path = original(&track).expect("original").expect("companion");
         assert_eq!(std::fs::read(path).expect("read"), b"audio");

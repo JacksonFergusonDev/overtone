@@ -70,6 +70,8 @@ export interface TableState {
   importProblems: boolean;
   /** Only tracks whose beat grid is flagged to check by ear. */
   gridReview: boolean;
+  /** Only >16-bit files whose audio is zero-padded (whole file or passages). */
+  padded: boolean;
   /** A filter on Music Understanding's track maps. */
   music: MusicFilter;
   selection: SelectionState;
@@ -114,6 +116,7 @@ const table = (sort: SortSpec): TableState => ({
   damaged: false,
   importProblems: false,
   gridReview: false,
+  padded: false,
   music: "any",
   selection: EMPTY_SELECTION,
 });
@@ -210,7 +213,7 @@ export function updateTable(key: TableKey, patch: Partial<TableState>): void {
 /** Turns one of a table's filters on or off. */
 export function toggleFilter(
   key: TableKey,
-  filter: "missing" | "damaged" | "importProblems" | "gridReview",
+  filter: "missing" | "damaged" | "importProblems" | "gridReview" | "padded",
 ): void {
   const table = useUi.getState().tables[key];
   updateTable(
@@ -252,6 +255,7 @@ export function clearFilters(key: TableKey): void {
     damaged: false,
     importProblems: false,
     gridReview: false,
+    padded: false,
     music: "any",
   });
   if (key === "library") useUi.setState({ vibeDirectOnly: false });
@@ -267,6 +271,7 @@ export function hasFilters(state: UiState, key: TableKey): boolean {
     table.damaged ||
     table.importProblems ||
     table.gridReview ||
+    table.padded ||
     table.music !== "any" ||
     (key === "library" && state.vibeFilter !== null && state.vibeDirectOnly)
   );

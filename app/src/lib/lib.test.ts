@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { quality, track, vibe } from "../test/fixtures";
-import { EMPTY_FILTER, filterTracks, needsReview } from "./filter";
+import { EMPTY_FILTER, filterTracks, isPadded, needsReview } from "./filter";
 import { mockKeyBpm } from "../dev/keyBpm";
 import {
   formatAudio,
@@ -136,7 +136,11 @@ describe("filterTracks", () => {
     track(5, { title: "Grit", quality: quality({ verdict: "suspect" }) }),
     track(6, {
       title: "Hiss",
-      quality: quality({ verdict: "warning", review: "verified_ok" }),
+      quality: quality({
+        verdict: "warning",
+        review: "verified_ok",
+        bit_depth_padded: true,
+      }),
     }),
   ];
   const map = mapOf(tracks);
@@ -170,6 +174,10 @@ describe("filterTracks", () => {
     expect(run({ missing: "missing" })).toEqual([4]);
     expect(run({ needsReview: true })).toEqual([5]);
     expect(run({ damagedIds: new Set([2, 6]) })).toEqual([2, 6]);
+    expect(run({ padded: true })).toEqual([6]);
+    expect(isPadded(tracks[5])).toBe(true);
+    expect(isPadded(tracks[4])).toBe(false);
+    expect(isPadded(tracks[0])).toBe(false);
     expect(needsReview(tracks[5])).toBe(false);
   });
 });
