@@ -100,6 +100,18 @@ pub enum MatchEvidence {
 
 /// Lowercase, NFC and single spaces, so spellings of one name compare equal.
 pub(super) fn fold(text: &str) -> String {
+    if text.is_ascii() {
+        let mut out = String::with_capacity(text.len());
+        for word in text.split_whitespace() {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            for byte in word.bytes() {
+                out.push(byte.to_ascii_lowercase() as char);
+            }
+        }
+        return out;
+    }
     let text: String = text.nfc().flat_map(char::to_lowercase).collect();
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -107,6 +119,22 @@ pub(super) fn fold(text: &str) -> String {
 /// Treat punctuation and separators as word boundaries. Keep diacritics and
 /// every word, including version information like "live", "edit" and "remix".
 fn words(text: &str) -> String {
+    if text.is_ascii() {
+        let mut out = String::with_capacity(text.len());
+        let mut in_word = false;
+        for byte in text.bytes() {
+            if byte.is_ascii_alphanumeric() {
+                if !in_word && !out.is_empty() {
+                    out.push(' ');
+                }
+                out.push(byte.to_ascii_lowercase() as char);
+                in_word = true;
+            } else {
+                in_word = false;
+            }
+        }
+        return out;
+    }
     let text: String = text
         .nfc()
         .flat_map(char::to_lowercase)
@@ -134,6 +162,13 @@ fn bpm_agrees(a: f64, b: f64) -> bool {
 }
 
 fn path_key(path: &str) -> String {
+    if path.is_ascii() {
+        let trimmed = path.trim_start_matches(['/', '\\']);
+        if !trimmed.contains('\\') {
+            return trimmed.to_owned();
+        }
+        return trimmed.replace('\\', "/");
+    }
     path.replace('\\', "/")
         .trim_start_matches('/')
         .nfc()
@@ -159,10 +194,6 @@ fn stem_of(name: &str) -> &str {
 
 fn edition(s: Option<&str>) -> Option<String> {
     s.map(words).filter(|text| !text.is_empty())
-}
-
-fn tags(artist: Option<&str>, title: Option<&str>) -> Option<(String, String)> {
-    edition(artist).zip(edition(title))
 }
 
 /// A filename can carry version information absent from its tags. Keep the
@@ -218,8 +249,29 @@ struct Index {
     artist_title: HashMap<(String, String), Vec<usize>>,
 }
 
+struct TrackMeta {
+    path_key: String,
+    folded_name: String,
+    folded_title: Option<String>,
+    folded_artist: Option<String>,
+    edition_title: Option<String>,
+    edition_artist: Option<String>,
+    parsed_key: Option<MusicalKey>,
+}
+
+struct EntryMeta {
+    path: Option<String>,
+    folded_name: Option<String>,
+    folded_title: Option<String>,
+    folded_artist: Option<String>,
+    edition_title: Option<String>,
+    edition_artist: Option<String>,
+    parsed_key: Option<MusicalKey>,
+}
+
 pub(super) struct Matcher<'a> {
     tracks: &'a [Track],
+    meta: Vec<TrackMeta>,
     by_id: HashMap<TrackId, usize>,
     index: Index,
 }
@@ -245,24 +297,43 @@ impl Candidate {
 impl<'a> Matcher<'a> {
     pub fn new(tracks: &'a [Track]) -> Self {
         let mut index = Index::default();
-        let mut by_id = HashMap::new();
+        let mut by_id = HashMap::with_capacity(tracks.len());
+        let mut meta = Vec::with_capacity(tracks.len());
         for (at, track) in tracks.iter().enumerate() {
             by_id.insert(track.id, at);
-            index
-                .path
-                .entry(path_key(&track.path))
-                .or_default()
-                .push(at);
-            let stem = words(stem_of(name_of(&track.path)));
+            let pkey = path_key(&track.path);
+            index.path.entry(pkey.clone()).or_default().push(at);
+            let name = name_of(&track.path);
+            let stem = words(stem_of(name));
             if !stem.is_empty() {
                 index.stem.entry(stem).or_default().push(at);
             }
-            if let Some(tags) = tags(track.tags.artist.as_deref(), track.tags.title.as_deref()) {
-                index.artist_title.entry(tags).or_default().push(at);
+            let edition_artist = edition(track.tags.artist.as_deref());
+            let edition_title = edition(track.tags.title.as_deref());
+            if let (Some(artist), Some(title)) = (&edition_artist, &edition_title) {
+                index
+                    .artist_title
+                    .entry((artist.clone(), title.clone()))
+                    .or_default()
+                    .push(at);
             }
+            meta.push(TrackMeta {
+                path_key: pkey,
+                folded_name: fold(name),
+                folded_title: track.tags.title.as_deref().map(fold),
+                folded_artist: track.tags.artist.as_deref().map(fold),
+                edition_title,
+                edition_artist,
+                parsed_key: track
+                    .key_bpm
+                    .key
+                    .as_ref()
+                    .and_then(|key| MusicalKey::parse(&key.raw)),
+            });
         }
         Self {
             tracks,
+            meta,
             by_id,
             index,
         }
@@ -276,21 +347,39 @@ impl<'a> Matcher<'a> {
         let exact = path.as_ref().and_then(|path| self.index.path.get(path));
         let stem = entry_name(entry).map(|name| words(stem_of(name)));
         let from_stem = stem.as_ref().and_then(|stem| self.index.stem.get(stem));
-        let tags = tags(entry.artist.as_deref(), entry.title.as_deref());
-        let from_tags = tags
+        let edition_artist = edition(entry.artist.as_deref());
+        let edition_title = edition(entry.title.as_deref());
+        let from_tags = edition_artist
             .as_ref()
-            .and_then(|tags| self.index.artist_title.get(tags));
+            .zip(edition_title.as_ref())
+            .and_then(|(artist, title)| {
+                self.index
+                    .artist_title
+                    .get(&(artist.clone(), title.clone()))
+            });
         let mut found: Vec<_> = [exact, from_stem, from_tags]
             .into_iter()
             .flatten()
             .flatten()
             .copied()
             .collect();
+        if found.is_empty() {
+            return Vec::new();
+        }
         found.sort_unstable();
         found.dedup();
+        let entry_meta = EntryMeta {
+            path,
+            folded_name: entry_name(entry).map(fold),
+            folded_title: entry.title.as_deref().map(fold),
+            folded_artist: entry.artist.as_deref().map(fold),
+            edition_title,
+            edition_artist,
+            parsed_key: entry.key.as_deref().and_then(MusicalKey::parse),
+        };
         let mut candidates: Vec<_> = found
             .into_iter()
-            .map(|at| self.candidate(at, entry, path.as_deref()))
+            .map(|at| self.candidate(at, entry, &entry_meta))
             .collect();
         candidates.sort_by_key(|candidate| {
             let track = &self.tracks[candidate.at];
@@ -319,33 +408,38 @@ impl<'a> Matcher<'a> {
         candidates
     }
 
-    fn candidate(&self, at: usize, entry: &NewEntry, path: Option<&str>) -> Candidate {
+    fn candidate(&self, at: usize, entry: &NewEntry, entry_meta: &EntryMeta) -> Candidate {
         let track = &self.tracks[at];
-        let name = entry_name(entry).map(fold);
-        let target_name = fold(name_of(&track.path));
-        let same_name = name.as_ref() == Some(&target_name);
-        let same_stem = name
-            .as_deref()
-            .is_some_and(|name| stem_of(name) == stem_of(&target_name));
+        let track_meta = &self.meta[at];
+        let path = entry_meta.path.as_deref();
+        let name = entry_meta.folded_name.as_deref();
+        let target_name = track_meta.folded_name.as_str();
+        let same_name = name == Some(target_name);
+        let same_stem = name.is_some_and(|name| stem_of(name) == stem_of(target_name));
         let same_format = name
-            .as_deref()
             .zip(target_name.rsplit_once('.'))
             .is_some_and(|(name, (_, ext))| {
                 name.rsplit_once('.')
                     .is_some_and(|(_, source_ext)| source_ext == ext)
             });
-        let changed_format = name.as_deref().is_some_and(|name| {
-            !same_format && stem_of(name) != name && stem_of(&target_name) != target_name
+        let changed_format = name.is_some_and(|name| {
+            !same_format && stem_of(name) != name && stem_of(target_name) != target_name
         });
-        let title = edition(entry.title.as_deref()).zip(edition(track.tags.title.as_deref()));
-        let artist = edition(entry.artist.as_deref()).zip(edition(track.tags.artist.as_deref()));
+        let title = entry_meta
+            .edition_title
+            .as_deref()
+            .zip(track_meta.edition_title.as_deref());
+        let artist = entry_meta
+            .edition_artist
+            .as_deref()
+            .zip(track_meta.edition_artist.as_deref());
         let duration = entry
             .duration_ms
             .and_then(|ms| u64::try_from(ms).ok())
             .zip(track.properties.duration_ms)
             .filter(|(a, b)| *a > 0 && *b > 0);
-        let title_agrees = title.as_ref().is_some_and(|(a, b)| a == b);
-        let artist_agrees = artist.as_ref().is_some_and(|(a, b)| a == b);
+        let title_agrees = title.is_some_and(|(a, b)| a == b);
+        let artist_agrees = artist.is_some_and(|(a, b)| a == b);
         let duration_agrees = duration.is_some_and(|(a, b)| a.abs_diff(b) <= 2_000);
         let title_conflict = title.is_some_and(|(a, b)| a != b);
         let artist_conflict = artist.is_some_and(|(a, b)| a != b);
@@ -358,31 +452,23 @@ impl<'a> Matcher<'a> {
             .bpm
             .zip(track.key_bpm.bpm)
             .is_some_and(|(a, b)| bpm_agrees(a, b));
-        let key = entry
-            .key
-            .as_deref()
-            .and_then(MusicalKey::parse)
-            .zip(
-                track
-                    .key_bpm
-                    .key
-                    .as_ref()
-                    .and_then(|key| MusicalKey::parse(&key.raw)),
-            )
+        let key = entry_meta
+            .parsed_key
+            .zip(track_meta.parsed_key)
             .is_some_and(|(a, b)| a == b);
         let exact_tags = title_agrees
             && artist_agrees
-            && entry.title.as_deref().map(fold) == track.tags.title.as_deref().map(fold)
-            && entry.artist.as_deref().map(fold) == track.tags.artist.as_deref().map(fold);
+            && entry_meta.folded_title == track_meta.folded_title
+            && entry_meta.folded_artist == track_meta.folded_artist;
         let metadata = title_agrees && artist_agrees;
         let corroboration = duration_agrees || size || bpm || key;
         let version_conflict = !same_stem
-            && name.as_deref().is_some_and(|name| {
+            && name.is_some_and(|name| {
                 version_hint(stem_of(name), entry.title.as_deref())
-                    != version_hint(stem_of(&target_name), track.tags.title.as_deref())
+                    != version_hint(stem_of(target_name), track.tags.title.as_deref())
             });
 
-        let (method, strong) = if path.is_some_and(|path| path == path_key(&track.path)) {
+        let (method, strong) = if path.is_some_and(|path| path == track_meta.path_key) {
             (MatchMethod::Path, true)
         } else if same_name && path.is_some_and(|path| agrees_on_suffix(path, &track.path)) {
             (

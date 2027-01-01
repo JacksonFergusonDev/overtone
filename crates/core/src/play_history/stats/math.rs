@@ -1,6 +1,6 @@
 //! Pure combinatorics and summary math for play-history statistics.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 pub(super) fn count_by<K: std::hash::Hash + Eq>(
     items: impl IntoIterator<Item = K>,
@@ -24,7 +24,14 @@ pub(super) fn median(mut values: Vec<f64>) -> Option<f64> {
 
 /// The chance of at least `k` successes among independent tries.
 pub(super) fn at_least(k: usize, chances: impl Iterator<Item = f64>) -> f64 {
-    let mut fewer = vec![0.0; k];
+    let mut stack = [0.0; 8];
+    let mut heap = Vec::new();
+    let fewer: &mut [f64] = if k <= stack.len() {
+        &mut stack[..k]
+    } else {
+        heap.resize(k, 0.0);
+        &mut heap
+    };
     fewer[0] = 1.0;
     for p in chances {
         for i in (0..k).rev() {
@@ -113,11 +120,14 @@ impl Luck {
     }
 
     pub(super) fn split(&self, sets: &[usize]) -> Split {
-        let kept: HashSet<usize> = sets.iter().copied().collect();
+        let mut kept = vec![false; self.weights.len()];
+        for &at in sets {
+            kept[at] = true;
+        }
         let inside = products(sets.iter().map(|at| self.with_other[*at]), sets.len());
         let others = self.weights.iter().enumerate();
         let outside = products(
-            others.filter(|(at, _)| !kept.contains(at)).map(|(_, w)| *w),
+            others.filter(|(at, _)| !kept[*at]).map(|(_, w)| *w),
             self.most,
         );
         let all = (0..=self.most)
@@ -135,6 +145,7 @@ impl Luck {
 
     /// The chance of each number of shared sets when one track keeps its sets
     /// and the other's `count` are drawn again.
+    #[cfg(test)]
     fn shared(kept: &Split, count: usize) -> Vec<f64> {
         kept.inside
             .iter()
@@ -146,12 +157,66 @@ impl Luck {
 
     /// The chance of each number of shared sets for two tracks, averaged over
     /// which of them is drawn again, so their order doesn't matter.
+    #[cfg(test)]
     pub(super) fn pair(a: (&Split, usize), b: (&Split, usize)) -> Vec<f64> {
         let (x, y) = (Self::shared(a.0, b.1), Self::shared(b.0, a.1));
         x.iter()
             .zip(&y)
             .map(|(x, y)| f64::midpoint(*x, *y))
             .collect()
+    }
+
+    /// Tail probability at the smallest number of shared sets (`>= min_sets`)
+    /// whose tail is strictly below `threshold`, or `0.0` if none passes.
+    pub(super) fn pair_by_luck(
+        a: (&Split, usize),
+        b: (&Split, usize),
+        min_sets: usize,
+        threshold: f64,
+    ) -> f64 {
+        let max_k = a.1.min(b.1);
+        if max_k < min_sets {
+            return 0.0;
+        }
+        let denom_a = a.0.all[b.1];
+        let denom_b = b.0.all[a.1];
+        let mut best = 0.0;
+        let mut tail = 0.0;
+        for k in (min_sets..=max_k).rev() {
+            let p_a = a.0.inside[k] * a.0.outside[b.1 - k] / denom_a;
+            let p_b = b.0.inside[k] * b.0.outside[a.1 - k] / denom_b;
+            tail += f64::midpoint(p_a, p_b);
+            if tail < threshold {
+                best = tail;
+            } else {
+                break;
+            }
+        }
+        best
+    }
+
+    /// Tail probability for at least `shared_sets` shared sets, together with
+    /// the expected number of shared sets.
+    pub(super) fn pair_tail_and_expected(
+        a: (&Split, usize),
+        b: (&Split, usize),
+        shared_sets: usize,
+    ) -> (f64, f64) {
+        let max_k = a.1.min(b.1);
+        let denom_a = a.0.all[b.1];
+        let denom_b = b.0.all[a.1];
+        let mut tail = 0.0;
+        let mut expected = 0.0;
+        for k in 0..=max_k {
+            let p_a = a.0.inside[k] * a.0.outside[b.1 - k] / denom_a;
+            let p_b = b.0.inside[k] * b.0.outside[a.1 - k] / denom_b;
+            let p = f64::midpoint(p_a, p_b);
+            expected += p * (k as f64);
+            if k >= shared_sets {
+                tail += p;
+            }
+        }
+        (tail, expected)
     }
 }
 
@@ -209,6 +274,25 @@ mod tests {
         for (k, found) in (0..).zip(&found) {
             let exact = f64::midpoint(chance(5, 4, k), chance(4, 5, k));
             assert!((found - exact).abs() < 1e-9, "{k}: {found} {exact}");
+        }
+        // Zero-allocation helpers agree with the full distribution.
+        for threshold in [0.001, 0.05, 0.5] {
+            let reference = (3..found.len())
+                .map(|sets| found.iter().skip(sets).sum::<f64>())
+                .find(|odds| *odds < threshold)
+                .unwrap_or(0.0);
+            let fast = Luck::pair_by_luck((&a, 5), (&b, 4), 3, threshold);
+            assert!(
+                (fast - reference).abs() < 1e-12,
+                "{threshold}: {fast} vs {reference}"
+            );
+        }
+        for shared in 0..=4 {
+            let expected_ref: f64 = found.iter().zip(0..).map(|(p, k)| p * f64::from(k)).sum();
+            let tail_ref: f64 = found.iter().skip(shared).sum();
+            let (tail, expected) = Luck::pair_tail_and_expected((&a, 5), (&b, 4), shared);
+            assert!((tail - tail_ref).abs() < 1e-12);
+            assert!((expected - expected_ref).abs() < 1e-12);
         }
     }
 

@@ -290,7 +290,7 @@ pub fn run(library: &Library, command: &HistoryCommand, out: &Output) -> Result<
     let history = History::load(library, TimeZone::system())?;
     match command {
         HistoryCommand::Import(_) | HistoryCommand::Definitions => Ok(()),
-        HistoryCommand::Summary(args) => summary(library, &history, args, out),
+        HistoryCommand::Summary(args) => summary(&history, args, out),
         HistoryCommand::Reconcile(args) => {
             let page = history.reconciliation(&ReconciliationQuery {
                 search: args.search.clone(),
@@ -358,7 +358,7 @@ pub fn run(library: &Library, command: &HistoryCommand, out: &Output) -> Result<
             decide(library, &history, args, HistoryDecision::Clear, out)
         }
         HistoryCommand::Tracks(args) => {
-            let rows = args.cut(history.report(library, &args.query.query())?.tracks);
+            let rows = args.cut(history.report(&args.query.query())?.tracks);
             out.emit(&rows, || {
                 let mut table = table(&["Track", "Plays", "Sets", "First", "Last", "BPM", "Key"]);
                 for row in &rows {
@@ -377,7 +377,7 @@ pub fn run(library: &Library, command: &HistoryCommand, out: &Output) -> Result<
             Ok(())
         }
         HistoryCommand::Artists(args) => {
-            let rows = args.cut(history.report(library, &args.query.query())?.artists);
+            let rows = args.cut(history.report(&args.query.query())?.artists);
             out.emit(&rows, || {
                 let mut table = table(&["Artist", "Plays", "Tracks", "Sets", "First", "Last"]);
                 for row in &rows {
@@ -395,7 +395,7 @@ pub fn run(library: &Library, command: &HistoryCommand, out: &Output) -> Result<
             Ok(())
         }
         HistoryCommand::Sets(args) => {
-            let report = history.report(library, &args.query.query())?;
+            let report = history.report(&args.query.query())?;
             let mut sets = report.sets;
             sets.extend(report.ignored_sets);
             sets.sort_by(|a, b| (&b.date, &b.start).cmp(&(&a.date, &a.start)));
@@ -403,9 +403,9 @@ pub fn run(library: &Library, command: &HistoryCommand, out: &Output) -> Result<
             out.emit(&rows, || println!("{}", set_table(&rows)));
             Ok(())
         }
-        HistoryCommand::Transitions(args) => transitions(library, &history, args, out),
+        HistoryCommand::Transitions(args) => transitions(&history, args, out),
         HistoryCommand::Vibes(args) => {
-            let vibes = history.report(library, &args.query())?.vibes;
+            let vibes = history.report(&args.query())?.vibes;
             out.emit(&vibes, || {
                 let mut table = table(&["Vibe", "Played", "Plays"]);
                 for vibe in &vibes.vibes {
@@ -453,7 +453,7 @@ pub fn run(library: &Library, command: &HistoryCommand, out: &Output) -> Result<
         HistoryCommand::Export(args) => {
             let query = args.query.query();
             if args.format == Format::Json || out.is_json() {
-                let report = history.report(library, &query)?;
+                let report = history.report(&query)?;
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&report).expect("output types serialize")
@@ -468,7 +468,7 @@ pub fn run(library: &Library, command: &HistoryCommand, out: &Output) -> Result<
                 TableName::Artists => HistoryTable::Artists,
                 TableName::Pairs => HistoryTable::Pairs,
             };
-            print!("{}", history.csv(library, &query, table)?);
+            print!("{}", history.csv(&query, table)?);
             Ok(())
         }
     }
@@ -576,13 +576,8 @@ fn print_totals(totals: &HistoryTotals) {
     );
 }
 
-fn summary(
-    library: &Library,
-    history: &History,
-    args: &QueryArgs,
-    out: &Output,
-) -> Result<(), CoreError> {
-    let report = history.report(library, &args.query())?;
+fn summary(history: &History, args: &QueryArgs, out: &Output) -> Result<(), CoreError> {
+    let report = history.report(&args.query())?;
     let payload = json!({
         "query": report.query,
         "record": report.record,
@@ -653,13 +648,8 @@ fn summary(
     Ok(())
 }
 
-fn transitions(
-    library: &Library,
-    history: &History,
-    args: &ListArgs,
-    out: &Output,
-) -> Result<(), CoreError> {
-    let mut found = history.report(library, &args.query.query())?.transitions;
+fn transitions(history: &History, args: &ListArgs, out: &Output) -> Result<(), CoreError> {
+    let mut found = history.report(&args.query.query())?.transitions;
     found.pairs = args.cut(found.pairs);
     out.emit(&found, || {
         let mut table = table(&["From", "To", "Sets", "Sets with both"]);

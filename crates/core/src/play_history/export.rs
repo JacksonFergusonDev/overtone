@@ -6,7 +6,6 @@ use ts_rs::TS;
 use super::plays::{History, HistoryQuery};
 use super::report::PlayedSong;
 use crate::CoreError;
-use crate::library::Library;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS, Deserialize)]
 #[ts(export)]
@@ -92,12 +91,7 @@ fn song(song: &PlayedSong) -> [String; 3] {
 
 impl History {
     /// One table as CSV, with the same rules and filters as the page.
-    pub fn csv(
-        &self,
-        library: &Library,
-        query: &HistoryQuery,
-        table: HistoryTable,
-    ) -> Result<String, CoreError> {
+    pub fn csv(&self, query: &HistoryQuery, table: HistoryTable) -> Result<String, CoreError> {
         let csv = match table {
             HistoryTable::Entries | HistoryTable::Plays => {
                 let mut csv = Csv::new(&[
@@ -168,7 +162,7 @@ impl History {
                     "start_of_record",
                     "shared_with_previous",
                 ]);
-                for set in self.report(library, query)?.sets {
+                for set in self.report(query)?.sets {
                     csv.row([
                         set.id.to_string(),
                         set.date,
@@ -205,7 +199,7 @@ impl History {
                     "key",
                     "quality_flag",
                 ]);
-                for track in self.report(library, query)?.tracks {
+                for track in self.report(query)?.tracks {
                     csv.row(song(&track.song).into_iter().chain([
                         track.plays.to_string(),
                         track.sets.to_string(),
@@ -228,7 +222,7 @@ impl History {
                     "first_played",
                     "last_played",
                 ]);
-                for artist in self.report(library, query)?.artists {
+                for artist in self.report(query)?.artists {
                     csv.row([
                         words(Some(artist.artist)),
                         artist.plays.to_string(),
@@ -251,7 +245,7 @@ impl History {
                     "sets",
                     "sets_with_both",
                 ]);
-                for pair in self.report(library, query)?.transitions.pairs {
+                for pair in self.report(query)?.transitions.pairs {
                     csv.row(
                         song(&pair.from)
                             .into_iter()

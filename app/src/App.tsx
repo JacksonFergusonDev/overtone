@@ -40,7 +40,7 @@ import {
 import { connectMenuBar, hasMenuBar } from "./menu/bridge";
 import { loadAppleFeatures } from "./store/apple";
 import { loadBlocks } from "./store/blocks";
-import { subscribePlayedOnSelection } from "./store/history";
+import { preloadHistory, subscribePlayedOnSelection } from "./store/history";
 import { loadLibrary, useLibrary } from "./store/library";
 import { restoreVolume, subscribeMediaCommands } from "./store/player";
 import { refreshSets, subscribeSetsPolling } from "./store/sets";
@@ -104,6 +104,7 @@ function Shell() {
   useGlobalHotkeys();
   useEffect(() => (hasMenuBar() ? connectMenuBar() : undefined), []);
   useEffect(() => subscribePlayedOnSelection(), []);
+  useEffect(() => (isAndroid() ? undefined : preloadHistory()), []);
   useEffect(() => openStageAfterLaunch(), []);
   const view = useUi((s) => s.view);
   const phone = useMediaQuery(PHONE_LAYOUT);

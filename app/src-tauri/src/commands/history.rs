@@ -1,10 +1,12 @@
 //! Play history imported from Serato, and what it says. Desktop only: the
 //! history stays on the computer that imported it.
 //!
-//! Every command loads the history again on its own connection. That takes
-//! tens of milliseconds, and nothing can go stale.
+//! Read commands reuse a cached [`History`] snapshot validated against SQLite's
+//! `PRAGMA data_version`, so repeated queries skip reloading and track matching
+//! while any write to the library invalidates the cache automatically.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use overtone_core::CoreError;
 use overtone_core::library::Library;
@@ -12,24 +14,40 @@ use overtone_core::model::{TrackId, now_millis};
 use overtone_core::play_history::{
     self, DEFINITIONS, Definition, History, HistoryComparison, HistoryDecision,
     HistoryImportReport, HistoryLogRow, HistoryQuery, HistorySources, HistoryTable,
-    PlayHistoryReport, ReconciliationPage, ReconciliationQuery, SetHistory, SetLabel, TimeZone,
-    TrackHistory,
+    PlayHistoryReport, ReconciliationPage, ReconciliationQuery, SetHistory, SetLabel, TrackHistory,
 };
 use tauri::State;
 
 use super::join_error;
 use crate::error::CommandError;
-use crate::state::AppState;
+use crate::state::{AppState, HistoryCache};
 
-/// Runs `work` off the main thread with the library and its history.
+/// Runs read-only `work` off the main thread with a cached [`History`].
 async fn with_history<T: Send + 'static>(
+    state: &AppState,
+    work: impl FnOnce(&History) -> Result<T, CoreError> + Send + 'static,
+) -> Result<T, CommandError> {
+    let path = state.library_path().to_path_buf();
+    let cache = Arc::clone(state.history_cache());
+    tauri::async_runtime::spawn_blocking(move || {
+        let history = HistoryCache::load(&cache, &path)?;
+        Ok(work(&history)?)
+    })
+    .await
+    .map_err(|err| join_error(&err))?
+}
+
+/// Runs mutating `work` off the main thread with a writable library connection
+/// and the current [`History`].
+async fn with_history_write<T: Send + 'static>(
     state: &AppState,
     work: impl FnOnce(&Library, &History) -> Result<T, CoreError> + Send + 'static,
 ) -> Result<T, CommandError> {
     let path = state.library_path().to_path_buf();
+    let cache = Arc::clone(state.history_cache());
     tauri::async_runtime::spawn_blocking(move || {
-        let library = Library::open(&path).map_err(CoreError::from)?;
-        let history = History::load(&library, TimeZone::system())?;
+        let history = HistoryCache::load(&cache, &path)?;
+        let library = Library::open_for_backup_work(&path).map_err(CoreError::from)?;
         Ok(work(&library, &history)?)
     })
     .await
@@ -63,10 +81,7 @@ pub async fn play_history_report(
     state: State<'_, AppState>,
     query: HistoryQuery,
 ) -> Result<PlayHistoryReport, CommandError> {
-    with_history(&state, move |library, history| {
-        history.report(library, &query)
-    })
-    .await
+    with_history(&state, move |history| history.report(&query)).await
 }
 
 #[tauri::command]
@@ -74,7 +89,7 @@ pub async fn play_history_reconciliation(
     state: State<'_, AppState>,
     query: ReconciliationQuery,
 ) -> Result<ReconciliationPage, CommandError> {
-    with_history(&state, move |_, history| Ok(history.reconciliation(&query))).await
+    with_history(&state, move |history| Ok(history.reconciliation(&query))).await
 }
 
 #[tauri::command]
@@ -84,7 +99,7 @@ pub async fn decide_play_history_match(
     track_id: TrackId,
     decision: HistoryDecision,
 ) -> Result<(), CommandError> {
-    with_history(&state, move |library, history| {
+    with_history_write(&state, move |library, history| {
         history.set_reconciliation_decision(library, entry_id, track_id, decision)
     })
     .await
@@ -97,7 +112,7 @@ pub async fn play_history_track(
     query: HistoryQuery,
     key: String,
 ) -> Result<Option<TrackHistory>, CommandError> {
-    with_history(&state, move |_, history| history.track(&query, &key)).await
+    with_history(&state, move |history| history.track(&query, &key)).await
 }
 
 #[tauri::command]
@@ -106,7 +121,7 @@ pub async fn play_history_set(
     query: HistoryQuery,
     id: i64,
 ) -> Result<Option<SetHistory>, CommandError> {
-    with_history(&state, move |_, history| history.set(&query, id)).await
+    with_history(&state, move |history| history.set(&query, id)).await
 }
 
 #[tauri::command]
@@ -114,7 +129,7 @@ pub async fn play_history_log(
     state: State<'_, AppState>,
     query: HistoryQuery,
 ) -> Result<Vec<HistoryLogRow>, CommandError> {
-    with_history(&state, move |_, history| history.log(&query)).await
+    with_history(&state, move |history| history.log(&query)).await
 }
 
 #[tauri::command]
@@ -123,7 +138,7 @@ pub async fn compare_play_history(
     a: HistoryQuery,
     b: HistoryQuery,
 ) -> Result<HistoryComparison, CommandError> {
-    with_history(&state, move |_, history| history.compare(&a, &b)).await
+    with_history(&state, move |history| history.compare(&a, &b)).await
 }
 
 #[tauri::command]
@@ -133,7 +148,7 @@ pub async fn label_play_history_set(
     id: i64,
     label: Option<SetLabel>,
 ) -> Result<(), CommandError> {
-    with_history(&state, move |library, history| {
+    with_history_write(&state, move |library, history| {
         play_history::label_set(library, history, &query, id, label)
     })
     .await
@@ -148,10 +163,10 @@ pub async fn export_play_history(
     table: Option<HistoryTable>,
     path: String,
 ) -> Result<(), CommandError> {
-    with_history(&state, move |library, history| {
+    with_history(&state, move |history| {
         let text = match table {
-            Some(table) => history.csv(library, &query, table)?,
-            None => serde_json::to_string_pretty(&history.report(library, &query)?)
+            Some(table) => history.csv(&query, table)?,
+            None => serde_json::to_string_pretty(&history.report(&query)?)
                 .map_err(|err| CoreError::PlayHistory(err.to_string()))?,
         };
         overtone_core::fs::write_atomic(Path::new(&path), text.as_bytes())?;

@@ -1,6 +1,7 @@
 import { create } from "zustand";
-import type { HistoryTable } from "../bindings/HistoryTable";
 import type { HistoryImportReport } from "../bindings/HistoryImportReport";
+import type { HistoryQuery } from "../bindings/HistoryQuery";
+import type { HistoryTable } from "../bindings/HistoryTable";
 import type { PlayedTrack } from "../bindings/PlayedTrack";
 import type { PlayHistoryReport } from "../bindings/PlayHistoryReport";
 import type { PlayRules } from "../bindings/PlayRules";
@@ -89,13 +90,32 @@ export const useHistory = create<HistoryState>(initial);
 
 /** Only the newest request may answer. */
 let latest = 0;
+let playedGen = 0;
+let loadingPlayed: Promise<void> | null = null;
+let loadingDefaultReport: Promise<PlayHistoryReport> | null = null;
+let preloadTimer: ReturnType<typeof setTimeout> | null = null;
+
+function invalidateInFlight(): void {
+  playedGen++;
+  loadingPlayed = null;
+  loadingDefaultReport = null;
+}
 
 export function resetHistory(): void {
   latest++;
+  invalidateInFlight();
+  if (preloadTimer !== null) {
+    clearTimeout(preloadTimer);
+    preloadTimer = null;
+  }
   useHistory.setState(initial(), true);
 }
 
 const everything = () => historyQuery(initial().filter);
+
+function isDefaultQuery(query: HistoryQuery): boolean {
+  return JSON.stringify(query) === JSON.stringify(everything());
+}
 
 function playedFrom(report: PlayHistoryReport): Map<TrackId, PlayedTrack> {
   return new Map(
@@ -105,11 +125,48 @@ function playedFrom(report: PlayHistoryReport): Map<TrackId, PlayedTrack> {
   );
 }
 
-let loadingPlayed: Promise<void> | null = null;
+function fetchDefaultReport(): Promise<PlayHistoryReport> {
+  if (!loadingDefaultReport) {
+    const promise = backend.playHistoryReport(everything()).finally(() => {
+      if (loadingDefaultReport === promise) loadingDefaultReport = null;
+    });
+    loadingDefaultReport = promise;
+  }
+  return loadingDefaultReport;
+}
 
 /** Loads `played` once, for the Plays column and the track inspector. */
 export function ensurePlayed(): Promise<void> {
   return useHistory.getState().played ? Promise.resolve() : loadPlayed();
+}
+
+/**
+ * Warms the default play-history report in the background after startup so
+ * opening the History tab draws cached data on its first render. Only reads
+ * what is already stored in the library database and never touches Serato.
+ */
+export function preloadHistory(): () => void {
+  const state = useHistory.getState();
+  if (state.report !== null || state.loading || state.importing) {
+    return () => {};
+  }
+  if (preloadTimer !== null) {
+    clearTimeout(preloadTimer);
+    preloadTimer = null;
+  }
+  const timer = setTimeout(() => {
+    if (preloadTimer === timer) preloadTimer = null;
+    const current = useHistory.getState();
+    if (current.report !== null || current.loading || current.importing) {
+      return;
+    }
+    void loadPlayed();
+  }, 250);
+  preloadTimer = timer;
+  return () => {
+    clearTimeout(timer);
+    if (preloadTimer === timer) preloadTimer = null;
+  };
 }
 
 /**
@@ -135,20 +192,34 @@ export function subscribePlayedOnSelection(): () => void {
 }
 
 function loadPlayed(): Promise<void> {
-  loadingPlayed ??= backend
-    .playHistoryReport(everything())
-    .then((report) => useHistory.setState({ played: playedFrom(report) }))
-    .catch((error: unknown) => {
-      console.warn(`Couldn't load play counts: ${errorMessage(error)}`);
-    })
-    .finally(() => {
-      loadingPlayed = null;
-    });
+  if (!loadingPlayed) {
+    const gen = playedGen;
+    const promise = fetchDefaultReport()
+      .then((report) => {
+        if (gen !== playedGen) return;
+        useHistory.setState((state) => ({
+          played: playedFrom(report),
+          ...(state.report === null &&
+          isDefaultQuery(historyQuery(state.filter))
+            ? { report, error: null }
+            : {}),
+        }));
+      })
+      .catch((error: unknown) => {
+        if (gen !== playedGen) return;
+        console.warn(`Couldn't load play counts: ${errorMessage(error)}`);
+      })
+      .finally(() => {
+        if (loadingPlayed === promise) loadingPlayed = null;
+      });
+    loadingPlayed = promise;
+  }
   return loadingPlayed;
 }
 
 /** After the history itself changed: every count may be different. */
 export async function historyChanged(): Promise<void> {
+  invalidateInFlight();
   const before = useHistory.getState().played;
   await loadHistory();
   // The page's own report brought them if it isn't filtered.
@@ -157,20 +228,27 @@ export async function historyChanged(): Promise<void> {
 
 /** Refresh cached history when the set of library tracks changes. */
 export async function refreshHistoryAfterScan(): Promise<void> {
+  invalidateInFlight();
   const { report, played } = useHistory.getState();
   if (report) await historyChanged();
   else if (played) await loadPlayed();
 }
 
-export async function loadHistory(): Promise<void> {
+export async function loadHistory(options?: {
+  background?: boolean;
+}): Promise<void> {
   const request = ++latest;
-  useHistory.setState({ loading: true });
+  const background = options?.background ?? false;
+  if (!background) useHistory.setState({ loading: true });
   try {
     const query = historyQuery(useHistory.getState().filter);
-    const report = await backend.playHistoryReport(query);
+    const report = isDefaultQuery(query)
+      ? await fetchDefaultReport()
+      : await backend.playHistoryReport(query);
     if (request === latest) {
       useHistory.setState({ report, loading: false, error: null });
-      if (JSON.stringify(query) === JSON.stringify(everything())) {
+      if (isDefaultQuery(query)) {
+        playedGen++;
         useHistory.setState({ played: playedFrom(report) });
       }
     }
@@ -207,7 +285,7 @@ export async function importHistory(): Promise<void> {
  */
 export async function openHistory(): Promise<void> {
   if (useHistory.getState().importing) return;
-  await loadHistory();
+  await loadHistory({ background: useHistory.getState().report !== null });
   if (!useHistory.getState().report?.record.sources.length) return;
   try {
     const found = await backend.importPlayHistory(true);
