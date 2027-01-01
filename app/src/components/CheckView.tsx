@@ -11,17 +11,15 @@ import {
   RotateCcw,
   ScanSearch,
   X,
-  ZoomIn,
-  ZoomOut,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { useHotkeys } from "react-hotkeys-hook";
 import {
   formatBytes,
   formatDuration,
   formatHz,
   formatPercent,
 } from "../lib/format";
+import { useSpectrogramHotkeys } from "../hooks/useSpectrogramHotkeys";
 import { useSpectrogramInspection } from "../hooks/useSpectrogramInspection";
 import {
   isAndroid,
@@ -31,11 +29,7 @@ import {
 } from "../lib/platform";
 import { errorMessage } from "../lib/backend";
 import { notifyError } from "../store/toasts";
-import {
-  FULL_VIEWPORT,
-  highEndViewport,
-  isViewportZoomed,
-} from "../lib/inspectViewport";
+import { FULL_VIEWPORT, highEndViewport } from "../lib/inspectViewport";
 import type { CheckedFile, Track } from "../lib/types";
 import {
   cancelCheck,
@@ -72,6 +66,7 @@ import {
   type ExternalSpectrogramSource,
 } from "./InteractiveSpectrogram";
 import { InfoButton } from "./InfoButton";
+import { SpectrogramZoomButtons } from "./SpectrogramZoomButtons";
 import { CheckIcon } from "./icons";
 
 function formatCheckedAudio(item: CheckedFile): string {
@@ -153,6 +148,12 @@ function CheckInspectBody({
 }) {
   const sampleRate = item.sample_rate_hz ?? 44_100;
   const flagged = isFlaggedVerdict(item.report.verdict);
+  const inspection = useSpectrogramInspection({
+    isActive,
+    sampleRate,
+    hasCutoff: item.report.cutoff_hz != null,
+    flagged,
+  });
   const {
     log,
     setLogScale,
@@ -175,12 +176,7 @@ function CheckInspectBody({
     highEndLabel,
     hoverSec,
     setHoverSec,
-  } = useSpectrogramInspection({
-    isActive,
-    sampleRate,
-    hasCutoff: item.report.cutoff_hz != null,
-    flagged,
-  });
+  } = inspection;
 
   const items = useCheck((s) => s.items);
   const filter = useCheck((s) => s.filter);
@@ -212,44 +208,14 @@ function CheckInspectBody({
     }
   }, [item.id, showEvidence, showProfile]);
 
-  useHotkeys("l", () => setLogScale(!log), {
-    scopes: "inspector",
-    enabled: isActive,
+  useSpectrogramHotkeys({
+    isActive,
+    inspection,
+    hasPrev,
+    hasNext,
+    onStep: stepCheckInspect,
+    onClose: closeCheckInspect,
   });
-  useHotkeys("0", resetViewport, {
-    scopes: "inspector",
-    enabled: isActive,
-  });
-  useHotkeys(["+", "="], () => zoomBy(1.5), {
-    scopes: "inspector",
-    enabled: isActive,
-    useKey: true,
-    preventDefault: true,
-  });
-  useHotkeys("-", () => zoomBy(1 / 1.5), {
-    scopes: "inspector",
-    enabled: isActive,
-    useKey: true,
-    preventDefault: true,
-  });
-  useHotkeys("[", () => stepCheckInspect(-1), {
-    scopes: "inspector",
-    enabled: isActive && hasPrev,
-    useKey: true,
-  });
-  useHotkeys("]", () => stepCheckInspect(1), {
-    scopes: "inspector",
-    enabled: isActive && hasNext,
-    useKey: true,
-  });
-  useHotkeys(
-    "escape",
-    () => {
-      if (isViewportZoomed(viewport)) resetViewport();
-      else closeCheckInspect();
-    },
-    { scopes: "inspector", enabled: isActive },
-  );
 
   const syntheticTrack = useMemo(() => asSyntheticTrack(item), [item]);
   const externalSource = useMemo<ExternalSpectrogramSource>(
@@ -381,25 +347,11 @@ function CheckInspectBody({
             </button>
           </div>
           <div className="inspect-zoom-group">
-            <button
-              type="button"
+            <SpectrogramZoomButtons
               className="btn btn-small"
-              aria-label="Zoom out (-)"
-              title="Zoom out (-)"
-              disabled={!zoomed}
-              onClick={() => zoomBy(1 / 1.5)}
-            >
-              <ZoomOut size={14} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className="btn btn-small"
-              aria-label="Zoom in (+)"
-              title="Zoom in (+)"
-              onClick={() => zoomBy(1.5)}
-            >
-              <ZoomIn size={14} aria-hidden="true" />
-            </button>
+              zoomed={zoomed}
+              zoomBy={zoomBy}
+            />
             <button
               type="button"
               className={`btn btn-small${highEndActive ? " active" : ""}`}
