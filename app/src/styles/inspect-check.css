@@ -71,6 +71,11 @@
   min-width: 0;
 }
 
+/* A long title shortens instead of the verdict. */
+.inspect-title-row .badge {
+  flex-shrink: 0;
+}
+
 .inspect-title {
   font-size: 16px;
   line-height: 1.25;
