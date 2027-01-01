@@ -41,9 +41,21 @@ Checked against 140 real crates (10,228 tracks) from Serato DJ 4. These correct 
 - **Files tile exactly.** No magic number, padding, or checksum, so parsing is strict: any length that overruns its container is an error, and unknown tags are preserved so parse then serialize returns the original bytes (verified for all 140 crates and `neworder.pref`).
 - **One `_Serato_` folder per volume.** Boot volume files belong to `~/Music/_Serato_` with `ptrk` equal to the absolute path minus the leading `/`. Files under `/Volumes/<Name>` belong to that volume's `_Serato_` with `ptrk` relative to the volume root. The external volume layout is unverified by bytes. A volume that is not mounted is skipped with a warning. A volume from this library's own successful sync history whose tracks have all left their vibes loses its Overtone crates; Overtone never scans mounted drives for crates to remove.
 - **Owned namespace.** Overtone manages crates only under one top-level crate (default `Overtone`), such as `Overtone%%Dubs%%Deep.crate`, and writes every parent in the chain. It never touches crates outside that namespace. Existing files are updated by replacing only the `otrk` list, so `osrt`, `ovct`, and unknown records survive.
-- **Serato DJ 4 context.** Serato 4 keeps its authoritative library in `Library/master.sqlite` and treats `.crate` files and `neworder.pref` as an exported mirror. It records each legacy file's size and MD5 in `last_seen_dbv2_library` (in `root.sqlite`) and appears to re-import files whose hash differs when it starts. Overtone does not touch either SQLite file. Whether Serato 4 keeps externally written crates, or re-exports over them, still needs a manual test in Serato DJ 4 with a throwaway library.
+- **Serato DJ 4 context.** Serato 4 keeps its authoritative library in `Library/master.sqlite` and treats `.crate` files and `neworder.pref` as an exported mirror. It records each legacy file's size and MD5 in `last_seen_dbv2_library` (in `root.sqlite`) and appears to re-import files whose hash differs when it starts. Overtone does not touch either SQLite file. Serato DJ Pro 5.0.0 keeps externally written crates ([below](#what-serato-dj-pro-500-does-with-written-crates-december-31-2026)); Serato 4 is untested.
 - **Serato must be closed.** `apply` refuses to write while a process runs from a `Serato DJ*.app` bundle (ignoring `seratodj-monitor` helpers). A sync checks again before each volume's folder, and a folder that fails does not stop the others.
 - **`neworder.pref`** is UTF-16BE with `\n` line breaks and lists crates depth-first, parents before children. New crates go after their parent's subtree. Overtone does not create the file when it is missing.
+
+### What Serato DJ Pro 5.0.0 does with written crates (December 31, 2026)
+
+Tested on macOS with a throwaway library and generated tracks. Serato 3 and 4, external drives and **Rescan ID3 Tags** were not tested.
+
+- **Written crates are kept.** Crates written while Serato is closed are imported at launch and survive later launches. New tracks are listed by file name until they are loaded or analyzed. Reordering, adding and removing tracks, adding a crate, and deleting a crate file all take effect at the next launch.
+- **Custom order is `osrt` with `tvcn` = `#` and `brev` = 0.** The `otrk` order is then the order shown.
+- **The sort is read only when Serato first sees a crate.** Changing it in an existing crate doesn't change the view. Deleting the crate for one launch and writing it again with `#` does. So Overtone writes `#` only in new crates for blocks (`CrateFile::new_ordered`), and leaves the sort of existing crates alone.
+- **A repeated track is dropped** on import, and Serato rewrites the file without it. Overtone exports the first one only, so that the next plan doesn't see a difference.
+- **A new order made in Serato is written back** to the `.crate`. Overtone's order wins at the next sync, and the preview lists it as a new order.
+- **`neworder.pref` sets the crate order** when crates are in custom sort. A crate without an entry goes first among its siblings.
+- **`Serato Markers2` cues written from outside show when the track is loaded.** A `Serato Markers_` tag overrides their position and color and hides added ones, so a cue writer has to remove or update it. Pads show about 10 characters of a cue's name. A changed Comment also shows on load.
 
 ### Reading cues, loops, and beatgrids (November 30, 2026)
 

@@ -1,0 +1,1 @@
+- **Planned sets** line up your blocks into a whole set. You see how each block mixes into the next, and a set syncs to Serato, Rekordbox XML, and Traktor as one crate or playlist in order. `overtone-cli plan` manages them in the terminal. See [Plan with blocks](../docs/blocks.md#plan-a-set-from-blocks).

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-set-plans"
+description = "Enables the list_set_plans command without any pre-configured scope."
+commands.allow = ["list_set_plans"]
+
+[[permission]]
+identifier = "deny-list-set-plans"
+description = "Denies the list_set_plans command without any pre-configured scope."
+commands.deny = ["list_set_plans"]

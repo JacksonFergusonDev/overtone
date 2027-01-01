@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-rename-block"
+description = "Enables the rename_block command without any pre-configured scope."
+commands.allow = ["rename_block"]
+
+[[permission]]
+identifier = "deny-rename-block"
+description = "Denies the rename_block command without any pre-configured scope."
+commands.deny = ["rename_block"]

@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { PHONE_LAYOUT, useMediaQuery } from "../hooks/useMediaQuery";
+import { isAndroid } from "../lib/platform";
 import { bars, formatClock, trackTitle } from "../lib/format";
 import {
   TRANSITION_PRESET_DESCRIPTIONS,
@@ -43,6 +44,7 @@ import { DeckAPicker } from "./quickDouble/DeckAPicker";
 import { DeckCard } from "./quickDouble/DeckCard";
 import { TransitionFineTune } from "./quickDouble/TransitionFineTune";
 import { useQuickDoubleHotkeys } from "./quickDouble/useQuickDoubleHotkeys";
+import { SaveDoubleButtons } from "./quickDouble/SaveDoubleButtons";
 import { StrobeLoader } from "./StrobeLoader";
 
 function QuickDoubleClock({
@@ -194,6 +196,7 @@ export function QuickDoubleView() {
           >
             <ArrowUpDown size={13} aria-hidden="true" /> Swap A ↔ B
           </button>
+          {!isAndroid() && <SaveDoubleButtons disabled={loading} />}
         </div>
       )}
     </>

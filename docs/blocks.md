@@ -1,0 +1,56 @@
+# Plan with blocks
+
+A block is a short run of tracks, often two to six, that you know mix well in that order. Use blocks as building blocks for a set: play one whole, or start it when the moment fits and freestyle around it. A block can be a run of double drops, a breakdown that rebuilds, or two tracks you always play together.
+
+Blocks are in the desktop app and the CLI. The Android app doesn't show them.
+
+## Make a block
+
+1. Open **Blocks** in the sidebar and choose **New block**. Type a name over **Block 1** and press `Enter`.
+2. Under the block, choose a track to start with. After the first one, the list ranks the rest of your library by how well each track follows the last one, with the same score as Quick Double. Scroll for more, or type to search.
+3. Use the arrows on a track to move it, or select its title and press `⌥ ↑` or `⌥ ↓`. The **×** button takes it out, and **Undo** puts it back.
+
+You can also right-click tracks in any list and choose **Add to Block…**. A track can be in several blocks, and more than once in the same block.
+
+Between two tracks you see how far the second one's tempo has to move to match the first, and whether their keys mix. Below that is room for notes, and a **Practiced** button to turn on once you have the mix down.
+
+## Work out a transition
+
+1. Choose **Quick Double** between two tracks. It opens with both loaded.
+2. Pick the drops or cues, the preset, and the bass, and adjust until it sounds right. See [Audition transitions in Quick Double](desktop-app.md#audition-transitions-in-quick-double).
+3. Choose **Save transition**. The block now shows the preset and the two drops, next to any notes you already made.
+
+From a block, **Quick Double** opens the transition the way you saved it. Saving again for the same two drops updates it and keeps your notes. Saving for other drops adds a second transition, and a menu in the block lets you choose which one it uses. If a later analysis moved a drop, Overtone tells you so you can choose it again.
+
+To start from a pair instead, choose **Add to block…** in Quick Double. It saves the transition and adds both tracks to the block you pick. If that block already ends with Deck A's track, it only adds Deck B's.
+
+## Plan a set from blocks
+
+1. In **Blocks**, choose **New set** next to **Planned sets**, and name it.
+2. Under **Add a block**, choose blocks in the order you mean to play them. The same block can be in several sets, and more than once in one.
+3. Move and remove blocks as you do tracks in a block. Choose a block's name to open it.
+
+Between two blocks you see the mix from the last track of one into the first track of the next, with the same notes, **Practiced** button, and **Quick Double** as inside a block. If you saved several transitions for those two tracks, the set shows the newest.
+
+A change to a block shows in every set that has it. Above the blocks you see how long the set is if you play every track in full.
+
+## Take blocks to your DJ software
+
+Every sync to Serato, Rekordbox (as XML), and Traktor includes your blocks, in a **Blocks** folder inside **Overtone**, with the tracks in block order. Each planned set is one crate or playlist in a **Planned Sets** folder, with the tracks of its blocks one after the other. If you have a vibe named `Blocks` or `Planned Sets`, that folder is called **Set Blocks** or **My Planned Sets** instead.
+
+- **Order in Serato:** The crate of a new block or set opens in its own order. If you click another column header in Serato, click **#** to get it back. Change the order in Overtone: the next sync replaces a new order you made in Serato. The preview shows it first, and Overtone backs up the crate.
+- **Repeated tracks:** A track that comes back later in a block or set is listed once, at its first place, because Serato keeps a track only once per crate.
+- **Missing files:** Tracks whose file is missing are left out.
+- **What stays in Overtone:** Saved transitions, notes, and **Practiced** aren't exported. Neither are blocks and planned sets when you sync Rekordbox My Tags or export to a USB stick.
+
+## In the terminal
+
+```sh
+overtone-cli block create "Peak chain" <track> <track> <track>
+overtone-cli block ls
+overtone-cli block set "Peak chain" <track> <track>
+overtone-cli block rename "Peak chain" "Peak chain 174"
+overtone-cli block delete "Peak chain 174"
+```
+
+`block set` replaces the block's tracks with the ones you list, in that order. `overtone-cli plan` has the same commands for planned sets and takes block names, as in `plan create "Friday" "Warm up" "Peak chain"`. Deleting a block keeps its tracks and their transitions, and the next sync removes its crate or playlist.

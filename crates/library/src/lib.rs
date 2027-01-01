@@ -5,6 +5,7 @@
 //! desktop app and CLI.
 
 mod backups;
+mod blocks;
 mod collection_import;
 mod companion;
 mod conversions;
@@ -22,6 +23,7 @@ mod play_history;
 mod quality;
 mod recovery;
 mod roots;
+mod set_plans;
 mod settings;
 mod snapshots;
 mod steady_clock;

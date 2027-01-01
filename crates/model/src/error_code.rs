@@ -17,6 +17,7 @@ named_enum! {
         AppleHelper => "apple_helper",
         Audio => "audio",
         BackupDamaged => "backup_damaged",
+        BlockExists => "block_exists",
         /// Another job of the same kind is already running.
         Busy => "busy",
         /// Another program changed the fields since Overtone wrote them, so none
@@ -31,6 +32,7 @@ named_enum! {
         FfmpegMissing => "ffmpeg_missing",
         FieldNotAllowed => "field_not_allowed",
         Internal => "internal",
+        InvalidBlock => "invalid_block",
         /// The two decks of a Quick Double hold the same track.
         InvalidPair => "invalid_pair",
         InvalidRoot => "invalid_root",
@@ -53,6 +55,7 @@ named_enum! {
         RestoreIncomplete => "restore_incomplete",
         SchemaTooNew => "schema_too_new",
         Serato => "serato",
+        SetPlanExists => "set_plan_exists",
         Sets => "sets",
         /// The file changed or moved after the tag preview.
         StalePreview => "stale_preview",
@@ -91,6 +94,7 @@ mod tests {
                 "apple_helper",
                 "audio",
                 "backup_damaged",
+                "block_exists",
                 "busy",
                 "changed_since",
                 "collection_changed",
@@ -101,6 +105,7 @@ mod tests {
                 "ffmpeg_missing",
                 "field_not_allowed",
                 "internal",
+                "invalid_block",
                 "invalid_pair",
                 "invalid_root",
                 "invalid_vibe",
@@ -119,6 +124,7 @@ mod tests {
                 "restore_incomplete",
                 "schema_too_new",
                 "serato",
+                "set_plan_exists",
                 "sets",
                 "stale_preview",
                 "superseded",

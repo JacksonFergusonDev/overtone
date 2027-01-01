@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-transition"
+description = "Enables the save_transition command without any pre-configured scope."
+commands.allow = ["save_transition"]
+
+[[permission]]
+identifier = "deny-save-transition"
+description = "Denies the save_transition command without any pre-configured scope."
+commands.deny = ["save_transition"]

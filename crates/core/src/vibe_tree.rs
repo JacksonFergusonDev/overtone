@@ -1,4 +1,4 @@
-//! App-neutral projection of Overtone's vibes and their present tracks.
+//! App-neutral projection of Overtone's vibes, blocks and their present tracks.
 //!
 //! Serato crates, Rekordbox XML playlists, Rekordbox `master.db` My Tags,
 //! Traktor `collection.nml` playlists, and CDJ USB `export.pdb` playlists all
@@ -9,12 +9,17 @@
 //!   same-named [`VibeTreeNode::Playlist`] for its direct tracks (omitted when
 //!   empty), followed by its child nodes.
 //! - A vibe without child vibes becomes a leaf [`VibeTreeNode::Playlist`].
+//! - Blocks become playlists in one folder after the vibes, in the block's own
+//!   order. A track that comes back later in a block is listed once, at its
+//!   first place: Serato drops repeats.
+//! - Planned sets become playlists in another folder after that, each with the
+//!   tracks of its blocks one after the other, by the same rule.
 //! - Missing tracks are always excluded.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use overtone_library::Library;
-use overtone_model::{Track, TrackId, Vibe, VibeId, VibePath};
+use overtone_model::{Block, SetPlan, Track, TrackId, Vibe, VibeId, VibePath};
 
 use crate::CoreError;
 
@@ -25,6 +30,19 @@ pub struct VibeEntry {
     pub path: VibePath,
     pub tracks: Vec<TrackId>,
 }
+
+/// One block or planned set, and its present tracks in the order they are
+/// played, without repeats.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrderedEntry {
+    pub name: String,
+    pub tracks: Vec<TrackId>,
+}
+
+/// What the folder holding the blocks is called, unless a vibe has the name.
+const BLOCKS_FOLDER: &str = "Blocks";
+/// The same for the planned sets.
+const SET_PLANS_FOLDER: &str = "Planned Sets";
 
 /// One node in the app-neutral playlist tree projected from vibes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,21 +134,25 @@ impl RawVibeNode {
     }
 }
 
-/// App-neutral projection of a library's vibes and present tracks.
+/// App-neutral projection of a library's vibes, blocks and present tracks.
 #[derive(Debug, Clone)]
 pub struct VibeTree {
     flat: Vec<VibeEntry>,
+    blocks: Vec<OrderedEntry>,
+    set_plans: Vec<OrderedEntry>,
     tracks: Vec<Track>,
     track_index: BTreeMap<TrackId, usize>,
     roots: Vec<RawVibeNode>,
 }
 
 impl VibeTree {
-    /// Projects all vibes in `library` together with their present tracks.
+    /// Projects all vibes and blocks in `library` with their present tracks.
     pub fn from_library(library: &Library) -> Result<Self, CoreError> {
         let vibes = library.vibes()?;
+        let blocks = library.blocks()?;
+        let set_plans = library.set_plans()?;
         let tracks = library.tracks()?;
-        Ok(Self::from_parts(vibes, tracks, 0))
+        Ok(Self::from_parts(vibes, &blocks, &set_plans, tracks, 0))
     }
 
     /// Projects a single vibe (and optionally its descendants) rooted at
@@ -148,10 +170,16 @@ impl VibeTree {
             .filter(|v| v.id == root.id || (recursive && root.path.is_ancestor_of(&v.path)))
             .collect();
         let tracks = library.tracks()?;
-        Ok(Self::from_parts(vibes, tracks, strip_prefix))
+        Ok(Self::from_parts(vibes, &[], &[], tracks, strip_prefix))
     }
 
-    fn from_parts(vibes: Vec<Vibe>, tracks: Vec<Track>, strip_prefix: usize) -> Self {
+    fn from_parts(
+        vibes: Vec<Vibe>,
+        blocks: &[Block],
+        set_plans: &[SetPlan],
+        tracks: Vec<Track>,
+        strip_prefix: usize,
+    ) -> Self {
         let mut root = RawVibeNode::new("");
         let mut segments_by_vibe: BTreeMap<VibeId, Vec<String>> = BTreeMap::new();
         for vibe in &vibes {
@@ -161,11 +189,17 @@ impl VibeTree {
             segments_by_vibe.insert(vibe.id, rel.to_vec());
         }
 
+        let in_blocks: HashSet<TrackId> = blocks
+            .iter()
+            .flat_map(|block| &block.tracks)
+            .map(|entry| entry.track_id)
+            .collect();
+
         let mut by_vibe: BTreeMap<VibeId, Vec<TrackId>> = BTreeMap::new();
         let mut kept_tracks = Vec::new();
         let mut track_index = BTreeMap::new();
         for track in tracks.into_iter().filter(|t| t.missing_since.is_none()) {
-            let mut in_any = false;
+            let mut in_any = in_blocks.contains(&track.id);
             for &vibe_id in &track.vibes {
                 if let Some(rel) = segments_by_vibe.get(&vibe_id) {
                     root.descend(rel).track_ids.push(track.id);
@@ -192,18 +226,48 @@ impl VibeTree {
             })
             .collect();
 
+        let entry = |name: &str, blocks: &[&Block]| {
+            let mut seen = HashSet::new();
+            OrderedEntry {
+                name: name.to_owned(),
+                tracks: blocks
+                    .iter()
+                    .flat_map(|block| &block.tracks)
+                    .map(|entry| entry.track_id)
+                    .filter(|id| track_index.contains_key(id) && seen.insert(*id))
+                    .collect(),
+            }
+        };
+        let set_plans = set_plans
+            .iter()
+            .map(|plan| {
+                let of_plan: Vec<&Block> = plan
+                    .blocks
+                    .iter()
+                    .filter_map(|id| blocks.iter().find(|block| block.id == *id))
+                    .collect();
+                entry(&plan.name, &of_plan)
+            })
+            .collect();
+        let blocks = blocks
+            .iter()
+            .map(|block| entry(&block.name, &[block]))
+            .collect();
+
         Self {
             flat,
+            blocks,
+            set_plans,
             tracks: kept_tracks,
             track_index,
             roots: root.children,
         }
     }
 
-    /// Whether there are any vibes in this projection.
+    /// Whether there are no vibes, blocks or planned sets in this projection.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.roots.is_empty()
+        self.roots.is_empty() && self.blocks.is_empty() && self.set_plans.is_empty()
     }
 
     /// Flat list of vibes in library order, each with its present direct tracks.
@@ -212,10 +276,37 @@ impl VibeTree {
         &self.flat
     }
 
-    /// Every present track that belongs to at least one vibe in this tree,
+    /// The folders of playlists with an order of their own: the blocks, then
+    /// the planned sets, each sorted by name. A folder that would be empty is
+    /// left out.
+    #[must_use]
+    pub fn ordered_folders(&self) -> Vec<(String, &[OrderedEntry])> {
+        [
+            (BLOCKS_FOLDER, "Set Blocks", self.blocks.as_slice()),
+            (SET_PLANS_FOLDER, "My Planned Sets", &self.set_plans),
+        ]
+        .into_iter()
+        .filter(|(_, _, entries)| !entries.is_empty())
+        .map(|(name, other, entries)| (self.free_folder(name, other), entries))
+        .collect()
+    }
+
+    /// `name`, or else `other` or a numbered `other` when a vibe has the name,
+    /// so a vibe called `Blocks` and the blocks never share a crate.
+    fn free_folder(&self, name: &str, other: &str) -> String {
+        let free = |name: &String| !self.roots.iter().any(|root| root.slug == slug(name));
+        [name.to_owned(), other.to_owned()]
+            .into_iter()
+            // One more name than there are vibes to take them.
+            .chain((2..=self.roots.len() + 2).map(|n| format!("{other} {n}")))
+            .find(free)
+            .unwrap_or_else(|| name.to_owned())
+    }
+
+    /// Every present track that belongs to a vibe or block in this tree,
     /// in library path order, each appearing once.
     #[must_use]
-    pub fn tracks_in_vibes(&self) -> &[Track] {
+    pub fn tracks(&self) -> &[Track] {
         &self.tracks
     }
 
@@ -234,15 +325,30 @@ impl VibeTree {
     }
 
     /// Projects the hierarchy into [`VibeTreeNode<T>`] nodes using `map_tracks`
-    /// to resolve each vibe's direct track list.
+    /// to resolve the track list of each vibe, block and planned set (the last two
+    /// have no path).
     pub fn project_playlists<T>(
         &self,
         mut map_tracks: impl FnMut(Option<&VibePath>, &[TrackId]) -> Vec<T>,
     ) -> Vec<VibeTreeNode<T>> {
-        self.roots
+        let mut nodes: Vec<_> = self
+            .roots
             .iter()
             .map(|node| node.project(&mut map_tracks))
-            .collect()
+            .collect();
+        for (name, entries) in self.ordered_folders() {
+            nodes.push(VibeTreeNode::Folder {
+                name,
+                children: entries
+                    .iter()
+                    .map(|entry| VibeTreeNode::Playlist {
+                        name: entry.name.clone(),
+                        tracks: map_tracks(None, &entry.tracks),
+                    })
+                    .collect(),
+            });
+        }
+        nodes
     }
 }
 
@@ -309,7 +415,7 @@ mod tests {
         let tree = VibeTree::from_library(&library).expect("tree");
 
         assert!(!tree.is_empty());
-        let present_ids: Vec<TrackId> = tree.tracks_in_vibes().iter().map(|t| t.id).collect();
+        let present_ids: Vec<TrackId> = tree.tracks().iter().map(|t| t.id).collect();
         assert_eq!(present_ids, vec![ids[0], ids[2]]);
         assert!(tree.track(ids[0]).is_some());
         assert!(tree.track(ids[1]).is_none(), "missing track excluded");
@@ -475,7 +581,7 @@ mod tests {
         let tree = VibeTree::from_library(&library).expect("tree");
         assert!(tree.is_empty());
         assert!(tree.flat_vibes().is_empty());
-        assert!(tree.tracks_in_vibes().is_empty());
+        assert!(tree.tracks().is_empty());
         assert!(tree.playlists().is_empty());
     }
 
@@ -489,5 +595,71 @@ mod tests {
         let names: Vec<_> = root.children.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["deep-cuts"]);
         assert_eq!(root.children[0].children[0].name, "Late");
+    }
+
+    #[test]
+    fn blocks_follow_the_vibes_in_their_own_order() {
+        let (library, ids, _) = seeded_library();
+        let missing = library
+            .tracks()
+            .expect("tracks")
+            .into_iter()
+            .find(|track| track.missing_since.is_some())
+            .expect("a missing track")
+            .id;
+        let in_a_vibe = VibeTree::from_library(&library)
+            .expect("tree")
+            .tracks()
+            .len();
+        let (extra, _) = library
+            .upsert_scanned(&ScannedTrack {
+                path: "/m/z.flac".into(),
+                ..ScannedTrack::default()
+            })
+            .expect("track");
+        library
+            .create_block("Peak", &[extra, ids[0], missing, extra])
+            .expect("block");
+
+        let tree = VibeTree::from_library(&library).expect("tree");
+        assert_eq!(tree.tracks().len(), in_a_vibe + 1, "only in a block");
+        assert_eq!(
+            tree.playlists().last(),
+            Some(&VibeTreeNode::Folder {
+                name: "Blocks".into(),
+                children: vec![VibeTreeNode::Playlist {
+                    name: "Peak".into(),
+                    tracks: vec![extra, ids[0]],
+                }],
+            })
+        );
+
+        library
+            .create_vibe(&"blocks/Late".parse().expect("vibe"))
+            .expect("vibe");
+        let tree = VibeTree::from_library(&library).expect("tree");
+        assert_eq!(tree.ordered_folders()[0].0, "Set Blocks");
+    }
+
+    #[test]
+    fn a_planned_set_lists_its_blocks_tracks_one_after_the_other() {
+        let (library, ids, _) = seeded_library();
+        let block =
+            |name: &str, tracks: &[TrackId]| library.create_block(name, tracks).expect("block").id;
+        let a = block("A", &[ids[0], ids[2]]);
+        let b = block("B", &[ids[3], ids[0]]);
+        library.create_set_plan("Friday", &[b, a]).expect("plan");
+
+        let tree = VibeTree::from_library(&library).expect("tree");
+        assert_eq!(
+            tree.playlists().last(),
+            Some(&VibeTreeNode::Folder {
+                name: "Planned Sets".into(),
+                children: vec![VibeTreeNode::Playlist {
+                    name: "Friday".into(),
+                    tracks: vec![ids[3], ids[0], ids[2]],
+                }],
+            })
+        );
     }
 }

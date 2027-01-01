@@ -42,6 +42,9 @@ pub const DEFAULT_COLUMNS: [&str; 8] = [
     "comment",
 ];
 
+/// Serato's name for the column holding a track's place in the crate.
+pub const ORDER_COLUMN: &str = "#";
+
 /// What a record holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Content {
@@ -174,17 +177,31 @@ impl CrateFile {
     /// An empty crate with the header Serato writes: version, an `osrt`
     /// sorting by song, and the standard eight columns.
     pub fn new() -> Self {
+        Self::with_header("song", &DEFAULT_COLUMNS)
+    }
+
+    /// An empty crate that Serato shows in file order: sorted by the `#`
+    /// column, which comes first. Serato only takes a crate's sort from the
+    /// file when it first sees the crate, so this can't be added later.
+    pub fn new_ordered() -> Self {
+        let columns: Vec<&str> = std::iter::once(ORDER_COLUMN)
+            .chain(DEFAULT_COLUMNS)
+            .collect();
+        Self::with_header(ORDER_COLUMN, &columns)
+    }
+
+    fn with_header(sort: &str, columns: &[&str]) -> Self {
         let mut records = vec![
             Record::text(TAG_VERSION, CRATE_VERSION),
             Record::container(
                 TAG_SORT,
                 vec![
-                    Record::text(TAG_COLUMN_NAME, "song"),
+                    Record::text(TAG_COLUMN_NAME, sort),
                     Record::data(TAG_REVERSE, vec![0]),
                 ],
             ),
         ];
-        for name in DEFAULT_COLUMNS {
+        for name in columns {
             records.push(Record::container(
                 TAG_COLUMN,
                 vec![

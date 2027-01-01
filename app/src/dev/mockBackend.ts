@@ -15,6 +15,7 @@ import { mockCollectionReview } from "./collectionMock";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { setBackend, type Backend } from "../lib/backend";
 import { installMockAssetResolvers } from "./mockAssets";
+import { mockBlocks } from "./mockBlocks";
 import { mockKeyBpm } from "./keyBpm";
 import { createPlayHistoryMock } from "./playHistoryMock";
 import { createMetadataMock } from "./mockMetadata";
@@ -923,6 +924,7 @@ export function createMockBackend(): Backend {
           action: "update",
           added: Math.max(0, tracks.length - before),
           removed: Math.max(0, before - tracks.length),
+          reordered: false,
         },
         track_count: tracks.length,
       };
@@ -1496,6 +1498,7 @@ export function createMockBackend(): Backend {
         ),
       );
     },
+    ...mockBlocks(),
     createVibe: async (path) => {
       const text = checkPath(path);
       const existing = state.vibes.find((v) => v.path === text);

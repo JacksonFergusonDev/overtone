@@ -206,7 +206,9 @@ function actionText(action: SeratoFileAction): string {
     case "create":
       return `Create with ${action.tracks} tracks`;
     case "update":
-      return `Add ${action.added}, remove ${action.removed}`;
+      if (action.reordered && action.added + action.removed === 0)
+        return "Change the order";
+      return `Add ${action.added}, remove ${action.removed}${action.reordered ? ", change the order" : ""}`;
     case "delete":
       return `Delete (${action.tracks} tracks)`;
     case "unchanged":

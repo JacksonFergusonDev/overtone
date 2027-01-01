@@ -5,6 +5,7 @@ fn want(fx: &Fixture, segments: &[&str], tracks: &[&str]) -> DesiredCrate {
     DesiredCrate {
         segments: segments.iter().map(|s| (*s).to_owned()).collect(),
         tracks: tracks.iter().map(|t| fx.track(t)).collect(),
+        ordered: false,
     }
 }
 
@@ -74,7 +75,8 @@ fn update_keeps_order_appends_new_and_drops_removed() {
         *action(&plan, "Overtone%%Dubs.crate"),
         FileAction::Update {
             added: 1,
-            removed: 1
+            removed: 1,
+            reordered: false
         }
     );
     assert_eq!(*action(&plan, "Overtone.crate"), FileAction::Unchanged);
@@ -251,6 +253,7 @@ fn external_volume_plans_use_volume_relative_paths() {
     let spec = DesiredCrate {
         segments: vec!["A".to_owned()],
         tracks: vec![PathBuf::from("/Volumes/X/Music/a.flac")],
+        ordered: false,
     };
     let wrong_volume = fx.dir.path().join("Volumes/X/_Serato_");
     let plan = plan_sync(
@@ -346,6 +349,7 @@ fn a_target_outside_volumes_takes_startup_disk_tracks() {
             std::path::PathBuf::from("/Users/dj/Music/a.flac"),
             std::path::PathBuf::from("/Volumes/USB/Music/b.flac"),
         ],
+        ordered: false,
     }];
     let plan = plan_sync(target, home, DEFAULT_ROOT_CRATE, &desired).expect("plan");
     assert_eq!(
@@ -389,4 +393,89 @@ fn a_name_serato_cant_hold_is_changed_without_stopping_the_rest() {
     assert_eq!(new_tracks(&plan, "Overtone%%100-.crate").len(), 1);
     let warnings: Vec<_> = plan.warnings.iter().filter(|w| w.contains(&long)).collect();
     assert_eq!(warnings.len(), 1, "{:?}", plan.warnings);
+}
+
+fn want_ordered(fx: &Fixture, segments: &[&str], tracks: &[&str]) -> DesiredCrate {
+    DesiredCrate {
+        ordered: true,
+        ..want(fx, segments, tracks)
+    }
+}
+
+#[test]
+fn an_ordered_crate_starts_sorted_by_its_own_order() {
+    let fx = Fixture::new(&[]);
+    let plan = make_plan(
+        &fx,
+        &[
+            want_ordered(&fx, &["Blocks", "Peak"], &["c.flac", "a.flac"]),
+            want(&fx, &["Dubs"], &["a.flac"]),
+        ],
+    );
+    let sort = |filename: &str| {
+        let file = plan.files.iter().find(|f| f.filename == filename).unwrap();
+        let file = CrateFile::parse(file.new_bytes.as_ref().unwrap()).unwrap();
+        (
+            file.sort_order().unwrap().unwrap().column,
+            file.columns().unwrap()[0].name.clone(),
+        )
+    };
+    assert_eq!(
+        sort("Overtone%%Blocks%%Peak.crate"),
+        ("#".to_owned(), "#".to_owned())
+    );
+    assert_eq!(
+        sort("Overtone%%Dubs.crate"),
+        ("song".to_owned(), "song".to_owned())
+    );
+    assert_eq!(
+        new_tracks(&plan, "Overtone%%Blocks%%Peak.crate"),
+        [fx.ptrk("c.flac"), fx.ptrk("a.flac")]
+    );
+}
+
+#[test]
+fn an_ordered_crate_takes_the_new_order() {
+    let fx = Fixture::new(&["Overtone", "Overtone%%Peak"]);
+    fx.write_crate("Overtone.crate", &[]);
+    let on_disk = [&fx.ptrk("a.flac"), &fx.ptrk("b.flac"), &fx.ptrk("c.flac")];
+    fx.write_crate("Overtone%%Peak.crate", &on_disk.map(String::as_str));
+    for (tracks, expected) in [
+        (
+            &["c.flac", "a.flac", "b.flac"][..],
+            FileAction::Update {
+                added: 0,
+                removed: 0,
+                reordered: true,
+            },
+        ),
+        // A track added in the middle moves nothing that was there.
+        (
+            &["a.flac", "x.flac", "b.flac", "c.flac"][..],
+            FileAction::Update {
+                added: 1,
+                removed: 0,
+                reordered: false,
+            },
+        ),
+        (
+            &["a.flac", "c.flac"][..],
+            FileAction::Update {
+                added: 0,
+                removed: 1,
+                reordered: false,
+            },
+        ),
+    ] {
+        let plan = make_plan(&fx, &[want_ordered(&fx, &["Peak"], tracks)]);
+        assert_eq!(*action(&plan, "Overtone%%Peak.crate"), expected);
+        let paths: Vec<String> = tracks.iter().map(|t| fx.ptrk(t)).collect();
+        assert_eq!(new_tracks(&plan, "Overtone%%Peak.crate"), paths);
+    }
+    let same = [want_ordered(
+        &fx,
+        &["Peak"],
+        &["a.flac", "b.flac", "c.flac"],
+    )];
+    assert!(!make_plan(&fx, &same).has_changes());
 }

@@ -693,7 +693,14 @@ fn print_plans(plans: &[SeratoSyncPlan]) {
             for file in changes {
                 let change = match file.action {
                     FileAction::Create { .. } => "create".to_string(),
-                    FileAction::Update { added, removed } => format!("+{added} / -{removed}"),
+                    FileAction::Update {
+                        added,
+                        removed,
+                        reordered,
+                    } => {
+                        let order = if reordered { ", new order" } else { "" };
+                        format!("+{added} / -{removed}{order}")
+                    }
                     FileAction::Delete { .. } => "delete".to_string(),
                     FileAction::Unchanged => String::new(),
                 };

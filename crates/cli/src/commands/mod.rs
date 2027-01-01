@@ -1,6 +1,7 @@
 pub mod apple;
 pub mod audit;
 pub mod backup;
+pub mod blocks;
 pub mod check;
 pub mod convert;
 pub mod duplicates;
@@ -9,6 +10,7 @@ pub mod health;
 pub mod history;
 pub mod key_bpm;
 pub mod meta;
+pub mod plans;
 pub mod repair;
 pub mod roots;
 pub mod scan;

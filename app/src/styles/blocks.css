@@ -1,0 +1,267 @@
+/* Blocks: short chains of tracks */
+.blocks-view {
+  display: grid;
+  grid-template-columns: clamp(190px, 24%, 260px) minmax(0, 1fr);
+}
+
+.blocks-list,
+.block-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+}
+
+.block-detail {
+  container-type: inline-size;
+}
+
+/* The column scrolls; what is in it keeps its height. */
+.block-detail > * {
+  flex-shrink: 0;
+}
+
+.blocks-list {
+  border-right: 1px solid var(--line);
+}
+
+.blocks-list .view-header {
+  flex-wrap: wrap;
+  padding: 0;
+}
+
+.blocks-view :is(ul, ol) {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.blocks-view h2 {
+  font-size: 14px;
+}
+
+.block-item,
+.block-title,
+.block-candidate {
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.block-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+}
+
+:is(.block-item, .block-candidate):hover,
+.block-title:hover:not(:disabled) {
+  background: var(--raised);
+}
+
+.block-item[aria-current="page"] {
+  background: var(--selected);
+}
+
+.block-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.block-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.blocks-view :is(.block-name input, .block-notes, select) {
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  padding: 5px 8px;
+  color: var(--text);
+  background: transparent;
+  font: inherit;
+}
+
+.blocks-view .block-name input {
+  width: 100%;
+  font-family: var(--font-heading);
+  font-size: 18px;
+  font-weight: var(--heading-weight);
+}
+
+.block-notes {
+  width: 100%;
+  resize: none;
+  field-sizing: content;
+}
+
+.blocks-view :is(.block-name input, .block-notes):hover,
+.blocks-view select {
+  border-color: var(--line);
+}
+
+.blocks-view :is(.block-name input, .block-notes):focus {
+  border-color: var(--line-strong);
+  background: var(--panel);
+}
+
+.block-track,
+.block-candidate {
+  display: grid;
+  align-items: center;
+  gap: 10px;
+}
+
+.block-track {
+  grid-template-columns: 20px minmax(0, 1fr) 52px 44px 48px auto;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.block-title {
+  display: grid;
+  padding: 2px 6px;
+}
+
+.block-title:disabled {
+  cursor: default;
+}
+
+.block-track-actions,
+.block-join-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.block-track-actions .icon-button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* The line on the left joins one track to the next. */
+.block-join {
+  display: grid;
+  gap: 4px;
+  margin-left: 20px;
+  padding: 8px 0 8px 18px;
+  border-left: 2px solid var(--line-strong);
+}
+
+.block-join-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.block-join-actions {
+  margin-left: auto;
+}
+
+.block-picker {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.block-candidate {
+  grid-template-columns: 16px 22px minmax(0, 1.6fr) minmax(0, 1fr) 52px 44px;
+  width: 100%;
+  padding: 6px 10px;
+}
+
+.block-picker-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.blocks-view .block-candidates {
+  max-height: max(220px, 45vh);
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.block-candidate.plan-candidate {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+}
+
+/* The two lists share the column, and each scrolls once it is full. */
+.blocks-list > ul {
+  flex: 0 1 auto;
+  min-height: 72px;
+  overflow-y: auto;
+}
+
+.blocks-list > :not(ul) {
+  flex-shrink: 0;
+}
+
+.blocks-plans-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+/* A block in a planned set has no tempo or key of its own. */
+.block-title.wide {
+  grid-column: span 3;
+}
+
+.plan-tracks {
+  overflow-wrap: anywhere;
+}
+
+/* Room for the titles comes first in a small window. */
+@container (max-width: 520px) {
+  .block-track {
+    grid-template-columns: 14px minmax(0, 1fr) 28px 26px auto;
+    gap: 6px;
+  }
+
+  .block-duration {
+    display: none;
+  }
+
+  .blocks-view .block-track > .block-title.wide {
+    grid-column: span 3;
+  }
+
+  .block-track-actions {
+    gap: 0;
+  }
+
+  .block-candidate {
+    grid-template-columns: 16px 20px minmax(0, 1.6fr) minmax(0, 1fr) 28px 26px;
+  }
+}
+
+@media (max-width: 720px) {
+  .blocks-view {
+    display: block;
+    overflow-y: auto;
+  }
+
+  .blocks-list,
+  .block-detail {
+    overflow: visible;
+  }
+}

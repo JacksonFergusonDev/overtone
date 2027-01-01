@@ -4,12 +4,14 @@ Overtone treats your local library database and embedded audio tags as the sourc
 
 | Software | Target format | Sync mode | Status |
 | --- | --- | --- | --- |
-| Serato DJ Pro | `_Serato_/Subcrates/*.crate` | Direct `.crate` generation under an `Overtone` crate | Available in `overtone-cli sync serato`; not yet confirmed in Serato DJ 4 |
+| Serato DJ Pro | `_Serato_/Subcrates/*.crate` | Direct `.crate` generation under an `Overtone` crate | Available in `overtone-cli sync serato`; confirmed in Serato DJ Pro 5.0.0 on macOS with a test library, not yet in Serato DJ 3 or 4 |
 | Rekordbox 6 and 7 | `rekordbox.xml` | XML export for import | Available in `overtone-cli sync rekordbox`; not yet confirmed in Rekordbox |
 | Rekordbox 6 and 7 | `master.db` (SQLCipher) | My Tags in an `Overtone` category, written to a verified copy that replaces the database | Available in `overtone-cli sync rekordbox-tags`; not yet confirmed in Rekordbox |
 | Traktor Pro 3 and 4 | `collection.nml` | Byte-preserving splice of an `Overtone` playlist folder | Available in `overtone-cli sync traktor`; not yet confirmed in Traktor |
 
 Embedded Comment hashtags (`overtone-cli tag mirror`) work as a fallback for smart crates and playlists in all three apps. See [vibe tags](../engineering/decisions/vibe-tags.md).
+
+[Blocks and planned sets](blocks.md) sync along with your vibes, as crates or playlists in the **Blocks** and **Planned Sets** folders inside `Overtone`.
 
 ## Rekordbox export
 
