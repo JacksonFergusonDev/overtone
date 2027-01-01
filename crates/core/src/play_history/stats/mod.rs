@@ -10,8 +10,7 @@ mod metrics;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use overtone_library::Library;
-use overtone_model::{DjApp, MusicalKey, QualityVerdict, Track};
+use overtone_model::{MusicalKey, QualityVerdict, Track};
 
 use super::matching::{MatchMethod, fold};
 use super::plays::{History, HistoryQuery, NotCounted, Play, Run, Scope, date_of, parse_date};
@@ -27,7 +26,7 @@ use crate::CoreError;
 
 use format::{flag, month_of, months_between, next_month, owned_value, time_of, times};
 use math::{Luck, Split, at_least, count_by, median};
-use metrics::{bpm_moves, changes, concentration, key_moves, pace};
+use metrics::{bpm_moves, changes, concentration, key_moves, pace, set_key_changes};
 
 const DAY_MS: i64 = 86_400_000;
 const FOLLOW_DAYS: i64 = 90;
@@ -76,16 +75,17 @@ impl History {
         first
     }
 
-    fn set_row(&self, scope: &Scope, first_runs: &HashMap<usize, i64>, run: &Run) -> PlayedSet {
+    fn set_row(
+        &self,
+        record_sets: &[&Run],
+        first_runs: &HashMap<usize, i64>,
+        run: &Run,
+    ) -> PlayedSet {
         let songs = run.songs();
-        let before: Vec<&Run> = scope
-            .record
-            .iter()
-            .filter(|r| r.is_set)
-            .take_while(|r| r.plays[0].loaded_at < run.plays[0].loaded_at)
-            .collect();
+        let before_count =
+            record_sets.partition_point(|r| r.plays[0].loaded_at < run.plays[0].loaded_at);
         let bpms = || run.plays.iter().filter_map(|play| play.bpm);
-        let keys = key_moves(&[run]);
+        let (key_changes, key_changes_near) = set_key_changes(run);
         let local = &run.plays[0].local;
         PlayedSet {
             id: run.id,
@@ -100,16 +100,16 @@ impl History {
             mixed: run.mixed(),
             bpm_low: bpms().min_by(f64::total_cmp),
             bpm_high: bpms().max_by(f64::total_cmp),
-            key_changes: keys.changes,
-            key_changes_near: keys.near(),
+            key_changes,
+            key_changes_near,
             new_tracks: songs
                 .iter()
                 .filter(|song| first_runs.get(song) == Some(&run.id))
                 .count(),
-            early: before.len() < minimum::EARLY_SETS,
-            shared_with_previous: before
-                .last()
-                .map(|previous| previous.songs().intersection(&songs).count()),
+            early: before_count < minimum::EARLY_SETS,
+            shared_with_previous: before_count
+                .checked_sub(1)
+                .map(|at| record_sets[at].songs().intersection(&songs).count()),
             first_track: self.song(run.plays[0].song),
             last_track: self.song(run.plays[run.plays.len() - 1].song),
         }
@@ -199,7 +199,7 @@ impl History {
         }
     }
 
-    fn record(&self, library: &Library, scope: &Scope) -> Result<HistoryRecord, CoreError> {
+    fn record(&self, scope: &Scope) -> HistoryRecord {
         let reasons = count_by(scope.verdicts.iter().filter_map(|v| *v));
         let mut not_counted: Vec<NotCountedEntries> = reasons
             .into_iter()
@@ -217,14 +217,14 @@ impl History {
         });
         let date =
             |at: usize| date_of(&self.local(self.entries[at].entry.loaded_at, self.session_of[at]));
-        Ok(HistoryRecord {
-            sources: library
-                .play_history_sources(DjApp::Serato)?
-                .into_iter()
+        HistoryRecord {
+            sources: self
+                .sources
+                .iter()
                 .map(|source| HistorySourceInfo {
-                    path: source.path,
+                    path: source.path.clone(),
                     imported_at: source.imported_at,
-                    problem: source.problem,
+                    problem: source.problem.clone(),
                 })
                 .collect(),
             sessions: self.sessions.len(),
@@ -242,7 +242,7 @@ impl History {
                 })
                 .collect(),
             on_deck: times(on_deck),
-        })
+        }
     }
 
     /// Regulars of the sets in `scope` that the DJ has stopped playing. Only
@@ -286,43 +286,64 @@ impl History {
     }
 
     fn pairs(&self, sets: &[&Run]) -> (Vec<PlayedPair>, f64) {
+        // Only tracks in at least PAIR_SETS sets can form a qualifying pair.
+        let mut song_sets: HashMap<usize, usize> = HashMap::new();
+        for run in sets {
+            for song in run.songs() {
+                *song_sets.entry(song).or_default() += 1;
+            }
+        }
+        let qualifies =
+            |song: usize| song_sets.get(&song).copied().unwrap_or(0) >= minimum::PAIR_SETS;
+
         let mut adjacent: HashMap<(usize, usize), HashSet<i64>> = HashMap::new();
-        // Per ordered pair: the chance of being adjacent in each set with both.
+        // Per unordered pair (a < b): the chance of being adjacent in each set
+        // with both. The chance is symmetric between (a, b) and (b, a).
         let mut chances: HashMap<(usize, usize), Vec<f64>> = HashMap::new();
         for run in sets {
             for w in run.plays.windows(2) {
-                if w[0].song != w[1].song {
+                if w[0].song != w[1].song && qualifies(w[0].song) && qualifies(w[1].song) {
                     adjacent
                         .entry((w[0].song, w[1].song))
                         .or_default()
                         .insert(run.id);
                 }
             }
-            let counts = count_by(run.plays.iter().map(|play| play.song));
+            let counts: Vec<(usize, usize)> = count_by(
+                run.plays
+                    .iter()
+                    .map(|play| play.song)
+                    .filter(|&song| qualifies(song)),
+            )
+            .into_iter()
+            .collect();
             let plays = run.plays.len() as f64;
-            for (a, times_a) in &counts {
-                for (b, times_b) in &counts {
-                    if a != b {
-                        // Exact for tracks played once, an upper bound beyond.
-                        let chance = ((times_a * times_b) as f64 / plays).min(1.0);
-                        chances.entry((*a, *b)).or_default().push(chance);
-                    }
+            for (i, &(a, times_a)) in counts.iter().enumerate() {
+                for &(b, times_b) in &counts[i + 1..] {
+                    // Exact for tracks played once, an upper bound beyond.
+                    let chance = ((times_a * times_b) as f64 / plays).min(1.0);
+                    let key = if a < b { (a, b) } else { (b, a) };
+                    chances.entry(key).or_default().push(chance);
                 }
             }
         }
-        let by_chance = chances
-            .values()
-            .filter(|sets| sets.len() >= minimum::PAIR_SETS)
-            .map(|sets| at_least(minimum::PAIR_SETS, sets.iter().copied()))
-            .sum();
+        let by_chance = 2.0
+            * chances
+                .values()
+                .filter(|sets| sets.len() >= minimum::PAIR_SETS)
+                .map(|sets| at_least(minimum::PAIR_SETS, sets.iter().copied()))
+                .sum::<f64>();
         let mut pairs: Vec<PlayedPair> = adjacent
             .into_iter()
             .filter(|(_, sets)| sets.len() >= minimum::PAIR_SETS)
-            .map(|((from, to), sets)| PlayedPair {
-                from: self.song(from),
-                to: self.song(to),
-                sets: sets.len(),
-                sets_with_both: chances[&(from, to)].len(),
+            .map(|((from, to), sets)| {
+                let key = if from < to { (from, to) } else { (to, from) };
+                PlayedPair {
+                    from: self.song(from),
+                    to: self.song(to),
+                    sets: sets.len(),
+                    sets_with_both: chances[&key].len(),
+                }
             })
             .collect();
         pairs.sort_by(|a, b| {
@@ -346,54 +367,54 @@ impl History {
         let sizes: Vec<usize> = set_songs.iter().map(HashSet::len).collect();
         let counts: Vec<usize> = in_sets.values().map(Vec::len).collect();
         let luck = Luck::new(&sizes, &counts);
-        let regulars: BTreeMap<usize, (Split, usize)> = in_sets
+        let regulars: Vec<(usize, Split, usize)> = in_sets
             .iter()
             .filter(|(_, sets)| sets.len() >= minimum::PAIR_SETS)
-            .map(|(song, sets)| (*song, (luck.split(sets), sets.len())))
+            .map(|(song, sets)| (*song, luck.split(sets), sets.len()))
             .collect();
-        let pair = |a: usize, b: usize| {
-            let ((split_a, sets_a), (split_b, sets_b)) = (&regulars[&a], &regulars[&b]);
-            Luck::pair((split_a, *sets_a), (split_b, *sets_b))
-        };
-        let odds = |chances: &[f64], sets: usize| chances.iter().skip(sets).sum::<f64>();
+        let regular_idx: HashMap<usize, usize> = regulars
+            .iter()
+            .enumerate()
+            .map(|(idx, (song, _, _))| (*song, idx))
+            .collect();
         let mut out = Together::default();
-        let songs: Vec<usize> = regulars.keys().copied().collect();
-        for (i, a) in songs.iter().enumerate() {
-            for b in &songs[i + 1..] {
+        for (i, (_, split_a, sets_a)) in regulars.iter().enumerate() {
+            for (_, split_b, sets_b) in &regulars[i + 1..] {
                 out.tested += 1;
                 // What luck passes is the odds at the fewest sets that would.
-                let chances = pair(*a, *b);
-                out.by_luck += (minimum::PAIR_SETS..chances.len())
-                    .map(|sets| odds(&chances, sets))
-                    .find(|odds| *odds < TOGETHER_ODDS)
-                    .unwrap_or(0.0);
+                out.by_luck += Luck::pair_by_luck(
+                    (split_a, *sets_a),
+                    (split_b, *sets_b),
+                    minimum::PAIR_SETS,
+                    TOGETHER_ODDS,
+                );
             }
         }
         let mut shared: HashMap<(usize, usize), usize> = HashMap::new();
         for songs in &set_songs {
-            let mut songs: Vec<usize> = songs
+            let mut indices: Vec<usize> = songs
                 .iter()
-                .copied()
-                .filter(|song| regulars.contains_key(song))
+                .filter_map(|song| regular_idx.get(song).copied())
                 .collect();
-            songs.sort_unstable();
-            for (i, a) in songs.iter().enumerate() {
-                for b in &songs[i + 1..] {
-                    *shared.entry((*a, *b)).or_default() += 1;
+            indices.sort_unstable();
+            for (i, &a) in indices.iter().enumerate() {
+                for &b in &indices[i + 1..] {
+                    *shared.entry((a, b)).or_default() += 1;
                 }
             }
         }
         let mut found: Vec<(f64, TogetherPair)> = shared
             .into_iter()
             .filter(|(_, sets)| *sets >= minimum::PAIR_SETS)
-            .filter_map(|((a, b), sets)| {
-                let chances = pair(a, b);
-                let odds = odds(&chances, sets);
-                let expected = chances.iter().zip(0..).map(|(p, k)| p * f64::from(k)).sum();
+            .filter_map(|((ia, ib), sets)| {
+                let (a, split_a, sets_a) = &regulars[ia];
+                let (b, split_b, sets_b) = &regulars[ib];
+                let (odds, expected) =
+                    Luck::pair_tail_and_expected((split_a, *sets_a), (split_b, *sets_b), sets);
                 (odds < TOGETHER_ODDS).then(|| {
                     let pair = TogetherPair {
-                        a: self.song(a),
-                        b: self.song(b),
+                        a: self.song(*a),
+                        b: self.song(*b),
                         sets,
                         expected,
                     };
@@ -606,13 +627,10 @@ impl History {
     }
 
     /// Everything the page shows for `query`.
-    pub fn report(
-        &self,
-        library: &Library,
-        query: &HistoryQuery,
-    ) -> Result<PlayHistoryReport, CoreError> {
+    pub fn report(&self, query: &HistoryQuery) -> Result<PlayHistoryReport, CoreError> {
         let scope = self.scope(query)?;
         let sets: Vec<&Run> = scope.sets().collect();
+        let record_sets: Vec<&Run> = scope.record.iter().filter(|r| r.is_set).collect();
         let first_runs = Self::first_runs(&scope);
         let by_song = by_song(&scope);
         let mut tracks: Vec<PlayedTrack> = by_song
@@ -633,15 +651,14 @@ impl History {
             .collect();
         let mut set_rows: Vec<PlayedSet> = sets
             .iter()
-            .map(|run| self.set_row(&scope, &first_runs, run))
+            .map(|run| self.set_row(&record_sets, &first_runs, run))
             .collect();
         let freshness = self.freshness(&scope, &set_rows);
         set_rows.reverse();
-        let mut ignored_sets: Vec<PlayedSet> = self
-            .all_sets(query.rules)
+        let mut ignored_sets: Vec<PlayedSet> = scope
+            .ignored_sets
             .iter()
-            .filter(|run| run.label == Some(overtone_library::SetLabel::Ignored))
-            .map(|run| self.set_row(&scope, &first_runs, run))
+            .map(|run| self.set_row(&record_sets, &first_runs, run))
             .collect();
         ignored_sets.reverse();
         let (pairs, pairs_by_chance) = self.pairs(&sets);
@@ -672,7 +689,7 @@ impl History {
         let flagged: Vec<&PlayedTrack> = tracks.iter().filter(|t| t.flagged.is_some()).collect();
         Ok(PlayHistoryReport {
             query: query.clone(),
-            record: self.record(library, &scope)?,
+            record: self.record(&scope),
             totals: self.totals(&scope),
             months: Self::months(&scope),
             days,
@@ -840,8 +857,9 @@ impl History {
             .collect();
         similar.sort_by(|a, b| b.shared.cmp(&a.shared).then_with(|| b.date.cmp(&a.date)));
         similar.truncate(5);
+        let record_sets: Vec<&Run> = scope.record.iter().filter(|r| r.is_set).collect();
         Ok(Some(SetHistory {
-            set: self.set_row(&scope, &first_runs, run),
+            set: self.set_row(&record_sets, &first_runs, run),
             plays: run
                 .plays
                 .iter()
@@ -936,10 +954,11 @@ impl History {
     ) -> Result<HistoryComparison, CoreError> {
         let side = |query: &HistoryQuery| -> Result<_, CoreError> {
             let scope = self.scope(query)?;
+            let record_sets: Vec<&Run> = scope.record.iter().filter(|r| r.is_set).collect();
             let first_runs = Self::first_runs(&scope);
             let rows: Vec<PlayedSet> = scope
                 .sets()
-                .map(|run| self.set_row(&scope, &first_runs, run))
+                .map(|run| self.set_row(&record_sets, &first_runs, run))
                 .collect();
             let mut tracks: Vec<PlayedTrack> = by_song(&scope)
                 .iter()

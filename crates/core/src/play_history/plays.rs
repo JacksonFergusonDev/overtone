@@ -8,8 +8,10 @@ use std::collections::{HashMap, HashSet};
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::{Offset, TimeZone};
-use overtone_library::{HistoryDecisions, Library, SetLabel, StoredEntry, StoredSession};
-use overtone_model::{Track, UnixMillis, Vibe};
+use overtone_library::{
+    HistoryDecisions, HistorySource, Library, SetLabel, StoredEntry, StoredSession,
+};
+use overtone_model::{DjApp, Track, UnixMillis, Vibe};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -165,6 +167,7 @@ pub(super) fn date_of(local: &DateTime) -> String {
 
 /// Everything read from the library, matched to its tracks.
 pub struct History {
+    pub(super) sources: Vec<HistorySource>,
     pub(super) sessions: Vec<StoredSession>,
     pub(super) entries: Vec<StoredEntry>,
     pub(super) labels: HashMap<i64, SetLabel>,
@@ -185,6 +188,8 @@ pub(super) struct Scope {
     pub runs: Vec<Run>,
     /// Every run not ignored, whatever the filter.
     pub record: Vec<Run>,
+    /// Every set labeled ignored under the query's rules.
+    pub ignored_sets: Vec<Run>,
     /// Per entry, over the whole history.
     pub verdicts: Vec<Option<NotCounted>>,
     /// Per entry: the set that holds it.
@@ -201,10 +206,18 @@ impl Scope {
     }
 }
 
+#[derive(Hash, PartialEq, Eq)]
+enum SongIdentity {
+    Track(usize),
+    Stream(String),
+    File(String, String),
+}
+
 impl History {
     /// Reads the history and matches it to the library's tracks. `zone` dates
     /// sessions that don't record an offset of their own.
     pub fn load(library: &Library, zone: TimeZone) -> Result<Self, CoreError> {
+        let sources = library.play_history_sources(DjApp::Serato)?;
         let sessions = library.play_history_sessions()?;
         let entries = library.play_history_entries()?;
         let labels = library.play_history_labels()?;
@@ -214,22 +227,25 @@ impl History {
         let decisions = library.play_history_decisions()?;
         let matcher = Matcher::new(&tracks);
         let mut songs: Vec<Song> = Vec::new();
-        let mut known: HashMap<String, usize> = HashMap::new();
+        let mut known: HashMap<SongIdentity, usize> = HashMap::new();
         let mut matches = Vec::with_capacity(entries.len());
         for stored in &entries {
             let StoredEntry { id, entry, .. } = stored;
             let candidates = matcher.candidates(entry);
-            let (track, method) =
-                matcher.find(stored, decisions.get(&stored.decision_key()), &candidates);
+            let entry_decisions = if decisions.is_empty() {
+                None
+            } else {
+                decisions.get(&stored.decision_key())
+            };
+            let (track, method) = matcher.find(stored, entry_decisions, &candidates);
             let title = entry.title.as_deref().or(entry.file_name.as_deref());
             // An unmatched song is its stream, or its file name and title.
             let identity = match (track, &entry.stream_uri) {
-                (Some(at), _) => format!("track {at}"),
-                (None, Some(uri)) => uri.clone(),
-                (None, None) => format!(
-                    "file {}\n{}",
+                (Some(at), _) => SongIdentity::Track(at),
+                (None, Some(uri)) => SongIdentity::Stream(uri.clone()),
+                (None, None) => SongIdentity::File(
                     fold(entry.file_name.as_deref().unwrap_or_default()),
-                    fold(title.unwrap_or_default())
+                    fold(title.unwrap_or_default()),
                 ),
             };
             let song = *known.entry(identity).or_insert_with(|| {
@@ -259,6 +275,7 @@ impl History {
             .collect();
         let session_of = entries.iter().map(|e| index[&e.session_id]).collect();
         Ok(Self {
+            sources,
             sessions,
             entries,
             labels,
@@ -444,6 +461,11 @@ impl History {
             .filter(|run| run.label != Some(SetLabel::Ignored))
             .cloned()
             .collect();
+        let ignored_sets: Vec<Run> = runs
+            .iter()
+            .filter(|run| run.is_set && run.label == Some(SetLabel::Ignored))
+            .cloned()
+            .collect();
         let covered = |run: &Run| {
             if let Some(set) = query.set {
                 return run.id == set;
@@ -464,18 +486,10 @@ impl History {
         Ok(Scope {
             runs: runs.into_iter().filter(covered).collect(),
             record,
+            ignored_sets,
             verdicts,
             set_of,
         })
-    }
-
-    /// Every set under `rules`, ignored ones included, for the list of sets.
-    pub(super) fn all_sets(&self, rules: PlayRules) -> Vec<Run> {
-        self.runs(rules)
-            .0
-            .into_iter()
-            .filter(|run| run.is_set)
-            .collect()
     }
 }
 

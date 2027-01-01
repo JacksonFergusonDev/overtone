@@ -1,0 +1,1 @@
+- **History** opens immediately by preloading your stored play history in the background after startup, caching the loaded history between views, and speeding up report calculation.

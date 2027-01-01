@@ -174,6 +174,55 @@ pub(super) fn bpm_moves(sets: &[&Run]) -> BpmMoves {
     }
 }
 
+/// Consecutive key changes in one set: `(known, near)`.
+pub(super) fn set_key_changes(run: &Run) -> (usize, usize) {
+    let (mut changes, mut near) = (0, 0);
+    for w in run.plays.windows(2) {
+        if let (Some(from), Some(to)) = (w[0].key, w[1].key) {
+            changes += 1;
+            if from.is_camelot_adjacent(to) {
+                near += 1;
+            }
+        }
+    }
+    (changes, near)
+}
+
+/// Share of random-order key changes that land on a near Camelot key, counted
+/// in O(N + 24) per set using the 24 Camelot wheel ranks.
+fn key_near_by_chance(sets: &[&Run]) -> Option<f64> {
+    let (mut yes, mut known) = (0.0, 0.0);
+    for run in sets {
+        let mut counts = [0usize; 24];
+        let mut total = 0usize;
+        for play in &run.plays {
+            if let Some(key) = play.key {
+                counts[usize::from(key.wheel_rank())] += 1;
+                total += 1;
+            }
+        }
+        if total < 2 {
+            continue;
+        }
+        let weight = 1.0 / run.plays.len() as f64;
+        known += (total * (total - 1)) as f64 * weight;
+        let mut near_pairs = 0usize;
+        for (r, &c) in counts.iter().enumerate() {
+            if c == 0 {
+                continue;
+            }
+            let num = r / 2;
+            let mode = r % 2;
+            let prev = ((num + 11) % 12) * 2 + mode;
+            let next = ((num + 1) % 12) * 2 + mode;
+            let rel = num * 2 + (1 - mode);
+            near_pairs += c * (c - 1 + counts[prev] + counts[next] + counts[rel]);
+        }
+        yes += near_pairs as f64 * weight;
+    }
+    (known > 0.0).then(|| yes / known)
+}
+
 pub(super) fn key_moves(sets: &[&Run]) -> KeyMoves {
     let mut out = KeyMoves::default();
     let mut matrix: BTreeMap<(u8, u8), usize> = BTreeMap::new();
@@ -195,7 +244,7 @@ pub(super) fn key_moves(sets: &[&Run]) -> KeyMoves {
             }
         }
     }
-    out.near_by_chance = by_chance(sets, |a, b| Some(a.key?.is_camelot_adjacent(b.key?)));
+    out.near_by_chance = key_near_by_chance(sets);
     out.matrix = matrix
         .into_iter()
         .map(|((from, to), changes)| KeyMove { from, to, changes })

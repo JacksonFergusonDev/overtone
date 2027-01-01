@@ -78,7 +78,7 @@ fn history(library: &Library) -> History {
 }
 
 fn report(library: &Library, query: &HistoryQuery) -> PlayHistoryReport {
-    history(library).report(library, query).expect("report")
+    history(library).report(query).expect("report")
 }
 
 fn all(library: &Library) -> PlayHistoryReport {
@@ -869,13 +869,13 @@ fn a_night_past_midnight_is_one_set_on_the_day_it_started() {
         to: Some(from.to_owned()),
         ..HistoryQuery::default()
     };
-    let friday = history.report(&library, &on("2024-01-05")).expect("report");
+    let friday = history.report(&on("2024-01-05")).expect("report");
     assert_eq!((friday.totals.plays, friday.totals.sets), (45, 1));
     assert_eq!(friday.sets[0].start, "22:00");
     assert_eq!((friday.clock.hours[22], friday.clock.weekdays[4]), (1, 1));
-    let saturday = history.report(&library, &on("2024-01-06")).expect("report");
+    let saturday = history.report(&on("2024-01-06")).expect("report");
     assert_eq!(saturday.totals.plays, 0);
-    assert!(history.report(&library, &on("yesterday")).is_err());
+    assert!(history.report(&on("yesterday")).is_err());
 }
 
 // Statistics
@@ -1206,7 +1206,7 @@ fn every_statistic_answers_to_the_same_filter() {
         ),
     ];
     for (query, sets) in queries {
-        let found = history.report(&library, &query).expect("report");
+        let found = history.report(&query).expect("report");
         let plays = found.totals.plays;
         assert_eq!((found.totals.sets, plays), (sets, sets * 6), "{query:?}");
         let sum = |counts: &mut dyn Iterator<Item = usize>| counts.sum::<usize>();
@@ -1232,7 +1232,7 @@ fn every_statistic_answers_to_the_same_filter() {
             plays
         );
         let rows = |table| {
-            let csv = history.csv(&library, &query, table).expect("csv");
+            let csv = history.csv(&query, table).expect("csv");
             csv.lines().count() - 1
         };
         assert_eq!(rows(HistoryTable::Plays), plays);
@@ -1280,7 +1280,7 @@ fn csv_quotes_what_it_must() {
     session.entries[0].title = Some("Say \"yes\", again".to_owned());
     let library = imported(&[session]);
     let csv = history(&library)
-        .csv(&library, &HistoryQuery::default(), HistoryTable::Plays)
+        .csv(&HistoryQuery::default(), HistoryTable::Plays)
         .expect("csv");
     assert!(csv.contains(",\"Say \"\"yes\"\", again\","), "{csv}");
 }
@@ -1550,11 +1550,7 @@ fn dates_without_dashes_mean_the_same_everywhere() {
         ..HistoryQuery::default()
     };
     let (dashed, plain) = (from("2024-02-02"), from("20240202"));
-    let rows = |query| {
-        history
-            .csv(&library, query, HistoryTable::Entries)
-            .expect("csv")
-    };
+    let rows = |query| history.csv(query, HistoryTable::Entries).expect("csv");
     assert!(rows(&dashed).lines().count() > 1);
     assert_eq!(rows(&plain), rows(&dashed));
     let mut skipped = seasons();
@@ -1611,9 +1607,7 @@ fn a_spreadsheet_never_runs_a_title() {
         HistoryTable::Artists,
         HistoryTable::Pairs,
     ] {
-        let csv = history
-            .csv(&library, &HistoryQuery::default(), table)
-            .expect("csv");
+        let csv = history.csv(&HistoryQuery::default(), table).expect("csv");
         for cell in csv.split([',', '\n']) {
             let cell = cell.trim_start_matches('"');
             let number = cell.trim().parse::<f64>().is_ok();
