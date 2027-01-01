@@ -64,6 +64,13 @@
   display: none;
 }
 
+/* Keep desktop sidebar items in place when the player bar hides. */
+@media (min-width: 721px) {
+  .app.player-hidden > .sidebar {
+    padding-bottom: calc(10px + var(--player-h));
+  }
+}
+
 .main {
   grid-area: main;
   min-width: 0;
