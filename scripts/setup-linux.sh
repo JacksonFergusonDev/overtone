@@ -70,36 +70,10 @@ GO_SHA256_ARM64="6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbd
 CHECK_ONLY=0
 WITH_ANDROID=0
 WITH_MUSIC=0
-
-if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
-  BOLD=$'\033[1m' RED=$'\033[31m' GREEN=$'\033[32m' YELLOW=$'\033[33m' BLUE=$'\033[1;34m' RESET=$'\033[0m'
-else
-  BOLD="" RED="" GREEN="" YELLOW="" BLUE="" RESET=""
-fi
-
-WARN_LIST=""
-FAIL_LIST=""
 SUDO=""
 
-say() { printf '%s\n' "$*"; }
-heading() { printf '\n%s=== %s ===%s\n' "$BLUE" "$*" "$RESET"; }
-ok() { printf '%s✓%s %s\n' "$GREEN" "$RESET" "$*"; }
-warn() { printf '%s!%s %s\n' "$YELLOW" "$RESET" "$*"; WARN_LIST="${WARN_LIST}${*}"$'\n'; }
-fail() { printf '%s✗%s %s\n' "$RED" "$RESET" "$*"; FAIL_LIST="${FAIL_LIST}${*}"$'\n'; }
-
-die() {
-  printf '\n%serror:%s %s\n' "$RED" "$RESET" "$1" >&2
-  [ -n "${2:-}" ] && printf '%s\n' "$2" >&2
-  exit 1
-}
-
-on_error() {
-  printf '\n%sSetup stopped unexpectedly (line %s).%s Nothing was deleted or replaced. Fix the error above and rerun; finished steps are skipped.\n' "$RED" "$1" "$RESET" >&2
-}
-trap 'on_error $LINENO' ERR
-trap 'printf "\nInterrupted. Rerun to continue; finished steps are skipped.\n" >&2; exit 130' INT
-
-usage() { sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+# shellcheck source=scripts/setup-common.sh
+. "$REPO_ROOT/scripts/setup-common.sh"
 
 parse_args() {
   while [ $# -gt 0 ]; do
@@ -337,32 +311,6 @@ install_ffmpeg() {
   fi
 }
 
-# --- Rust ---
-
-install_rust() {
-  heading "Rust toolchain"
-  command -v rustup >/dev/null 2>&1 || {
-    fail "rustup is not installed. Install it from https://rustup.rs and rerun."
-    return 0
-  }
-  local pinned
-  pinned=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$REPO_ROOT/rust-toolchain.toml" | head -n1)
-  if grep -q "^$pinned" < <(cd "$REPO_ROOT" && rustup toolchain list 2>/dev/null); then
-    ok "Rust $pinned"
-    return 0
-  fi
-  if [ "$CHECK_ONLY" -eq 1 ]; then
-    fail "Rust $pinned is not installed"
-    return 0
-  fi
-  say "Installing Rust $pinned (from rust-toolchain.toml)..."
-  if (cd "$REPO_ROOT" && rustup toolchain install); then
-    ok "Rust $pinned installed"
-  else
-    fail "Could not install Rust $pinned. Try: cd $REPO_ROOT && rustup toolchain install"
-  fi
-}
-
 # --- Cargo tools: nextest and deny ---
 
 # cargo-nextest runs the Rust tests and cargo-deny checks dependency licenses.
@@ -418,40 +366,6 @@ install_frontend() {
   fi
 }
 
-# --- Git hooks ---
-
-hook_registered() {
-  local name=$1 hooks_dir
-  if grep -qx "$name" < <(git -C "$REPO_ROOT" config --get-all prek.managedhook 2>/dev/null); then
-    return 0
-  fi
-  hooks_dir=$(git -C "$REPO_ROOT" rev-parse --git-path hooks)
-  case "$hooks_dir" in /*) ;; *) hooks_dir="$REPO_ROOT/$hooks_dir" ;; esac
-  [ -f "$hooks_dir/$name" ] && grep -q prek "$hooks_dir/$name" 2>/dev/null
-}
-
-install_hooks() {
-  heading "Git hooks"
-  if hook_registered pre-commit && hook_registered commit-msg && hook_registered pre-push \
-    && hook_registered post-checkout; then
-    ok "pre-commit, commit-msg, pre-push, and post-checkout hooks installed"
-    return 0
-  fi
-  if [ "$CHECK_ONLY" -eq 1 ]; then
-    fail "Git hooks are not installed; run: prek install"
-    return 0
-  fi
-  command -v prek >/dev/null 2>&1 || {
-    fail "prek is missing, so Git hooks were not installed"
-    return 0
-  }
-  if (cd "$REPO_ROOT" && prek install); then
-    ok "Git hooks installed"
-  else
-    fail "prek install failed; run it yourself in $REPO_ROOT and read the error"
-  fi
-}
-
 # --- Android build tooling (opt-in) ---
 
 install_android() {
@@ -494,25 +408,9 @@ install_music() {
   fi
 }
 
-# --- Summary ---
+# --- Next steps ---
 
-summary() {
-  heading "Summary"
-  if [ -n "$WARN_LIST" ]; then
-    printf '%sWarnings%s\n' "$BOLD" "$RESET"
-    printf '%s' "$WARN_LIST" | sed 's/^/  - /'
-  fi
-  if [ -n "$FAIL_LIST" ]; then
-    printf '%sNeeds attention%s\n' "$BOLD" "$RESET"
-    printf '%s' "$FAIL_LIST" | sed 's/^/  - /'
-    printf '\nFix the items above and rerun; steps that already succeeded are skipped.\n'
-    return 1
-  fi
-  if [ "$CHECK_ONLY" -eq 1 ]; then
-    printf '\n%sEverything checked is in place.%s\n' "$GREEN" "$RESET"
-    return 0
-  fi
-  printf '\n%sYou are set up.%s\n' "$GREEN" "$RESET"
+next_steps() {
   say "  export PATH=\"$LOCAL_BIN:\$PATH\"   in each new shell, so just, prek and ffmpeg are found"
   say "  cargo test --locked --workspace        run the Rust tests"
   say "  pnpm --dir app dev                     run the UI in a browser against the mock backend"
@@ -530,13 +428,14 @@ main() {
   install_tools
   install_go
   install_ffmpeg
-  install_rust
+  install_rust "rustup is not installed. Install it from https://rustup.rs and rerun."
   install_cargo_tools
   install_frontend
   install_hooks
   install_android
   install_music
   summary
+  [ "$CHECK_ONLY" -eq 1 ] || next_steps
 }
 
 main "$@"

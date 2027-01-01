@@ -26,6 +26,7 @@ API_LEVEL="35"
 # Fixes the serial of the emulator this script starts. Away from the default
 # 5554, which another emulator may use.
 EMU_PORT="5584"
+# .github/workflows/android.yml reads this line, so CI builds with the same NDK.
 NDK_VERSION="27.2.12479018"
 # Google's command-line tools for Linux, from dl.google.com. Pinned with the
 # SHA-1 that Google's repository2-3.xml lists for this file.

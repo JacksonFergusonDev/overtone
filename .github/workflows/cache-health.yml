@@ -25,5 +25,5 @@ jobs:
           {"name": "macOS x64", "prefix": "v0-rust-x86_64-apple-darwin-native-Darwin-x64-", "workflow": "ci.yml", "job": "Rust and desktop / macOS x64"},
           {"name": "Linux x64", "prefix": "v0-rust-x86_64-unknown-linux-gnu-native-Linux-x64-", "workflow": "ci.yml", "job": "Rust and desktop / Linux x64"},
           {"name": "Linux arm64", "prefix": "v0-rust-aarch64-unknown-linux-gnu-native-Linux-arm64-", "workflow": "ci.yml", "job": "Rust and desktop / Linux arm64"},
-          {"name": "Android", "prefix": "v0-rust-aarch64-linux-android-android-Linux-x64-", "workflow": "android.yml", "job": "Android APK (aarch64 debug)", "inputs": ["publish=false"]}
+          {"name": "Android", "prefix": "v0-rust-aarch64-linux-android-", "workflow": "android.yml", "job": "Android APK (aarch64 debug)", "inputs": ["publish=false"]}
         ]
