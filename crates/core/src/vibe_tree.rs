@@ -269,7 +269,8 @@ impl VibeTree {
         let free = |name: &String| !self.roots.iter().any(|root| root.slug == slug(name));
         std::iter::once(BLOCKS_FOLDER.to_owned())
             .chain(std::iter::once("Set Blocks".to_owned()))
-            .chain((2..).map(|n| format!("Set Blocks {n}")))
+            // One more name than there are vibes to take them.
+            .chain((2..=self.roots.len() + 2).map(|n| format!("Set Blocks {n}")))
             .find(free)
             .unwrap_or_else(|| BLOCKS_FOLDER.to_owned())
     }
