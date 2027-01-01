@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use overtone_audio::analysis::{SpectrogramOptions, Waveform};
+use overtone_companion::edits;
 use overtone_core::CoreError;
 use overtone_core::audit::{self, ANALYZER_VERSION, AuditOptions, AuditProgress, AuditReport};
 use overtone_core::library::Library;
@@ -23,16 +24,7 @@ pub fn mark_review(
     review: ReviewStatus,
 ) -> Result<Track, CommandError> {
     state.with_library(|library| {
-        library.transaction(|library| {
-            library.set_review(track_id, review)?;
-            overtone_companion::outbox::record_track_op(library, track_id, |remote_track_id| {
-                overtone_companion::CompanionOp::SetReview {
-                    remote_track_id,
-                    review,
-                }
-            })?;
-            Ok(library.track(track_id)?)
-        })
+        Ok(library.transaction(|library| edits::set_review(library, track_id, review))?)
     })
 }
 

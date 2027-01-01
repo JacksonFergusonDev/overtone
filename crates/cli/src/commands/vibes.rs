@@ -1,5 +1,5 @@
 use clap::Subcommand;
-use overtone_companion::{CompanionOp, outbox};
+use overtone_companion::edits;
 use overtone_core::CoreError;
 use overtone_core::library::Library;
 use overtone_core::model::TrackId;
@@ -62,16 +62,7 @@ pub fn run(library: &mut Library, command: &VibeCommand, out: &Output) -> Result
         }
         VibeCommand::Create { vibe } => {
             let path = parse_vibe(vibe)?;
-            let created = library.transaction(|library| {
-                let created = library.create_vibe(&path)?;
-                outbox::record_global_op(
-                    library,
-                    &CompanionOp::VibeCreate {
-                        path: created.path.to_string(),
-                    },
-                )?;
-                Ok::<_, CoreError>(created)
-            })?;
+            let created = library.transaction(|library| edits::create_vibe(library, &path))?;
             out.emit(&created, || println!("Vibe {}", created.path));
         }
         VibeCommand::Rename { vibe, new_name } => {
@@ -79,19 +70,7 @@ pub fn run(library: &mut Library, command: &VibeCommand, out: &Output) -> Result
             let new_path = parse_vibe(new_name)?;
             let (existing, renamed) = library.transaction(|library| {
                 let existing = find_vibe(library, &old_path)?;
-                let renamed = library.rename_vibe(existing.id, &new_path)?;
-                if existing.path != renamed.path {
-                    let remote_ids = outbox::remote_vibe_ids(library, existing.id)?;
-                    outbox::record_global_vibe_op(
-                        library,
-                        &CompanionOp::VibeRename {
-                            old_slug: existing.path.slug(),
-                            new_path: renamed.path.to_string(),
-                            vibe_id: None,
-                        },
-                        &remote_ids,
-                    )?;
-                }
+                let renamed = edits::rename_vibe(library, existing.id, &new_path)?;
                 Ok::<_, CoreError>((existing, renamed))
             })?;
             out.emit(&renamed, || {
@@ -102,17 +81,7 @@ pub fn run(library: &mut Library, command: &VibeCommand, out: &Output) -> Result
             let path = parse_vibe(vibe)?;
             let existing = library.transaction(|library| {
                 let existing = find_vibe(library, &path)?;
-                // Read first: the mapping goes with the Vibe.
-                let remote_ids = outbox::remote_vibe_ids(library, existing.id)?;
-                library.delete_vibe(existing.id)?;
-                outbox::record_global_vibe_op(
-                    library,
-                    &CompanionOp::VibeDelete {
-                        slug: existing.path.slug(),
-                        vibe_id: None,
-                    },
-                    &remote_ids,
-                )?;
+                edits::delete_vibe(library, existing.id)?;
                 Ok::<_, CoreError>(existing)
             })?;
             out.emit(&existing, || {
@@ -122,35 +91,8 @@ pub fn run(library: &mut Library, command: &VibeCommand, out: &Output) -> Result
         VibeCommand::Add { vibe, tracks } => {
             let path = parse_vibe(vibe)?;
             let (ids, updated) = library.transaction(|library| {
-                let existed = library.vibe_by_path(&path)?.is_some();
-                let target = library.create_vibe(&path)?;
                 let ids = resolve_all(library, tracks)?;
-                library.assign_vibe(&ids, target.id)?;
-                if existed {
-                    outbox::record_vibe_unknown_to_hosts(library, &ids, target.id, &target.path)?;
-                } else {
-                    outbox::record_global_op(
-                        library,
-                        &CompanionOp::VibeCreate {
-                            path: target.path.to_string(),
-                        },
-                    )?;
-                }
-                let slug = target.path.slug();
-                for &track_id in &ids {
-                    let vibe_slug = slug.clone();
-                    outbox::record_track_vibe_op(
-                        library,
-                        track_id,
-                        Some(target.id),
-                        |remote_track_id| CompanionOp::VibeAssign {
-                            remote_track_id,
-                            vibe_slug,
-                            vibe_id: None,
-                        },
-                    )?;
-                }
-                let updated = library.vibe(target.id)?;
+                let updated = edits::assign_vibe_at_path(library, &ids, &path)?;
                 Ok::<_, CoreError>((ids, updated))
             })?;
             out.emit(&updated, || {
@@ -167,21 +109,7 @@ pub fn run(library: &mut Library, command: &VibeCommand, out: &Output) -> Result
             let (ids, updated) = library.transaction(|library| {
                 let target = find_vibe(library, &path)?;
                 let ids = resolve_all(library, tracks)?;
-                library.unassign_vibe(&ids, target.id)?;
-                let slug = target.path.slug();
-                for &track_id in &ids {
-                    let vibe_slug = slug.clone();
-                    outbox::record_track_vibe_op(
-                        library,
-                        track_id,
-                        Some(target.id),
-                        |remote_track_id| CompanionOp::VibeUnassign {
-                            remote_track_id,
-                            vibe_slug,
-                            vibe_id: None,
-                        },
-                    )?;
-                }
+                edits::unassign_vibe(library, &ids, target.id)?;
                 let updated = library.vibe(target.id)?;
                 Ok::<_, CoreError>((ids, updated))
             })?;
