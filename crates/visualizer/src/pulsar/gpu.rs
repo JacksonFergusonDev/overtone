@@ -91,14 +91,6 @@ pub struct Gpu {
     thin: f32,
 }
 
-fn storage_type() -> wgpu::BindingType {
-    wgpu::BindingType::Buffer {
-        ty: wgpu::BufferBindingType::Storage { read_only: true },
-        has_dynamic_offset: false,
-        min_binding_size: None,
-    }
-}
-
 impl Gpu {
     pub fn new(
         device: &wgpu::Device,
@@ -121,7 +113,7 @@ impl Gpu {
             "pulsar",
             &[
                 rig::entry(0, rig::uniform_type()),
-                rig::entry(1, storage_type()),
+                rig::entry(1, rig::storage_type()),
             ],
         );
         let fog_layout = layout(

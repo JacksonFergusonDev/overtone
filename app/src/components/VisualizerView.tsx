@@ -13,6 +13,7 @@ import {
   FractalIcon,
   type IconProps,
   InkIcon,
+  KaleidoscopeIcon,
   OscilloscopeIcon,
   ParticlesIcon,
   PulsarIcon,
@@ -72,6 +73,7 @@ const SCENE_DETAILS: Record<
   pulsar: { label: "Pulsar", icon: PulsarIcon },
   ink: { label: "Ink", icon: InkIcon },
   fractal: { label: "Fractal", icon: FractalIcon },
+  kaleidoscope: { label: "Kaleidoscope", icon: KaleidoscopeIcon },
   oscilloscope: { label: "Oscilloscope", icon: OscilloscopeIcon },
 };
 const SCENES = VISUALIZER_ORDER.map((id) => ({ id, ...SCENE_DETAILS[id] }));

@@ -6,7 +6,13 @@ import { replaceTrack } from "./library";
 import { ensureMusicMap } from "./musicMaps";
 
 export type VisualizerScene =
-  "pulsar" | "blackHole" | "particles" | "ink" | "fractal" | "oscilloscope";
+  | "pulsar"
+  | "blackHole"
+  | "particles"
+  | "ink"
+  | "fractal"
+  | "kaleidoscope"
+  | "oscilloscope";
 
 export type VisualizerSelection = VisualizerScene | "shuffle";
 
@@ -16,6 +22,7 @@ export const VISUALIZER_ORDER: readonly VisualizerScene[] = [
   "pulsar",
   "ink",
   "fractal",
+  "kaleidoscope",
   "oscilloscope",
 ];
 

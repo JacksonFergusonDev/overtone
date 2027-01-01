@@ -101,6 +101,7 @@ export const navigationDomain: MenuDomain = {
     "visualizer.pulsar": scene("pulsar"),
     "visualizer.ink": scene("ink"),
     "visualizer.fractal": scene("fractal"),
+    "visualizer.kaleidoscope": scene("kaleidoscope"),
     "visualizer.oscilloscope": scene("oscilloscope"),
     "visualizer.bars8": bars(8),
     "visualizer.bars16": bars(16),

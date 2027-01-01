@@ -556,7 +556,7 @@ fn build_golden(
     queue: &wgpu::Queue,
     format: wgpu::TextureFormat,
 ) -> Box<dyn Visualizer> {
-    use crate::{black_hole, fractal, ink, oscilloscope, particles, pulsar};
+    use crate::{black_hole, fractal, ink, kaleidoscope, oscilloscope, particles, pulsar};
     match kind {
         VisualizerKind::Particles => Box::new(particles::Particles::new(
             device,
@@ -601,6 +601,9 @@ fn build_golden(
                 fog_side: 160,
             },
         )),
+        VisualizerKind::Kaleidoscope => {
+            Box::new(kaleidoscope::Kaleidoscope::new(device, queue, format))
+        }
     }
 }
 

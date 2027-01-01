@@ -292,6 +292,43 @@ export const EXPLANATIONS = {
       },
     ],
   },
+  "visualizer.kaleidoscope": {
+    title: "How Kaleidoscope works",
+    intro: [
+      `A machine of metal blocks, laid out by folding mirrors, over a furnace. On the bar grid it refolds from one of four shapes into the next. ${VISUALIZER_REACTS}`,
+    ],
+    list: [
+      {
+        label: "Kick",
+        text: "A figure of blocks is punched up, a different one each time.",
+      },
+      {
+        label: "Bass",
+        text: "The furnace burns higher for as long as it lasts, and spreads wider for low notes.",
+      },
+      {
+        label: "Mids",
+        text: "Inlaid lines light up, each block on its own notes.",
+      },
+      { label: "Vocals", text: "A beam of light stands on the heart." },
+      {
+        label: "Snare or clap",
+        text: "Blocks tip like slats and flash the accent color.",
+      },
+      {
+        label: "Hats and highs",
+        text: "Sparks jump from the seams, and embers rise.",
+      },
+      {
+        label: "Downbeat",
+        text: "The mirrors turn one step, and the pattern refolds.",
+      },
+      {
+        label: "Build and drop",
+        text: "The mirrors close in around a rising spire, then spring open as blocks tear loose and hang over the fire.",
+      },
+    ],
+  },
   "visualizer.oscilloscope": {
     title: "How Oscilloscope works",
     intro: [

@@ -360,6 +360,11 @@ impl MusicEvents {
 }
 
 impl MusicEvents {
+    /// Whether the track has a bar grid here, so that `downbeat` can fire.
+    pub const fn on_grid(&self) -> bool {
+        self.bar.is_some()
+    }
+
     /// One line about what the music is doing, for debugging.
     pub fn status(&self, bass: f32, beat: f32) -> String {
         format!(

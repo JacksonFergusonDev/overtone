@@ -32,6 +32,7 @@ pub const VISUALIZERS: &[&str] = &[
     VisualizerKind::Oscilloscope.id(),
     VisualizerKind::Fractal.id(),
     VisualizerKind::Pulsar.id(),
+    VisualizerKind::Kaleidoscope.id(),
 ];
 
 /// Longest the simulation steps at once, so a stall doesn't launch it.

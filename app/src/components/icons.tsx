@@ -212,6 +212,17 @@ export function FractalIcon(props: IconProps) {
   );
 }
 
+/** Blocks standing round a lit heart, mirrored on every side. */
+export function KaleidoscopeIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M9.5 2.5h5v5h-5ZM9.5 16.5h5v5h-5ZM2.5 9.5h5v5h-5ZM16.5 9.5h5v5h-5Z" />
+      <Harmonic d="M4.5 4.5l3 3M19.5 4.5l-3 3M4.5 19.5l3-3M19.5 19.5l-3-3" />
+      <Node x={12} y={12} />
+    </Icon>
+  );
+}
+
 /** A trace held still on the glass. */
 export function OscilloscopeIcon(props: IconProps) {
   return (
