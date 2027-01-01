@@ -269,10 +269,9 @@ fn format_utc(millis: i64) -> String {
 async fn run(args: &RunArgs) -> Result<(), ServerError> {
     let config = config(&args.state, &args.music, Some(args));
     log::info!("overtone-server {} starting", env!("CARGO_PKG_VERSION"));
-    if overtone_core::ffmpeg::Ffmpeg::locate().is_err() {
+    if let Err(err) = overtone_core::ffmpeg::Ffmpeg::locate() {
         log::warn!(
-            "ffmpeg was not found: compact AAC streaming and the decode fallback are off. \
-             Install ffmpeg 6 or newer (apt install ffmpeg), or set OVERTONE_FFMPEG"
+            "ffmpeg is unavailable ({err}): compact AAC streaming and the decode fallback are off"
         );
     }
     let server = RunningServer::start(config).await?;

@@ -12,9 +12,9 @@ use crate::{Ffmpeg, FfmpegError};
 /// Environment variable that points Overtone at a specific ffmpeg.
 pub const ENV_VAR: &str = "OVERTONE_FFMPEG";
 
-/// Oldest ffmpeg major version Overtone accepts. 6.0 (2023) is the first
-/// with the channel-layout API and `-progress` fields Overtone relies on.
-pub const MIN_MAJOR_VERSION: u32 = 6;
+/// Oldest ffmpeg major version Overtone accepts. 9.0 matches the bundled
+/// build; older versions such as 6.1 miss FLAC damage in the integrity check.
+pub const MIN_MAJOR_VERSION: u32 = 9;
 
 /// Where the ffmpeg in use came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -208,6 +208,57 @@ mod tests {
         assert_eq!(major_version("n7.1.1"), Some(7));
         assert_eq!(major_version("N-117000-gabc"), None);
         assert_eq!(parse_version("something else"), None);
+    }
+
+    #[test]
+    fn too_old_error_explains_how_to_fix_it() {
+        assert!(major_version("6.1").is_some_and(|m| m < MIN_MAJOR_VERSION));
+        assert!(major_version("8.1.3").is_some_and(|m| m < MIN_MAJOR_VERSION));
+        assert!(major_version("9.0.2").is_none_or(|m| m >= MIN_MAJOR_VERSION));
+        assert!(major_version("N-117000-gabc").is_none_or(|m| m >= MIN_MAJOR_VERSION));
+        let err = FfmpegError::TooOld {
+            path: PathBuf::from("/usr/bin/ffmpeg"),
+            found: "6.1".into(),
+        };
+        let message = err.to_string();
+        assert!(message.contains("6.1"), "{message}");
+        assert!(message.contains("9 or newer"), "{message}");
+        assert!(message.contains("PATH"), "{message}");
+        assert!(message.contains(ENV_VAR), "{message}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_rejects_old_ffmpeg_and_recovers_after_upgrade() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let stub = dir.path().join("ffmpeg");
+        let write_stub = |version: &str| {
+            std::fs::write(
+                &stub,
+                format!("#!/bin/sh\necho 'ffmpeg version {version} Copyright'\n"),
+            )
+            .expect("write stub");
+            std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod stub");
+        };
+
+        write_stub("6.1");
+        assert!(matches!(
+            Ffmpeg::at(&stub),
+            Err(FfmpegError::TooOld { ref found, .. }) if found == "6.1"
+        ));
+        assert!(matches!(
+            locate_from(Some(stub.clone().into_os_string()), None, false),
+            Err(FfmpegError::TooOld { ref found, .. }) if found == "6.1"
+        ));
+
+        // Failures aren't cached: upgrading the binary at the same path succeeds.
+        write_stub("9.0.2");
+        let upgraded = Ffmpeg::at(&stub).expect("upgraded ffmpeg");
+        assert_eq!(upgraded.version(), "9.0.2");
+        assert_eq!(upgraded.origin(), Origin::Explicit);
     }
 
     #[test]

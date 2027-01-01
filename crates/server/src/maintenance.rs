@@ -182,7 +182,10 @@ pub fn audit_pass(
         );
     }
     if !audit.ffmpeg_available {
-        log::warn!("audit: ffmpeg was not found, so files Symphonia cannot decode are skipped");
+        log::warn!(
+            "audit: ffmpeg {} or newer is unavailable, so files Symphonia cannot decode are skipped",
+            overtone_core::ffmpeg::MIN_MAJOR_VERSION
+        );
     }
     Ok(Some(audit))
 }

@@ -47,8 +47,8 @@ APT_PACKAGES="build-essential pkg-config git curl unzip ca-certificates \
   mesa-vulkan-drivers libvulkan1 xvfb dbus"
 ANDROID_APT_PACKAGES="openjdk-21-jdk-headless"
 
-# Overtone accepts ffmpeg 6, but the integrity-check tests only pass from 9 on
-# (see engineering/platform-boundary.md#known-differences-on-linux).
+# Overtone requires ffmpeg 9 or newer (older versions such as 6.1 miss FLAC
+# damage in the integrity check; see engineering/platform-boundary.md#known-differences-on-linux).
 MIN_FFMPEG_MAJOR=9
 # A PyPI wheel that bundles a static ffmpeg binary. Ubuntu 24.04 ships 6.1.
 FFMPEG_WHEEL="imageio-ffmpeg==0.8.2"
@@ -307,7 +307,7 @@ install_ffmpeg() {
       fail "ffmpeg is installed at $LOCAL_BIN/ffmpeg, but $(command -v ffmpeg || echo 'no ffmpeg') comes first in PATH. Run: export PATH=\"$LOCAL_BIN:\$PATH\""
     fi
   else
-    fail "Could not install ffmpeg from $FFMPEG_WHEEL. Try: apt-get install ffmpeg (the integrity-check tests will fail on versions older than $MIN_FFMPEG_MAJOR)."
+    fail "Could not install ffmpeg from $FFMPEG_WHEEL. Install ffmpeg $MIN_FFMPEG_MAJOR or newer on PATH or set OVERTONE_FFMPEG."
   fi
 }
 

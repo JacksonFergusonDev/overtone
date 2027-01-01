@@ -650,7 +650,7 @@ Needs a Linux machine: a Raspberry Pi 5 (and a Pi 4, or a mini PC, if you have t
 - [ ] Copy new files into the drop folder with a Finder copy over SMB, with `rsync -a`, and with an SFTP app: confirm no half-copied file appears in the library, and that 30 seconds is long enough for each client. Note any client that writes in a way the settle time does not cover.
 - [ ] While the server runs, pull the power during a scan and again during the audit, then start it: confirm it starts, the library opens, and the next scan finishes what was left.
 - [ ] Suspend and resume the machine mid-audit: confirm the audit carries on or restarts cleanly.
-- [ ] Run the integrity check on Debian 13's ffmpeg 7.1 against a deliberately corrupted FLAC. The research found ffmpeg 6.1 misses one, and 7.1 was not tested.
+- [x] Run the integrity check on Debian 13's ffmpeg 7.1 against a deliberately corrupted FLAC. Superseded: Overtone now requires ffmpeg 9 or newer (`MIN_MAJOR_VERSION = 9` in `crates/ffmpeg/src/locate.rs`), matching the bundled build.
 - [ ] Listen to native-AAC transcodes at 256 and 192 kbps against the original FLAC on a few tracks. Confirm they are good enough to leave as the default.
 - [ ] Request compact AAC for ten different lossless tracks at once from the phone on a Pi: confirm only one ffmpeg runs at a time (`ps`), all ten arrive, and the phone's five minute timeout is enough.
 - [ ] Pair from the terminal over SSH: run `overtone-server pair`, and scan the QR code with the phone's **Scan QR code**. Try your usual terminal and font size, a smaller font, and a light theme with `--light-terminal`. The code was decoded in Node with the phone's decoder, but not by a camera.
@@ -740,9 +740,9 @@ The native stage now computes the track's music state (instrument levels, sectio
 
 ## Linux setup and platform boundary
 
-The Mac side is checked (see [platform boundary](platform-boundary.md#checked-on-apple-silicon)). One decision is left.
+The Mac side is checked (see [platform boundary](platform-boundary.md#checked-on-apple-silicon)).
 
-- [ ] Decide whether Overtone's minimum ffmpeg version (6) is right for the integrity check. In a Linux container, ffmpeg 6.1 missed the corrupted FLAC that two tests use, and 9.0.2 caught it.
+- [x] Decide whether Overtone's minimum ffmpeg version (6) is right for the integrity check. Decided: raised `MIN_MAJOR_VERSION` to `9` in `crates/ffmpeg/src/locate.rs` so the CLI and server match the bundled build and reject older system binaries with instructions to install a newer ffmpeg on `PATH` or set `OVERTONE_FFMPEG`.
 
 ## Android in-app APK updater
 
