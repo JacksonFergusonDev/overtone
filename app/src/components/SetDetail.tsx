@@ -1,5 +1,6 @@
 import {
   ArrowLeft,
+  AudioLines,
   Bookmark,
   Headphones,
   Pause,
@@ -23,6 +24,7 @@ import {
   webUrl,
 } from "../lib/setMetadata";
 import { SetDescription, SetWebLink } from "./SetWebLink";
+import { identifySong, useIdentify } from "../store/identify";
 import { dropDraft, setDraft, useDraft } from "../store/drafts";
 import {
   playingSet,
@@ -44,6 +46,7 @@ import {
   type RecordingSource,
 } from "../store/sets";
 import { useUi } from "../store/ui";
+import { IdentifiedSongs } from "./IdentifiedSongs";
 import { SetWaveform } from "./SetWaveform";
 
 const NO_PEAKS: [number, number][] = [];
@@ -202,6 +205,8 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
   const [artwork, setArtwork] = useState<string | null>(null);
   const [zoom, setZoom] = useState(false);
   const visible = useUi((state) => state.view === "sets");
+  const identifying = useIdentify((state) => state.running);
+  const identified = useIdentify((state) => state.results.get(set.path));
   const tracklistDraft = `set:${set.path}:tracklist`;
   const tracklist = useDraft(tracklistDraft);
   const [tracklistError, setTracklistError] = useState(false);
@@ -382,6 +387,22 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
               <Bookmark size={16} aria-hidden="true" /> Add bookmark
             </button>
           </div>
+          <div className="sets-transport-row">
+            <button
+              type="button"
+              className="btn"
+              disabled={identifying !== null}
+              onClick={() =>
+                void identifySong(
+                  set,
+                  active ? playbackClock().position : position,
+                )
+              }
+            >
+              <AudioLines size={16} aria-hidden="true" />
+              {identifying === set.path ? "Identifying…" : "Identify song"}
+            </button>
+          </div>
         </div>
         {chapter && (
           <p className="sets-current-chapter">
@@ -389,6 +410,12 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
             {chapter.title || `Chapter ${chapterIndex + 1}`}
           </p>
         )}
+        <p
+          className={identified?.failed ? "error-text" : undefined}
+          role="status"
+        >
+          {identifying === set.path ? "" : identified?.text}
+        </p>
         {playbackError && (
           <p className="error-text" role="alert">
             {playbackError}
@@ -566,6 +593,8 @@ export function SetDetail({ set, phone }: { set: DjSet; phone: boolean }) {
           </div>
         )}
       </section>
+
+      <IdentifiedSongs path={set.path} songs={notes.identified} onJump={jump} />
 
       <section className="sets-section" aria-labelledby="set-bookmarks">
         <h3 id="set-bookmarks">Bookmarks</h3>

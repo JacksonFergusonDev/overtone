@@ -62,6 +62,14 @@ The maintainer verified these checks in [PR #194](https://github.com/JacksonFerg
 - [x] Listen to a nearly mono recording, a narrow stereo recording and a wider stereo recording from the example set folder. Compare the labels with the measured stereo difference, review full-scale peaks by ear, and check that you can label the recording source yourself.
 - [ ] With a Sets folder on an exFAT or FAT drive, open a set and wait for its measurements. Eject and reconnect the drive, choose **Refresh**, and check that the waveform and measurements appear at once instead of being analyzed again. Play a set, pause it, eject the drive, play a different set from the drive so it fails, and check that both sets still resume where you left them.
 
+### Song identification
+
+- [x] Compare three unlabeled "ID" chapters of the Pirapus set in `local/dj-sets/` with the songs Shazam named: "Get Low (Drop Top)" at 10:00, Andromedik "Contact" at 22:09, and "Renegade (Every Day)" at 30:26. The maintainer confirmed all three by ear on January 1, 2027.
+- [ ] In the desktop app, play a set from a scratch Sets folder and choose **Identify song** without turning it on first. Check the explanation, cancel, and confirm that nothing was looked up. Turn it on, identify a few songs while the set keeps playing, and check the names, times, and links.
+- [ ] Identify a song during a blend, in a house or UKG set, and in a bootleg. Note wrong names, because the pilot covered only two bass music sets.
+- [ ] Go offline and identify a song: the message says Shazam can't be reached, and the next lookup works once you're back online.
+- [ ] On Android, identify a song in a playing set and check that its links open.
+
 ## Quality analysis (listen and look)
 
 Render a spectrogram for any track with `ot spectrogram <id or path> --out <file>.png`, and list flagged tracks with `ot ls --needs-review`. Record your verdict with `ot review <track> ok|replace`.

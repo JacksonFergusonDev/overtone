@@ -10,6 +10,26 @@ Open a set and choose **Play set**, or double-click it in the list. The app prep
 
 Embedded Opus, MP3, and M4A chapters appear on the waveform and under **Tracklist**. Choose a chapter to jump to it. Use the search button next to a chapter to look up its title on SoundCloud, Spotify, or Apple Music. Spotify and Apple Music try the installed app first. If Music opens to an empty Search screen, choose **Apple Music on web** to search for the chapter title. Search for a set or chapter title from the Sets list to find the right recording and timestamp. If the audio has no embedded chapters, Overtone can read a same-named `.cue` file that references the recording. You can also choose **Paste tracklist** and enter lines like `12:40 Artist – Title`. Bookmarks and pasted tracklists stay on that device.
 
+## Identify a song
+
+Choose **Identify song** when you hear something you want to know the name of. Overtone listens to the last 12 seconds, and if that gives no match, to a moment a little earlier and one a little later. Songs it finds are listed under **Identified songs** with the time, how much faster or slower the DJ plays them, and links to look them up. They stay on that device until you remove them.
+
+Identification is off until you turn it on, either the first time you choose **Identify song** or under **Settings > Song identification**. It uses Shazam and needs an internet connection. Overtone sends an audio fingerprint, which is a list of the loudest frequencies, and never the audio, file names, or your location. Shazam doesn't officially offer this to other apps, so it can stop working at any time.
+
+Check each result by ear:
+
+- Remixes, bootlegs, and edits often come back as the original or as another version.
+- During a blend, you can get either song. Try again once one of them plays alone.
+- Unreleased songs give no match until they come out, so an old "ID" can be worth trying again.
+
+Overtone spaces its requests and limits them to 60 an hour and 200 a day. One lookup uses up to three. If Shazam asks Overtone to slow down, lookups pause, and the message says when to try again.
+
+From the terminal, turn it on with `overtone-cli identify on`, then name the song at a moment of any recording:
+
+```bash
+overtone-cli identify song "Festival set.opus" 42:10
+```
+
 ## Inspect the recording
 
 Scroll below **Bookmarks** for embedded details and audio measurements. The bitrate label estimates the encoding tier for Opus, AAC, or MP3. Use the decoded measurements and your ears to assess the recording itself. Add your own **Genre** label and filter by it in the Sets list. These labels stay in Overtone. Overtone decodes the recording to measure stereo separation, low-frequency energy and how often samples reach full scale, and to count any audio packets the decoder skipped. Two-channel files can still be nearly mono. A narrow image or frequent full-scale peaks can help explain what you hear. Use **Recording source** to label a soundboard, room mic, or mixed feed after listening.

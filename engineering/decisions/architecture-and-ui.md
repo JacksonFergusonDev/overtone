@@ -68,6 +68,7 @@ Shared domain logic lives in Rust library crates under `crates/`, kept independe
 - `crates/model` (`overtone-model`): domain types shared by every crate and exported to TypeScript.
 - `crates/fs` (`overtone-fs`): guarded file writes: protected roots, atomic replacement, backups, and app data paths.
 - `crates/metadata` (`overtone-metadata`): lookups from MusicBrainz, Discogs, and AcoustID, and the matching behind them.
+- `crates/identify` (`overtone-identify`): names a song from a short clip, behind an interface that hides the service ([song identification](song-identification.md)).
 - `crates/ffmpeg` (`overtone-ffmpeg`): runs ffmpeg as a child process ([ffmpeg](ffmpeg.md)).
 - `crates/apple-helper` (`overtone-apple-helper`): runs the Swift helper for Apple's Swift-only frameworks ([Apple on-device AI](apple-on-device-ai.md)).
 - `crates/coreml` (`overtone-coreml`): runs compiled Core ML models on macOS.

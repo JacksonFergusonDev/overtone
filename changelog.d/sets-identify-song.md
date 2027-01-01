@@ -1,0 +1,2 @@
+- **Sets** has a new **Identify song** button that names the song playing in a DJ set, using Shazam. It is off until you turn it on. See [Identify a song](../docs/dj-sets.md#identify-a-song).
+- `overtone-cli identify song` names the song at a moment of any recording.

@@ -43,6 +43,8 @@ pub mod export;
 mod genre;
 #[cfg(feature = "desktop-workflows")]
 pub mod health;
+#[cfg(feature = "desktop-workflows")]
+pub mod identify;
 pub mod import_check;
 #[cfg(feature = "desktop-workflows")]
 pub mod integrity;
@@ -108,6 +110,9 @@ pub enum CoreError {
     #[cfg(feature = "desktop-workflows")]
     #[error(transparent)]
     Apple(#[from] overtone_apple_helper::HelperError),
+    #[cfg(feature = "desktop-workflows")]
+    #[error(transparent)]
+    Identify(#[from] overtone_identify::IdentifyError),
     #[error("couldn't find a folder for Overtone's data; set OVERTONE_DATA_DIR")]
     NoDataDir,
     #[error("can't add {path} as a library folder: {reason}")]
@@ -203,6 +208,12 @@ impl CoreError {
             }
             #[cfg(feature = "desktop-workflows")]
             Self::Apple(_) => ErrorCode::AppleHelper,
+            #[cfg(feature = "desktop-workflows")]
+            Self::Identify(err) => match err {
+                overtone_identify::IdentifyError::Off => ErrorCode::Unavailable,
+                overtone_identify::IdentifyError::Wait { .. } => ErrorCode::RateLimited,
+                _ => ErrorCode::Identify,
+            },
             Self::NoDataDir => ErrorCode::NoDataDir,
             Self::InvalidRoot { .. } => ErrorCode::InvalidRoot,
             Self::Worker(_) => ErrorCode::Worker,

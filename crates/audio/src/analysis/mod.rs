@@ -15,6 +15,7 @@
 pub mod activity;
 pub mod beats;
 pub mod bit_depth;
+pub mod clip;
 pub mod decode;
 pub mod dj_set;
 pub mod duplicates;

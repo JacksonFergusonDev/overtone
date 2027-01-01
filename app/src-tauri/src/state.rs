@@ -63,6 +63,7 @@ pub struct AppState {
     check_session: Mutex<CheckSession>,
     check_job: JobSlot,
     mirror_job: JobSlot,
+    identify_job: JobSlot,
     #[cfg(desktop)]
     companion_server: Mutex<Option<overtone_companion::CompanionServerHandle>>,
 }
@@ -217,6 +218,7 @@ impl AppState {
             check_session: Mutex::default(),
             check_job: JobSlot::default(),
             mirror_job: JobSlot::default(),
+            identify_job: JobSlot::default(),
             #[cfg(desktop)]
             companion_server: Mutex::default(),
         }
@@ -226,6 +228,11 @@ impl AppState {
     /// The pass ends, and another may start, when the guard is dropped.
     pub fn begin_mirror(&self) -> Option<JobGuard> {
         self.mirror_job.try_acquire("a mirror pass").ok()
+    }
+
+    /// Claims the right to identify a song, so lookups never overlap.
+    pub fn begin_identify(&self) -> Result<JobGuard, CommandError> {
+        self.identify_job.try_acquire("another song lookup")
     }
 
     /// Asks the running mirror pass to stop after the file it is on.
