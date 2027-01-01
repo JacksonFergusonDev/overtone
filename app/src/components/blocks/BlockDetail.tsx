@@ -1,3 +1,5 @@
+import { ArrowRight } from "lucide-react";
+import { useMemo } from "react";
 import {
   formatBpm,
   formatDuration,
@@ -10,6 +12,8 @@ import {
   deleteBlockWithConfirm,
   doneNaming,
   moveBlockTrack,
+  openBlock,
+  plannedTracks,
   removeBlockTrack,
   renameBlock,
   saveBlockNotes,
@@ -17,6 +21,9 @@ import {
 } from "../../store/blocks";
 import { useLibrary } from "../../store/library";
 import { playTrack } from "../../store/player";
+import { BlockPicker } from "./BlockPicker";
+import { EnergyChart } from "./EnergyChart";
+import { EnergySelect } from "./EnergySelect";
 import { NameField, NotesField } from "./Fields";
 import { Join } from "./Join";
 import { OrderedRow } from "./OrderedRow";
@@ -61,6 +68,7 @@ function TrackRow({
           {repeated && " · Exported once, at its first place"}
         </span>
       </button>
+      {track ? <EnergySelect track={track} /> : <span />}
       <span className="num">{track ? formatBpm(track.key_bpm.bpm) : ""}</span>
       <span className="num">{track ? formatKey(track.key_bpm) : ""}</span>
       <span className="num dim block-duration">
@@ -73,6 +81,16 @@ function TrackRow({
 export function BlockDetail({ block }: { block: Block }) {
   const tracks = useLibrary((s) => s.tracks);
   const naming = useBlocks((s) => s.naming === block.id);
+  const blocks = useBlocks((s) => s.blocks);
+  const transitions = useBlocks((s) => s.transitions);
+  const planned = useMemo(
+    () => plannedTracks(block.tracks, tracks, transitions),
+    [block.tracks, tracks, transitions],
+  );
+  const others = blocks.filter(
+    ({ id, tracks: own }) => id !== block.id && own.length > 0,
+  );
+  const last = tracks.get(block.tracks.at(-1)?.track_id ?? -1);
   return (
     <div className="block-detail">
       <header className="block-header">
@@ -104,6 +122,7 @@ export function BlockDetail({ block }: { block: Block }) {
           in a list and choose Add to Block.
         </p>
       )}
+      <EnergyChart tracks={planned} />
       <ol className="block-tracks">
         {block.tracks.map((entry, index) => {
           const track = tracks.get(entry.track_id);
@@ -133,6 +152,18 @@ export function BlockDetail({ block }: { block: Block }) {
         })}
       </ol>
       <TrackPicker key={block.id} block={block} />
+      {last && others.length > 0 && (
+        <section className="block-picker" aria-labelledby="follow-heading">
+          <h2 id="follow-heading">Blocks that can follow</h2>
+          <BlockPicker
+            blocks={others}
+            last={last}
+            icon={<ArrowRight size={14} aria-hidden="true" />}
+            label={(name) => `Open ${name}`}
+            onChoose={({ id }) => openBlock(id)}
+          />
+        </section>
+      )}
     </div>
   );
 }

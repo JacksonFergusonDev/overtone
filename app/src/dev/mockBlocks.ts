@@ -4,8 +4,11 @@ import type {
   BlockId,
   BlockTrack,
   SavedTransition,
+  SectionKind,
   SetPlan,
   SetPlanId,
+  TrackId,
+  TrackSection,
   TransitionId,
 } from "../lib/types";
 
@@ -28,13 +31,35 @@ type BlockCommands = Pick<
   | "updateSetPlanNotes"
   | "updateSetPlanBlocks"
   | "deleteSetPlan"
+  | "listTrackEnergy"
+  | "setTrackEnergy"
 >;
+
+/** A track with two drops, `length` seconds long. */
+export function mockSections(length: number): TrackSection[] {
+  const shape: [SectionKind, number, number][] = [
+    ["intro", 0.14, 0.35],
+    ["buildup", 0.07, 0.6],
+    ["drop", 0.22, 1],
+    ["breakdown", 0.16, 0.4],
+    ["buildup", 0.07, 0.65],
+    ["drop", 0.22, 0.95],
+    ["outro", 0.12, 0.3],
+  ];
+  let at = 0;
+  return shape.map(([kind, share, energy]) => {
+    const start_sec = at;
+    at += share * length;
+    return { start_sec, end_sec: at, kind, energy };
+  });
+}
 
 /** Blocks and saved transitions kept in memory, by the library's rules. */
 export function mockBlocks(): BlockCommands {
   let blocks: Block[] = [];
   let transitions: SavedTransition[] = [];
   let plans: SetPlan[] = [];
+  const energy = new Map<TrackId, number>();
   let nextId = 1;
 
   const blockOf = (id: BlockId): Block => {
@@ -162,6 +187,14 @@ export function mockBlocks(): BlockCommands {
       };
       transitions = [saved, ...transitions];
       return structuredClone(saved);
+    },
+    listTrackEnergy: async () =>
+      [...energy].map(([track_id, level]) => ({ track_id, level })),
+    setTrackEnergy: async (ids, level) => {
+      for (const id of ids)
+        if (level === null) energy.delete(id);
+        else energy.set(id, level);
+      return null;
     },
     listSetPlans: async () => structuredClone(plans),
     createSetPlan: async (name, blockIds) => {

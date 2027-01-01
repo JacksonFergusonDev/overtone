@@ -62,6 +62,9 @@ function createBackend(): Mocked<Backend> {
     updateSetPlanNotes: vi.fn(blocks.updateSetPlanNotes),
     updateSetPlanBlocks: vi.fn(blocks.updateSetPlanBlocks),
     deleteSetPlan: vi.fn(blocks.deleteSetPlan),
+    listTrackEnergy: vi.fn(blocks.listTrackEnergy),
+    setTrackEnergy: vi.fn(blocks.setTrackEnergy),
+    trackSections: vi.fn(async () => []),
     discoverCollection: vi.fn().mockResolvedValue([]),
     collectionStats: vi.fn().mockResolvedValue({
       tracks: 11,

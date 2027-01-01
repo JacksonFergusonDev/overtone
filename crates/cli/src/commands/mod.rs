@@ -5,6 +5,7 @@ pub mod blocks;
 pub mod check;
 pub mod convert;
 pub mod duplicates;
+pub mod energy;
 pub mod export;
 pub mod health;
 pub mod history;

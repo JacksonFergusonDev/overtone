@@ -19,7 +19,7 @@ use overtone_audio::analysis::beats::analyze_beat_structure_with_search_dirs;
 use overtone_library::{Library, MapVersion, StoredMusicMap};
 use overtone_model::{
     BeatStructure, Instrument, InstrumentLane, MusicMap, SectionKind, TimeRange, TrackId,
-    TrackSection, activity_byte, activity_level, loudness_byte, loudness_lufs,
+    TrackSection, TrackSections, activity_byte, activity_level, loudness_byte, loudness_lufs,
 };
 
 use serde::Serialize;
@@ -473,6 +473,22 @@ pub fn load_any(
     }))
 }
 
+/// The sections of each of `tracks` that has a fresh stored map. Never
+/// analyzes a track.
+pub fn sections(library: &Library, tracks: &[TrackId]) -> Result<Vec<TrackSections>, CoreError> {
+    let mut found = Vec::new();
+    for &track_id in tracks {
+        let track = library.track(track_id)?;
+        if let Some(map) = load_any(library, track_id, track.audio_hash.as_deref())? {
+            found.push(TrackSections {
+                track_id,
+                sections: map.sections,
+            });
+        }
+    }
+    Ok(found)
+}
+
 /// `track`'s fresh stored map, if any.
 pub fn load(
     library: &Library,
@@ -890,6 +906,57 @@ mod tests {
         let stored = to_stored_with_version(&map, LOCAL_MAP_VERSION, "local", Some("h1"));
         assert_eq!(fresh_for(&stored, LOCAL_MAP_VERSION, Some("h1")), Some(map));
         assert_eq!(fresh(&stored, Some("h1")), None);
+    }
+
+    #[test]
+    fn sections_come_only_from_maps_of_the_audio_a_track_has_now() {
+        let mut lib = Library::open_in_memory().expect("open");
+        let ids = ["/m/mapped.flac", "/m/changed.flac", "/m/none.flac"].map(|path| {
+            lib.upsert_scanned(&overtone_library::ScannedTrack {
+                path: path.into(),
+                audio_hash: Some("h1".into()),
+                ..overtone_library::ScannedTrack::default()
+            })
+            .expect("seed")
+            .0
+        });
+        let drop = TrackSection {
+            start_sec: 30.0,
+            end_sec: 60.0,
+            kind: Drop,
+            energy: 1.0,
+        };
+        let map = MusicMap {
+            duration_sec: 120.0,
+            bpm: None,
+            beats: Vec::new(),
+            bars: Vec::new(),
+            sections: vec![drop.clone()],
+            segment_starts: Vec::new(),
+            phrase_starts: Vec::new(),
+            curve_start_sec: 0.0,
+            curve_interval_sec: 0.1,
+            instruments: Vec::new(),
+            loudness: Vec::new(),
+            integrated_lufs: None,
+        };
+        for (id, hash) in [(ids[0], "h1"), (ids[1], "old")] {
+            save_with_version(
+                &mut lib,
+                id,
+                LOCAL_MAP_VERSION,
+                Some((&map, "local")),
+                Some(hash),
+            )
+            .expect("save");
+        }
+        assert_eq!(
+            sections(&lib, &ids).expect("sections"),
+            [TrackSections {
+                track_id: ids[0],
+                sections: vec![drop],
+            }]
+        );
     }
 
     #[test]

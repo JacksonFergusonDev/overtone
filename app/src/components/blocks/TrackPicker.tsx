@@ -4,7 +4,9 @@ import { formatBpm, formatKey, plural, trackTitle } from "../../lib/format";
 import { rankDeckBCandidates } from "../../lib/quickDouble";
 import type { Block, Track } from "../../lib/types";
 import { addToBlock } from "../../store/blocks";
+import { useEnergy } from "../../store/energy";
 import { useLibrary } from "../../store/library";
+import { Score } from "./Score";
 
 /** How many rows are drawn at first, and added as you near the end. */
 const PAGE = 50;
@@ -94,6 +96,7 @@ function FoundList({
   onAdd: (track: Track) => void;
 }) {
   const [limit, setLimit] = useState(PAGE);
+  const levels = useEnergy((s) => s.levels);
   const onScroll = ({ currentTarget: list }: UIEvent<HTMLElement>) => {
     const left = list.scrollHeight - list.scrollTop - list.clientHeight;
     if (left < 300 && limit < found.length) setLimit(limit + PAGE);
@@ -109,20 +112,12 @@ function FoundList({
             onClick={() => onAdd(track)}
           >
             <Plus size={14} aria-hidden="true" />
-            <span
-              className={`qd-cand-score num ${
-                score === null || score < 50
-                  ? "dim"
-                  : score >= 75
-                    ? "ok"
-                    : "warn"
-              }`}
-              title="How well the tempo, key, and vocals match"
-            >
-              {score}
-            </span>
+            <Score score={score} />
             <span className="truncate">{trackTitle(track)}</span>
             <span className="truncate dim">{track.tags.artist ?? ""}</span>
+            <span className="num dim energy-level" title="Energy">
+              {levels.has(track.id) ? `E${levels.get(track.id)}` : ""}
+            </span>
             <span className="num">{formatBpm(track.key_bpm.bpm)}</span>
             <span className="num">{formatKey(track.key_bpm)}</span>
           </button>

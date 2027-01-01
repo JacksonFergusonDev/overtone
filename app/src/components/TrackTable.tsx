@@ -38,6 +38,7 @@ import {
   queueTracks,
 } from "../store/actions";
 import { openBlockMenu } from "../store/blocks";
+import { openEnergyMenu } from "../store/energy";
 import { openContextMenu, type ContextMenuItem } from "../store/contextMenu";
 import { useLibrary } from "../store/library";
 import {
@@ -534,10 +535,16 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
       }
 
       if (!isAndroid()) {
-        items.push({
-          label: "Add to Block…",
-          onSelect: () => openBlockMenu(targetIds, x, y),
-        });
+        items.push(
+          {
+            label: "Add to Block…",
+            onSelect: () => openBlockMenu(targetIds, x, y),
+          },
+          {
+            label: "Set Energy…",
+            onSelect: () => openEnergyMenu(targetIds, x, y),
+          },
+        );
       }
 
       if (isAndroid() && useUi.getState().selecting !== tableKey) {

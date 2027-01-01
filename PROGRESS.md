@@ -40,7 +40,7 @@ The maintainer handoff: where things stand, what's open, and what's next. Update
 
 ## Next
 
-Set planning: saved Quick Double transitions, [blocks, and planned sets made of blocks](docs/blocks.md) are implemented. Next are energy over time and suggestions for what can follow a block, then cue export and a cue sheet for the phone.
+Set planning: saved Quick Double transitions, [blocks, planned sets made of blocks, and their energy over time](docs/blocks.md) are implemented. Next are cue export and a cue sheet for the phone.
 
 The proposed [Import Collection plan](engineering/plans/collection-import.md) covers filesystem imports, nested vibe browsing and moves, and scoped Quick Double candidates. Nested vibe moves, branch counts, and Quick Double scopes are implemented. Folder preview, repeated-layout rules, and additive re-import are implemented. The preview includes genre aliases, typo suggestions, and matches between vibes and Serato crates or Rekordbox XML playlists. Next is testing imports on two or three pilot libraries before adding more review controls ([one measured so far](engineering/plans/collection-import-evaluation.md#results-so-far)), then linking Overtone vibes to DJ groups so edits can sync in place without another import. Filesystem reorganization is deferred until that workflow is complete.
 

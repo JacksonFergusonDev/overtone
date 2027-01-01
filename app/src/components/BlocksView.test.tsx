@@ -3,11 +3,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   selectBlock,
   addToBlock,
+  annotatePair,
   newBlock,
   openTransition,
   saveDouble,
   useBlocks,
 } from "../store/blocks";
+import { setEnergy } from "../store/energy";
 import { loadDoublePair, useQuickDouble } from "../store/quickDouble";
 import { addToSetPlan, newSetPlan } from "../store/setPlans";
 import { setView, useUi } from "../store/ui";
@@ -301,6 +303,76 @@ describe("BlocksView", () => {
     await user.click(screen.getByRole("menuitem", { name: "Add to Block…" }));
     await user.click(await screen.findByRole("menuitem", { name: "Block 1" }));
     await waitFor(() => expect(order()).toEqual([1, 2]));
+  });
+
+  it("rates a track's energy and draws it over time", async () => {
+    backend.trackSections.mockResolvedValue([
+      {
+        track_id: 1,
+        sections: [{ start_sec: 0, end_sec: 60, kind: "drop", energy: 1 }],
+      },
+    ]);
+    const { user } = await openWith(1, 2);
+    const chart = screen.getByRole("region", { name: "Energy over time" });
+    expect(chart).toHaveTextContent("2 tracks have no energy level");
+    expect(await within(chart).findByText("Drop")).toBeInTheDocument();
+    expect(chart).toHaveTextContent("1 track has no track map");
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Energy of Alpha" }),
+      "5",
+    );
+    expect(chart).toHaveTextContent("1 track has no energy level");
+    await waitFor(() =>
+      expect(backend.setTrackEnergy).toHaveBeenCalledWith([1], 5),
+    );
+  });
+
+  it("shows the saved energy level again when a change fails", async () => {
+    const { user } = await openWith(1);
+    backend.setTrackEnergy.mockRejectedValueOnce({
+      code: "database",
+      message: "disk full",
+    });
+    const select = screen.getByRole("combobox", { name: "Energy of Alpha" });
+    await user.selectOptions(select, "4");
+    expect(await screen.findByText(/disk full/)).toBeInTheDocument();
+    await waitFor(() => expect(select).toHaveValue(""));
+  });
+
+  it("sets energy from a track list, and undoes it", async () => {
+    const { user } = await openWith(1);
+    await act(() => setEnergy([2], 2).then(() => {}));
+    act(() => setView("library"));
+    await user.pointer({
+      keys: "[MouseRight]",
+      target: screen.getByRole("row", { name: /Bravo/ }),
+    });
+    await user.click(screen.getByRole("menuitem", { name: "Set Energy…" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Energy 4" }));
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+    await waitFor(async () =>
+      expect(await backend.listTrackEnergy()).toEqual([
+        { track_id: 2, level: 2 },
+      ]),
+    );
+  });
+
+  it("puts a block whose mix was practiced first among those that follow", async () => {
+    const { user } = await openWith(3);
+    await act(() => newBlock([2]));
+    await act(() => annotatePair(1, 2, undefined, { practiced: true }));
+    await act(() => newBlock([1]));
+    const list = screen.getByRole("region", { name: "Blocks that can follow" });
+    const names = within(list)
+      .getAllByRole("button")
+      .map((button) => button.getAttribute("aria-label"));
+    expect(names).toEqual(["Open Block 2", "Open Block 1"]);
+    await user.click(screen.getByRole("button", { name: "Open Block 2" }));
+    expect(order()).toEqual([3]);
+    expect(screen.getByRole("textbox", { name: "Block name" })).toHaveValue(
+      "Block 2",
+    );
   });
 
   it("deletes a block only once confirmed", async () => {

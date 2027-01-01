@@ -123,7 +123,7 @@
 }
 
 .block-track {
-  grid-template-columns: 20px minmax(0, 1fr) 52px 44px 48px auto;
+  grid-template-columns: 20px minmax(0, 1fr) 58px 52px 44px 48px auto;
   padding: 6px 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -178,7 +178,9 @@
 }
 
 .block-candidate {
-  grid-template-columns: 16px 22px minmax(0, 1.6fr) minmax(0, 1fr) 52px 44px;
+  grid-template-columns:
+    16px 22px minmax(0, 1.6fr) minmax(0, 1fr)
+    22px 52px 44px;
   width: 100%;
   padding: 6px 10px;
 }
@@ -194,10 +196,6 @@
   overflow-y: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-}
-
-.block-candidate.plan-candidate {
-  grid-template-columns: 16px minmax(0, 1fr) auto;
 }
 
 /* The two lists share the column, and each scrolls once it is full. */
@@ -223,17 +221,141 @@
 
 /* A block in a planned set has no tempo or key of its own. */
 .block-title.wide {
-  grid-column: span 3;
+  grid-column: span 4;
 }
 
 .plan-tracks {
   overflow-wrap: anywhere;
 }
 
+.energy-select {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.blocks-view .energy-select select {
+  min-width: 0;
+  width: 100%;
+  padding: 3px 4px;
+}
+
+/* Energy over time */
+.energy {
+  display: grid;
+  gap: 6px;
+}
+
+.energy p {
+  margin: 0;
+}
+
+.energy-facts,
+.energy-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+}
+
+/* One line tall with either the legend or what is under the pointer. */
+.energy-legend {
+  min-height: 1.5em;
+}
+
+.energy-legend i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 6px;
+  border-radius: 2px;
+}
+
+.energy-plot {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr);
+  column-gap: 6px;
+}
+
+.energy-scale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  text-align: right;
+}
+
+/* A line for each level. */
+.energy-slices {
+  position: relative;
+  height: 110px;
+  border-bottom: 1px solid var(--line-strong);
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--line) 0 1px,
+    transparent 1px 20%
+  );
+}
+
+.energy-part,
+.energy-slice {
+  position: absolute;
+  inset-block: 0;
+}
+
+.energy-part:not(:first-child) {
+  border-left: 1px solid var(--line-strong);
+}
+
+.energy-slice {
+  display: flex;
+  align-items: flex-end;
+}
+
+.energy-slice i {
+  flex: 1;
+  min-height: 2px;
+  margin-right: 1px;
+  border-radius: 2px 2px 0 0;
+  opacity: 0.85;
+}
+
+/* Its level is known, but not where it rises and falls. */
+.energy-slice i.unmapped {
+  border: 1px dashed var(--muted);
+  border-bottom: 0;
+  background: repeating-linear-gradient(
+    135deg,
+    var(--line-strong) 0 1px,
+    transparent 1px 6px
+  );
+}
+
+.energy-slice.unrated i {
+  opacity: 0.3;
+}
+
+.energy-slice:hover i {
+  filter: brightness(1.25);
+}
+
+.energy-names {
+  position: relative;
+  grid-column: 2;
+  height: 1.6em;
+  margin-top: 4px;
+}
+
+.energy-names span {
+  position: absolute;
+  padding-right: 6px;
+}
+
 /* Room for the titles comes first in a small window. */
 @container (max-width: 520px) {
   .block-track {
-    grid-template-columns: 14px minmax(0, 1fr) 28px 26px auto;
+    grid-template-columns: 14px minmax(0, 1fr) 50px 28px 26px auto;
     gap: 6px;
   }
 
@@ -241,16 +363,14 @@
     display: none;
   }
 
-  .blocks-view .block-track > .block-title.wide {
-    grid-column: span 3;
-  }
-
   .block-track-actions {
     gap: 0;
   }
 
   .block-candidate {
-    grid-template-columns: 16px 20px minmax(0, 1.6fr) minmax(0, 1fr) 28px 26px;
+    grid-template-columns:
+      16px 20px minmax(0, 1.6fr) minmax(0, 1fr)
+      18px 28px 26px;
   }
 }
 
