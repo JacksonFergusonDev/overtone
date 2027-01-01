@@ -11,7 +11,7 @@ use std::time::Duration;
 use overtone_audio::analysis::clip::mono_clip;
 use overtone_ffmpeg::Ffmpeg;
 pub use overtone_identify::IdentifyError;
-use overtone_identify::{CLIP_RATE, Clip, Pace, SongIdentifier, Wait};
+use overtone_identify::{CLIP_RATE, Clip, Pace, SongIdentifier, SongMatch, Wait};
 use overtone_library::Library;
 use overtone_model::now_millis;
 pub use overtone_model::{IdentifiedSong, IdentifyProvider};
@@ -21,9 +21,16 @@ use crate::CoreError;
 const SETTING_PROVIDER: &str = "identify.provider";
 
 /// Where to listen, in clip lengths from the playhead: what just played,
-/// then a little earlier, then what comes next. A spot can hold a blend of
-/// two songs, and another one often works.
-const SPOTS: [f64; 3] = [-1.0, -2.5, 0.5];
+/// then earlier, half a clip at a time. The last three are for the start of
+/// a recording, where the others fall on top of each other.
+const SPOTS: [f64; 7] = [-1.0, -1.5, -2.0, -2.5, -0.5, 0.0, 0.5];
+
+/// The most requests one lookup sends.
+const MAX_REQUESTS: usize = 4;
+
+/// How far two clips may disagree about where in the song they are. True
+/// matches agreed within 0.03 s (see the decision record).
+const AGREE_SEC: f64 = 0.25;
 
 /// Anything shorter has too few peaks to recognize.
 const MIN_CLIP_SEC: f64 = 3.0;
@@ -50,8 +57,25 @@ struct Clock<'a> {
     sleep: &'a dyn Fn(Duration),
 }
 
-/// Names the song playing at `position_sec` of `path`, with up to three
-/// requests. `None` when the service doesn't know it.
+/// Whether two clips, starting `apart_sec` apart in the recording, hear the
+/// same song and the song moved on by as much as the recording did.
+///
+/// Services answer an unknown song with their closest guess. A guess seldom
+/// comes back for the next clip, and when it does, it's from another place
+/// in the song.
+fn agree(first: &SongMatch, second: &SongMatch, apart_sec: f64) -> bool {
+    if first.recording != second.recording {
+        return false;
+    }
+    let (Some(from), Some(to)) = (first.song_sec, second.song_sec) else {
+        return true;
+    };
+    let speed = 1.0 + first.speed_percent.unwrap_or(0.0) / 100.0;
+    (to - from - apart_sec * speed).abs() <= AGREE_SEC
+}
+
+/// Names the song playing at `position_sec` of `path` once two clips agree
+/// on it, with up to four requests. `None` when no two do.
 pub fn identify_song(
     library: &Library,
     path: &Path,
@@ -89,12 +113,17 @@ fn identify_with(
     };
 
     let mut tried: Vec<f64> = Vec::new();
+    let mut heard: Vec<(f64, SongMatch)> = Vec::new();
     for spot in SPOTS {
+        // One more clip can't agree with anything when none has an answer.
+        if tried.len() == MAX_REQUESTS || (tried.len() == MAX_REQUESTS - 1 && heard.is_empty()) {
+            break;
+        }
         let start = (position + spot * seconds).max(0.0);
         // Near the start of a recording, spots fall on top of each other.
         if tried
             .iter()
-            .any(|other| (other - start).abs() < seconds / 2.0)
+            .any(|other| (other - start).abs() < seconds / 4.0)
         {
             continue;
         }
@@ -112,8 +141,6 @@ fn identify_with(
         match claim {
             Ok(wait) if !wait.is_zero() => (clock.sleep)(wait),
             Ok(_) => {}
-            // The first spots already gave an answer: no match.
-            Err(Wait::Limit(_)) if !tried.is_empty() => break,
             Err(wait) => return Err(IdentifyError::Wait { provider, wait }.into()),
         }
         tried.push(start);
@@ -133,17 +160,22 @@ fn identify_with(
         }
         let found = result?;
         library.update_setting(&pace_key, Pace::answered)?;
-        if let Some(song) = found {
+        let Some(song) = found else { continue };
+        if let Some((first_start, first)) = heard
+            .iter()
+            .find(|(other, first)| agree(first, &song, start - other))
+        {
             return Ok(Some(IdentifiedSong {
                 provider,
-                title: song.title,
-                artist: song.artist,
-                isrc: song.isrc,
-                url: song.url,
-                speed_percent: song.speed_percent,
-                heard_at_sec: start,
+                title: first.title.clone(),
+                artist: first.artist.clone(),
+                isrc: first.isrc.clone(),
+                url: first.url.clone(),
+                speed_percent: first.speed_percent,
+                heard_at_sec: *first_start,
             }));
         }
+        heard.push((start, song));
     }
     Ok(None)
 }
@@ -152,7 +184,7 @@ fn identify_with(
 mod tests {
     use std::cell::{Cell, RefCell};
 
-    use overtone_identify::{Limits, SongMatch};
+    use overtone_identify::Limits;
 
     use super::*;
 
@@ -244,15 +276,29 @@ mod tests {
         }
     }
 
+    /// "Roots" from `song_sec` on, played 3% faster.
     #[allow(clippy::unnecessary_wraps, reason = "the other answers are errors")]
-    fn song() -> Answer {
+    fn roots(song_sec: f64) -> Answer {
         Ok(Some(SongMatch {
+            recording: "1".into(),
+            song_sec: Some(song_sec),
             title: "Roots".into(),
             artist: "Myselor".into(),
             isrc: None,
             url: None,
             speed_percent: Some(3.0),
         }))
+    }
+
+    /// Another song, as a chance match gives.
+    fn guess(recording: &str) -> Answer {
+        roots(20.0).map(|song| {
+            song.map(|song| SongMatch {
+                recording: recording.into(),
+                title: format!("Guess {recording}"),
+                ..song
+            })
+        })
     }
 
     fn refusal(status: u16) -> Answer {
@@ -280,13 +326,60 @@ mod tests {
     }
 
     #[test]
-    fn stops_at_the_first_match() {
+    fn names_a_song_two_clips_agree_on() {
         let scene = Scene::new();
-        let service = Fake::new([Ok(None), song()]);
+        // 6 s earlier in the set is 6.18 s earlier in the song at +3%.
+        let service = Fake::new([roots(60.0), roots(53.82)]);
         let found = scene.identify(&service, 100.0).expect("ok").expect("song");
-        assert_eq!((found.title.as_str(), found.heard_at_sec), ("Roots", 70.0));
-        assert_eq!(*scene.heard.borrow(), [88.0, 70.0]);
+        assert_eq!((found.title.as_str(), found.heard_at_sec), ("Roots", 88.0));
+        assert_eq!(*scene.heard.borrow(), [88.0, 82.0]);
         assert_eq!(*scene.slept.borrow(), [3_000]);
+    }
+
+    #[test]
+    fn a_guess_or_a_miss_in_between_does_not_hide_the_song() {
+        for other in [guess("2"), Ok(None)] {
+            let scene = Scene::new();
+            let service = Fake::new([roots(60.0), other, roots(47.64)]);
+            let found = scene.identify(&service, 100.0).expect("ok").expect("song");
+            assert_eq!(found.title, "Roots");
+            assert_eq!(service.requests.get(), 3);
+        }
+    }
+
+    #[test]
+    fn guesses_are_not_shown() {
+        // Different songs, and the same song from a place that doesn't move.
+        for answers in [
+            [guess("2"), guess("3"), guess("4"), guess("5")],
+            [roots(-2.2), roots(-1.5), roots(-0.7), Ok(None)],
+            [guess("2"), Ok(None), Ok(None), Ok(None)],
+        ] {
+            let scene = Scene::new();
+            let service = Fake::new(answers);
+            assert_eq!(scene.identify(&service, 100.0).expect("ok"), None);
+            assert_eq!(service.requests.get(), 4);
+        }
+    }
+
+    #[test]
+    fn a_service_without_song_positions_needs_the_same_song_twice() {
+        let without = |answer: Answer| {
+            answer.map(|song| {
+                song.map(|song| SongMatch {
+                    song_sec: None,
+                    ..song
+                })
+            })
+        };
+        let scene = Scene::new();
+        let service = Fake::new([
+            without(guess("2")),
+            without(roots(0.0)),
+            without(roots(0.0)),
+        ]);
+        let found = scene.identify(&service, 100.0).expect("ok").expect("song");
+        assert_eq!((found.title.as_str(), found.heard_at_sec), ("Roots", 82.0));
     }
 
     #[test]
@@ -294,23 +387,23 @@ mod tests {
         let scene = Scene::new();
         let service = Fake::new([]);
         assert_eq!(scene.identify(&service, 100.0).expect("ok"), None);
-        assert_eq!(*scene.heard.borrow(), [88.0, 70.0, 106.0]);
+        assert_eq!(*scene.heard.borrow(), [88.0, 82.0, 76.0]);
         assert_eq!(*scene.slept.borrow(), [3_000, 3_000]);
     }
 
     #[test]
-    fn overlapping_spots_near_the_start_are_asked_once() {
+    fn the_start_of_a_recording_uses_what_comes_next() {
         let scene = Scene::new();
         let service = Fake::new([]);
         assert_eq!(scene.identify(&service, 4.0).expect("ok"), None);
-        assert_eq!(*scene.heard.borrow(), [0.0, 10.0]);
+        assert_eq!(*scene.heard.borrow(), [0.0, 4.0, 10.0]);
     }
 
     #[test]
     fn silence_sends_nothing() {
         let mut scene = Scene::new();
         scene.loudness = 0;
-        let service = Fake::new([song()]);
+        let service = Fake::new([roots(60.0)]);
         assert_eq!(scene.identify(&service, 100.0).expect("ok"), None);
         assert_eq!(service.requests.get(), 0);
     }
@@ -318,7 +411,7 @@ mod tests {
     #[test]
     fn a_refusal_stops_this_lookup_and_the_next() {
         let scene = Scene::new();
-        let service = Fake::new([refusal(429), song(), song()]);
+        let service = Fake::new([refusal(429), roots(60.0), roots(53.82)]);
         for _ in 0..2 {
             let err = scene.identify(&service, 100.0).expect_err("paused");
             assert!(
@@ -345,10 +438,8 @@ mod tests {
         let mut service = Fake::new([]);
         service.per_hour = 4;
         assert_eq!(scene.identify(&service, 100.0).expect("ok"), None);
-        // One request is left, so this lookup ends early but has an answer.
-        assert_eq!(scene.identify(&service, 200.0).expect("ok"), None);
-        assert_eq!(service.requests.get(), 4);
-        let err = scene.identify(&service, 300.0).expect_err("limit");
+        // One request is left, which is too few for an answer.
+        let err = scene.identify(&service, 200.0).expect_err("limit");
         assert!(matches!(
             err,
             CoreError::Identify(IdentifyError::Wait {
@@ -366,7 +457,7 @@ mod tests {
             provider: IdentifyProvider::Shazam,
             message: "offline".into(),
         });
-        let service = Fake::new([offline, song()]);
+        let service = Fake::new([offline, roots(60.0), roots(53.82)]);
         let err = scene.identify(&service, 100.0).expect_err("offline");
         assert_eq!(err.code(), overtone_model::ErrorCode::Identify);
         assert_eq!(service.requests.get(), 1);

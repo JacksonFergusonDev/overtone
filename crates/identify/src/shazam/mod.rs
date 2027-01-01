@@ -37,6 +37,8 @@ struct Response {
 
 #[derive(Deserialize)]
 struct MatchInfo {
+    id: Option<String>,
+    offset: Option<f64>,
     timeskew: Option<f64>,
 }
 
@@ -114,8 +116,12 @@ impl<P: Post> SongIdentifier for Shazam<P> {
                 provider: PROVIDER,
                 message: err.to_string(),
             })?;
-        let speed = response.matches.first().and_then(|found| found.timeskew);
+        let found = response.matches.into_iter().next();
+        let (id, offset, speed) =
+            found.map_or((None, None, None), |m| (m.id, m.offset, m.timeskew));
         Ok(response.track.map(|track| SongMatch {
+            recording: id.unwrap_or_else(|| format!("{} - {}", track.subtitle, track.title)),
+            song_sec: offset,
             title: track.title,
             artist: track.subtitle,
             isrc: track.isrc,
@@ -182,6 +188,8 @@ mod tests {
         assert_eq!(
             found,
             Some(SongMatch {
+                recording: "1".into(),
+                song_sec: Some(115.4),
                 title: "Roots".into(),
                 artist: "Myselor".into(),
                 isrc: Some("GB8KE2610934".into()),

@@ -101,7 +101,10 @@ export async function identifySong(
     }
     const miss = useIdentify.getState().misses.get(path);
     if (miss !== undefined && Math.abs(miss - position) < SAME_MOMENT) {
-      report(path, "No match here. Try another moment of the song.");
+      report(
+        path,
+        "No match here. Try another moment. Unreleased songs can't be identified.",
+      );
       return;
     }
 
@@ -110,7 +113,10 @@ export async function identifySong(
       useIdentify.setState((state) => ({
         misses: new Map(state.misses).set(path, position),
       }));
-      report(path, "No match. Try another moment of the song.");
+      report(
+        path,
+        "No match. Try another moment. Unreleased songs can't be identified.",
+      );
       return;
     }
     const { identified } = notesFor(path);

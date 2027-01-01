@@ -12,17 +12,17 @@ Embedded Opus, MP3, and M4A chapters appear on the waveform and under **Tracklis
 
 ## Identify a song
 
-Choose **Identify song** when you hear something you want to know the name of. Overtone listens to the last 12 seconds, and if that gives no match, to a moment a little earlier and one a little later. Songs it finds are listed under **Identified songs** with the time, how much faster or slower the DJ plays them, and links to look them up. They stay on that device until you remove them.
+Choose **Identify song** when you hear something you want to know the name of. Overtone listens to up to four 12-second clips from the last half minute, and names a song only when two of them agree. This takes about 5 to 15 seconds. Songs it finds are listed under **Identified songs** with the time, how much faster or slower the DJ plays them, and links to look them up. They stay on that device until you remove them.
 
 Identification is off until you turn it on, either the first time you choose **Identify song** or under **Settings > Song identification**. It uses Shazam and needs an internet connection. Overtone sends an audio fingerprint, which is a list of the loudest frequencies, and never the audio, file names, or your location. Shazam doesn't officially offer this to other apps, so it can stop working at any time.
 
-Check each result by ear:
+Results aren't always right, so check each one by ear:
 
 - Remixes, bootlegs, and edits often come back as the original or as another version.
 - During a blend, you can get either song. Try again once one of them plays alone.
-- Unreleased songs give no match until they come out, so an old "ID" can be worth trying again.
+- Unreleased songs can't be identified until they come out, so an old "ID" can be worth trying again.
 
-Overtone spaces its requests and limits them to 60 an hour and 200 a day. One lookup uses up to three. If Shazam asks Overtone to slow down, lookups pause, and the message says when to try again.
+Overtone spaces its requests and limits them to 60 an hour and 200 a day. One lookup uses two to four. If Shazam asks Overtone to slow down, lookups pause, and the message says when to try again.
 
 From the terminal, turn it on with `overtone-cli identify on`, then name the song at a moment of any recording:
 

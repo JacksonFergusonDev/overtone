@@ -10,7 +10,7 @@ use crate::output::Output;
 #[derive(Debug, Subcommand)]
 pub enum IdentifyCommand {
     /// Name the song playing at a moment of a recording. Sends an audio
-    /// fingerprint of a few seconds around it, up to three times.
+    /// fingerprint of a few seconds around it, up to four times.
     Song {
         file: PathBuf,
         /// The moment: seconds, M:SS, or H:MM:SS.
@@ -54,9 +54,9 @@ pub fn run(library: &Library, command: &IdentifyCommand, out: &Output) -> Result
                     if let Some(url) = &song.url {
                         println!("{url}");
                     }
-                    println!("Check it by ear: remixes often come back as the original.");
+                    println!("This isn't always right, so check it by ear. Remixes often come back as the original.");
                 }
-                None => println!("No match. Try another moment of the song."),
+                None => println!("No match. Try another moment. Unreleased songs can't be identified."),
             });
             Ok(())
         }

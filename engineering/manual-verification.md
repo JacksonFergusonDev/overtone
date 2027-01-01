@@ -66,7 +66,7 @@ The maintainer verified these checks in [PR #194](https://github.com/JacksonFerg
 
 - [x] Compare three unlabeled "ID" chapters of the Pirapus set in `local/dj-sets/` with the songs Shazam named: "Get Low (Drop Top)" at 10:00, Andromedik "Contact" at 22:09, and "Renegade (Every Day)" at 30:26. The maintainer confirmed all three by ear on January 1, 2027.
 - [ ] In the desktop app, play a set from a scratch Sets folder and choose **Identify song** without turning it on first. Check the explanation, cancel, and confirm that nothing was looked up. Turn it on, identify a few songs while the set keeps playing, and check the names, times, and links.
-- [ ] Identify a song during a blend, in a house or UKG set, and in a bootleg. Note wrong names, because the pilot covered only two bass music sets.
+- [ ] Identify a song during a blend, in a house or UKG set, and in a bootleg. Note wrong names and songs that should have been found.
 - [ ] Go offline and identify a song: the message says Shazam can't be reached, and the next lookup works once you're back online.
 - [ ] On Android, identify a song in a playing set and check that its links open.
 

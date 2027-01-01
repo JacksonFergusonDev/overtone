@@ -52,6 +52,11 @@ impl Clip {
 /// What a service says is playing in a clip.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SongMatch {
+    /// The service's ID for the matched recording.
+    pub recording: String,
+    /// Where in the song the clip starts, in seconds. `None` when the
+    /// service doesn't say.
+    pub song_sec: Option<f64>,
     pub title: String,
     pub artist: String,
     pub isrc: Option<String>,

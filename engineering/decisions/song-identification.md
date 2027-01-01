@@ -35,12 +35,26 @@ A service that needs a key reads it like the lookup credentials in `overtone_cor
 Providers never wait or retry. `overtone_core::identify` asks `Pace` before each request and stores its state in the library, so the limits hold across restarts and between the app and the CLI.
 
 - At least 3 s between requests, 60 an hour, and 200 a day. The pilot sent 150 requests 3 s apart without a refusal, so normal use stays well under a rate known to work. The real limit is unknown.
-- One lookup is at most three requests: the last 12 s, 12 s from a little earlier, and 12 s from a little later. It stops at the first match. In the pilot, other spots recovered 8 of 15 misses.
+- One lookup is two to four requests, and three when nothing matches (see [Confirming a match](#confirming-a-match)).
 - The app runs one lookup at a time. It answers from its own list when a song was already found within 6 s, and doesn't ask again about a moment that gave no match until the playhead moves or the app restarts.
 - Silence is never sent.
 - Any error status pauses lookups for as long as `Retry-After` asks (1 minute to 7 days). Without one, the pause is 5 minutes for 429 and most others, 1 hour for 401, 403, and 451, and 1 minute for a server error, and it grows fourfold with each refusal in a row, up to a day. The DJ sees when to try again. A lost connection doesn't pause anything.
 
 These limits exist so that Overtone is a light client, not so that it goes unnoticed. Don't add rotating User-Agents, made-up device details, or anything else meant to get around a block. If Shazam refuses Overtone, switch services.
+
+## Confirming a match
+
+Shazam gives no confidence score, and it answers a song it doesn't know with its closest guess. The first version showed the first answer, and on some sets most of those were unrelated songs. So a song is named only when two clips agree: the same recording, and a position in the song that moved on by as much as the recording did, allowing for the playing speed.
+
+A lookup listens to 12 s clips that end at the playhead and 6, 12, and 18 s earlier, and stops as soon as any two agree within 0.25 s. Measured on January 1, 2027:
+
+- **Four sets where the first version was tried** (27 moments, clips at 0, 6, and 12 s back): 24 moments had at least one answer, and 17 had two that agreed. The dropped ones include a Goa trance track and a hard techno track in a UKG set. One named three times always came from the same spot in the song.
+- **The pilot sets** (40 chapters, a second clip 6 s away): 15 of 16 sampled matches that the tracklist supports were kept. Of 24 that it doesn't support, 17 were kept, including two of the songs the maintainer confirmed by ear. The others may be right too, because tracklists miss songs.
+- Agreeing clips were within 0.03 s of each other. The closest disagreement about the same song was 1.4 s off.
+
+The cost is a few right answers: a loop-based song can match at different repeats, and then no two clips agree. Two clips share half their audio, so a song that samples another can still come back as that other song, and so can a DJ mix that contains it.
+
+`SongMatch::song_sec` carries the position. For a service that doesn't give one, the same recording twice is enough.
 
 ## What is sent
 

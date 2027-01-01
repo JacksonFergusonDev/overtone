@@ -29,8 +29,8 @@ export function IdentifiedSongs({
     <section className="sets-section" aria-labelledby="set-identified">
       <h3 id="set-identified">Identified songs</h3>
       <p className="dim small">
-        Check these by ear. Remixes and bootlegs often come back as the original
-        or another version.
+        These aren't always right, so check them by ear. Remixes and bootlegs
+        often come back as the original. Unreleased songs can't be identified.
       </p>
       <ul className="sets-chapters">
         {songs.map((song) => {
@@ -118,6 +118,9 @@ export function IdentifyCard() {
         Sends an audio fingerprint of a few seconds, never the audio, file
         names, or your location. Shazam doesn't officially offer this to other
         apps, so it can stop working at any time.
+      </p>
+      <p className="dim small">
+        Results aren't always right, and unreleased songs can't be identified.
       </p>
     </section>
   );
