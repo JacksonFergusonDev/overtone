@@ -115,12 +115,17 @@ export function ensureMusicMap(trackId: TrackId): Promise<void> {
     .then((found) => {
       const prevSource = useMusicMaps.getState().sources.get(trackId);
       const map = storeMap(trackId, found);
-      // A first analysis or upgrade also stored the track's summary for the library.
-      if (
-        map &&
-        (!useLibrary.getState().music.has(trackId) ||
-          (found !== null && prevSource !== found.source))
-      ) {
+      // Reload library summaries when a track gains, loses, or upgrades its
+      // map, without reloading on normal cache hits for already-mapped tracks.
+      const prevSummary = useLibrary.getState().music.get(trackId);
+      const summaryChanged =
+        map === null
+          ? prevSummary !== undefined
+          : prevSummary === undefined ||
+            prevSummary.sections !== map.sections.length ||
+            prevSummary.bpm !== map.bpm ||
+            (prevSource !== undefined && prevSource !== found?.source);
+      if (summaryChanged) {
         void loadMusicSummaries();
       }
     })

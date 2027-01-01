@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MusicMap } from "../lib/types";
 import { backend } from "../test/backendMock";
 import { useApple } from "./apple";
+import { useLibrary } from "./library";
 import {
   ensureMusicMap,
   refreshChangedMusicMaps,
@@ -31,6 +32,7 @@ function map(bpm: number): MusicMap {
 afterEach(() => {
   resetMusicMaps();
   useApple.setState({ features: null });
+  useLibrary.setState({ music: new Map() });
   vi.clearAllMocks();
 });
 
@@ -132,5 +134,57 @@ describe("Music Understanding reanalysis on play", () => {
     await ensureMusicMap(3);
     expect(useMusicMaps.getState().maps.get(3)?.bpm).toBe(128);
     expect(useMusicMaps.getState().sources.get(3)).toBe("music_understanding");
+  });
+
+  it("skips reloading summaries on a normal cache hit and reloads when an Overtone map is cleared", async () => {
+    useApple.setState({
+      features: {
+        music_understanding: { state: "ready", message: null },
+        foundation_models: { state: "unsupported", message: null },
+      },
+    });
+    useLibrary.setState({
+      music: new Map([
+        [
+          1,
+          {
+            bpm: 174,
+            sections: 0,
+            vocal_free_intro_bars: 0,
+            vocal_free_outro_bars: 0,
+            drumless_intro_bars: 0,
+            drumless_outro_bars: 0,
+            instrumental: false,
+            variable_tempo: false,
+          },
+        ],
+        [
+          2,
+          {
+            bpm: 87,
+            sections: 0,
+            vocal_free_intro_bars: 0,
+            vocal_free_outro_bars: 0,
+            drumless_intro_bars: 0,
+            drumless_outro_bars: 0,
+            instrumental: false,
+            variable_tempo: false,
+          },
+        ],
+      ]),
+    });
+
+    // Track 1 already has a matching summary in useLibrary.music: no summary reload.
+    backend.trackMusicMap.mockResolvedValueOnce({
+      source: "music_understanding",
+      map: map(174),
+    });
+    await ensureMusicMap(1);
+    expect(backend.musicSummaries).not.toHaveBeenCalled();
+
+    // Track 2 had a local summary, and Music Understanding replaced it with null: reload summaries.
+    backend.trackMusicMap.mockResolvedValueOnce(null);
+    await ensureMusicMap(2);
+    expect(backend.musicSummaries).toHaveBeenCalledOnce();
   });
 });

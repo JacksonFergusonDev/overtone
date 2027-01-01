@@ -176,7 +176,15 @@ export function PlayerBar() {
   // Understanding when ready).
   useEffect(() => {
     if (currentId !== null && mapsReady) void ensureMusicMap(currentId);
-  }, [currentId, mapsReady, appleReady, playing]);
+  }, [currentId, mapsReady, appleReady]);
+
+  // Starting playback also retries tracks whose earlier analysis failed
+  // transiently, without re-triggering on pause.
+  useEffect(() => {
+    if (playing && currentId !== null && mapsReady) {
+      void ensureMusicMap(currentId);
+    }
+  }, [playing, currentId, mapsReady]);
 
   const play = (
     <button

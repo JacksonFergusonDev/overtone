@@ -238,13 +238,29 @@ pub async fn analyze_track_beats<R: Runtime>(
             track_id,
             path,
         )?;
-        let map = super::apple::music_map_for(&app.state::<AppState>(), track_id, &|_| {})?;
+        let state = app.state::<AppState>();
+        let map = super::apple::music_map_for(&state, track_id, &|_| {})?;
+        // Only fuse Beat This! with an Apple Music Understanding map. If Music
+        // Understanding failed and `music_map_for` fell back to a local map,
+        // avoid fusing Beat This! with its own grid and only apply its sections.
+        let apple_map = state
+            .with_library(|library| music_map::load(library, track_id, beat_hash.as_deref()))?;
         // The cache holds Beat This! alone, so the fused grid is rebuilt from the
         // two each time and a cached grid never mixes the sources.
-        let resolved =
-            beat_fusion::load_or_analyze_beats(&dirs, &path, beat_hash.as_deref(), map.as_ref())
-                .map_err(CommandError::internal)?;
-        Ok::<_, CommandError>(resolved.fusion)
+        let resolved = beat_fusion::load_or_analyze_beats(
+            &dirs,
+            &path,
+            beat_hash.as_deref(),
+            apple_map.as_ref(),
+        )
+        .map_err(CommandError::internal)?;
+        let mut fusion = resolved.fusion;
+        if apple_map.is_none()
+            && let Some(local_map) = map.as_ref()
+        {
+            music_map::apply_structure(&mut fusion.structure, local_map);
+        }
+        Ok::<_, CommandError>(fusion)
     })
     .await
     .map_err(|err| join_error(&err))??;

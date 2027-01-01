@@ -201,16 +201,22 @@ fn prepare_sync_with_gen(
         });
     }
 
+    let check_gen = || -> Result<(), CommandError> {
+        if let Some(expected) = expected_gen
+            && state.double_prepare_gen() != expected
+        {
+            return Err(CommandError {
+                code: ErrorCode::Superseded,
+                message: "Superseded by a newer playback request.".into(),
+            });
+        }
+        Ok(())
+    };
+
     let input_a = resolve_deck_input(state, request.track_a)?;
-    if let Some(expected) = expected_gen
-        && state.double_prepare_gen() != expected
-    {
-        return Err(CommandError {
-            code: ErrorCode::Superseded,
-            message: "Superseded by a newer playback request.".into(),
-        });
-    }
+    check_gen()?;
     let input_b = resolve_deck_input(state, request.track_b)?;
+    check_gen()?;
 
     let cached_win = state
         .double_cache()
@@ -221,14 +227,7 @@ fn prepare_sync_with_gen(
     let (plan, session, next_win_a) =
         quick_double::build_double_session(&input_a, &input_b, request, cached_win.as_ref())?;
 
-    if let Some(expected) = expected_gen
-        && state.double_prepare_gen() != expected
-    {
-        return Err(CommandError {
-            code: ErrorCode::Superseded,
-            message: "Superseded by a newer playback request.".into(),
-        });
-    }
+    check_gen()?;
 
     if let Ok(mut cache) = state.double_cache().lock() {
         cache.input_a = Some(input_a);
