@@ -10,10 +10,10 @@ use super::ScanFailure;
 /// How often, in files found, the walk reports progress.
 const PROGRESS_EVERY: usize = 256;
 
-/// Folder and file names the walk never enters or reports, beyond anything
-/// starting with a dot (hidden files, AppleDouble `._*` files, `.Trashes`,
-/// `.Spotlight-V100`, `.fseventsd`). These are Windows equivalents found on
-/// FAT and exFAT drives.
+/// Folder and file names that library scans and standalone checks never enter
+/// or report, beyond anything starting with a dot (hidden files, AppleDouble
+/// `._*` files, `.Trashes`, `.Spotlight-V100`, `.fseventsd`). These are Windows
+/// equivalents found on FAT and exFAT drives.
 const SKIPPED_NAMES: &[&str] = &["$RECYCLE.BIN", "System Volume Information"];
 
 /// An audio file found on disk, with the facts that decide whether it
@@ -104,7 +104,8 @@ pub(super) fn walk_root_with_folders(
     Some(walk)
 }
 
-fn is_skipped(entry: &DirEntry) -> bool {
+/// Whether a folder walk leaves `entry` out.
+pub(crate) fn is_skipped(entry: &DirEntry) -> bool {
     let name = entry.file_name().to_string_lossy();
     name.starts_with('.') || SKIPPED_NAMES.contains(&name.as_ref())
 }
@@ -135,7 +136,8 @@ fn record_entry(entry: &DirEntry, walk: &mut RootWalk) {
     }
 }
 
-fn has_audio_extension(path: &Path) -> bool {
+/// Whether `path` is named like an audio file, in any letter case.
+pub(crate) fn has_audio_extension(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(is_audio_extension)

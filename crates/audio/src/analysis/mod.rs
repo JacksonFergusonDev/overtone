@@ -43,7 +43,7 @@ use std::path::Path;
 use overtone_ffmpeg::Ffmpeg;
 use overtone_model::{
     ForensicFrameGrid, ForensicOpusEdge, ForensicWall, LoudnessReport, MusicalKey, QualityReport,
-    QualityVerdict, ReviewStatus, TrackForensics, UnixMillis, WallShape,
+    QualityVerdict, ReviewStatus, TrackForensics, WallShape, now_millis,
 };
 
 use source::Source;
@@ -766,11 +766,4 @@ fn check_full_length(path: &Path, info: &StreamInfo, frames: u64) -> Result<(), 
         });
     }
     Ok(())
-}
-
-fn now_millis() -> UnixMillis {
-    let since_epoch = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    i64::try_from(since_epoch.as_millis()).unwrap_or(i64::MAX)
 }

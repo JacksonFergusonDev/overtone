@@ -31,7 +31,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::CoreError;
-pub(crate) use walk::FoundFile;
+#[cfg(feature = "desktop-workflows")]
+pub(crate) use walk::is_skipped;
+pub(crate) use walk::{FoundFile, has_audio_extension};
 use walk::{RootWalk, is_at_or_under};
 
 /// Files read and hashed between database saves. Large enough that the
@@ -315,17 +317,11 @@ pub(crate) fn walk_collection(
     })
 }
 
-fn audio_path(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(overtone_model::is_audio_extension)
-}
-
 #[cfg(feature = "desktop-workflows")]
 pub(crate) fn inspect_audio_file(path: &Path) -> Result<FoundFile, ScanFailure> {
     let canonical =
         std::fs::canonicalize(path).map_err(|err| ScanFailure::new(path, &err.to_string()))?;
-    if !audio_path(&canonical) {
+    if !has_audio_extension(&canonical) {
         return Err(ScanFailure::new(path, "unsupported audio file type"));
     }
     inspect_canonical_audio(&canonical)
@@ -396,7 +392,7 @@ pub fn import_paths(library: &mut Library, paths: &[PathBuf]) -> Result<ScanRepo
                 }
             }
         } else if canonical.is_file() {
-            if !audio_path(&canonical) {
+            if !has_audio_extension(&canonical) {
                 continue;
             }
             match inspect_canonical_audio(&canonical) {

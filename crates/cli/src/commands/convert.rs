@@ -1,11 +1,11 @@
 use clap::Args;
-use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
+use indicatif::ProgressBar;
 use overtone_core::CoreError;
 use overtone_core::convert::{self, ConvertOptions};
 use overtone_core::library::{Library, LibraryError};
 use overtone_core::model::{ConversionStatus, TrackId};
 
-use super::{find_vibe, parse_vibe, resolve_track};
+use super::{find_vibe, parse_vibe, resolve_tracks};
 use crate::output::Output;
 
 #[derive(Debug, Args)]
@@ -33,11 +33,7 @@ pub struct ConvertArgs {
 }
 
 fn selected(library: &Library, args: &ConvertArgs) -> Result<Vec<TrackId>, CoreError> {
-    let mut ids: Vec<TrackId> = args
-        .tracks
-        .iter()
-        .map(|t| resolve_track(library, t).map(|t| t.id))
-        .collect::<Result<_, _>>()?;
+    let mut ids = resolve_tracks(library, &args.tracks)?;
     if args.all || args.vibe.is_some() {
         let vibe = args
             .vibe
@@ -93,15 +89,11 @@ pub fn run(library: &Library, args: &ConvertArgs, out: &Output) -> Result<(), Co
         return Ok(());
     }
 
-    let bar = if out.is_json() || !args.write {
-        ProgressBar::hidden()
+    let bar = if args.write {
+        out.progress("Converting", Some(ids.len() as u64))
     } else {
-        ProgressBar::with_draw_target(Some(ids.len() as u64), ProgressDrawTarget::stderr())
+        ProgressBar::hidden()
     };
-    bar.set_style(
-        ProgressStyle::with_template("Converting {wide_bar} {pos}/{len} {eta}")
-            .expect("valid template"),
-    );
     let report = convert::convert_tracks(
         library,
         &ids,

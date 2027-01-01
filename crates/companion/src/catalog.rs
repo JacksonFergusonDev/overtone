@@ -7,7 +7,7 @@ use std::path::Path;
 use overtone_library::{CompanionTrack, Library, LibraryError, ScannedTrack};
 use overtone_model::{
     DeviceId, EmbeddedKeyBpm, FieldSource, HostId, MetadataField, RemoteTrackId, RemoteVibeId,
-    TrackId, UnixMillis, VibeId, VibePath,
+    TrackId, UnixMillis, VibeId, VibePath, now_millis,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -17,7 +17,6 @@ use crate::protocol::{
     CatalogFieldOverride, CatalogResponse, CatalogTrack, CatalogVibe, CompanionOp, OpsBatchRequest,
     OpsBatchResponse, PROTOCOL_VERSION, SkippedOp,
 };
-use crate::token::now_millis;
 
 /// Summary returned after importing a desktop catalog snapshot into mobile.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]

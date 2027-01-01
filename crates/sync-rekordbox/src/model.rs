@@ -76,17 +76,7 @@ pub fn kind_for(format: AudioFormat) -> Option<&'static str> {
 
 /// `yyyy-mm-dd` (UTC) for seconds since the Unix epoch.
 pub fn date_from_unix_secs(secs: i64) -> String {
-    // Days-to-civil conversion from Howard Hinnant's date algorithms.
-    let z = secs.div_euclid(86_400) + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}")
+    overtone_fs::utc_date(secs.div_euclid(86_400))
 }
 
 #[cfg(test)]

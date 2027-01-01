@@ -2,14 +2,13 @@ use std::path::PathBuf;
 
 use clap::builder::PossibleValuesParser;
 use clap::{Args, ValueEnum};
-use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use overtone_core::CoreError;
 use overtone_core::export::{self, ExportFormat, ExportOptions, ExportSettings};
 use overtone_core::library::{Library, LibraryError};
 use overtone_core::model::TrackId;
 use overtone_core::players::{self, Player, PlayerAction, PlayerExportPlan};
 
-use super::{find_vibe, parse_vibe, resolve_track};
+use super::{find_vibe, parse_vibe, resolve_tracks};
 use crate::output::Output;
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -60,11 +59,7 @@ pub struct ExportArgs {
 }
 
 pub fn run(library: &Library, args: &ExportArgs, out: &Output) -> Result<(), CoreError> {
-    let mut ids: Vec<TrackId> = args
-        .tracks
-        .iter()
-        .map(|t| resolve_track(library, t).map(|t| t.id))
-        .collect::<Result<_, _>>()?;
+    let mut ids = resolve_tracks(library, &args.tracks)?;
     if let Some(vibe) = &args.vibe {
         let vibe = find_vibe(library, &parse_vibe(vibe)?)?;
         for track in library.tracks()? {
@@ -111,15 +106,7 @@ pub fn run(library: &Library, args: &ExportArgs, out: &Output) -> Result<(), Cor
         settings.bit_depth = bits.parse().ok();
     }
 
-    let bar = if out.is_json() {
-        ProgressBar::hidden()
-    } else {
-        ProgressBar::with_draw_target(Some(ids.len() as u64), ProgressDrawTarget::stderr())
-    };
-    bar.set_style(
-        ProgressStyle::with_template("Exporting {wide_bar} {pos}/{len} {eta}")
-            .expect("valid template"),
-    );
+    let bar = out.progress("Exporting", Some(ids.len() as u64));
     let report = export::export_tracks(
         library,
         &ids,
@@ -211,17 +198,9 @@ fn run_for_players(
         }
         return Err(CoreError::ExportRefused(plan.problems.join(" ")));
     }
-    let bar = if out.is_json() {
-        ProgressBar::hidden()
-    } else {
-        ProgressBar::with_draw_target(
-            Some(u64::from(plan.copy_count + plan.convert_count)),
-            ProgressDrawTarget::stderr(),
-        )
-    };
-    bar.set_style(
-        ProgressStyle::with_template("Exporting {wide_bar} {pos}/{len} {eta}")
-            .expect("valid template"),
+    let bar = out.progress(
+        "Exporting",
+        Some(u64::from(plan.copy_count + plan.convert_count)),
     );
     let report = export::export_for_players(
         library,

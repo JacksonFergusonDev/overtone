@@ -5,7 +5,6 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use clap::{Args, Subcommand, ValueEnum};
-use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use overtone_core::CoreError;
 use overtone_core::apple::{self, AnalyzeOptions, HelperError, MusicAnalysis};
 use overtone_core::beat_cache::BeatDirs;
@@ -17,8 +16,8 @@ use overtone_core::music_pass::{
 };
 use serde::Serialize;
 
-use super::resolve_track;
-use crate::output::{Output, table};
+use super::resolve_tracks;
+use crate::output::{Output, progress_style, table};
 
 #[derive(Debug, Subcommand)]
 pub enum AppleCommand {
@@ -111,11 +110,6 @@ fn require_music_understanding() -> Result<(), CoreError> {
     .into())
 }
 
-fn progress_style(label: &str) -> ProgressStyle {
-    ProgressStyle::with_template(&format!("{label} {{wide_bar}} {{pos}}/{{len}} {{eta}}"))
-        .expect("valid template")
-}
-
 pub fn map(library: &mut Library, args: &MapArgs, out: &Output) -> Result<(), CoreError> {
     let apple_ready = apple_music_understanding_ready();
     // `None` leaves the pass to choose: tracks to map, then every mapped
@@ -123,24 +117,14 @@ pub fn map(library: &mut Library, args: &MapArgs, out: &Output) -> Result<(), Co
     let ids: Option<Vec<TrackId>> = if args.tracks.is_empty() {
         None
     } else {
-        Some(
-            args.tracks
-                .iter()
-                .map(|s| resolve_track(library, s).map(|t| t.id))
-                .collect::<Result<_, _>>()?,
-        )
+        Some(resolve_tracks(library, &args.tracks)?)
     };
     let to_map = match &ids {
         Some(ids) => ids.len(),
         None if apple_ready => music_pass::pending_ids(library)?.len(),
         None => music_pass::pending_local_ids(library)?.len(),
     };
-    let bar = if out.is_json() {
-        ProgressBar::hidden()
-    } else {
-        ProgressBar::with_draw_target(Some(to_map as u64), ProgressDrawTarget::stderr())
-    };
-    bar.set_style(progress_style("Mapping"));
+    let bar = out.progress("Mapping", Some(to_map as u64));
     let bar = Mutex::new(bar);
     let on_progress = |progress: MusicPassProgress| {
         if let Ok(bar) = bar.lock() {

@@ -23,5 +23,5 @@ pub use error::FsError;
 pub use protect::{PROTECTED_ROOTS_ENV, ProtectedRoots};
 pub use write::{
     FileStamp, create_new_via_temp, edit_via_copy, move_to_backups, remove_guarded, rename_guarded,
-    replace_guarded, timestamp_folder_name, write_atomic, write_atomic_guarded,
+    replace_guarded, timestamp_folder_name, utc_date, write_atomic, write_atomic_guarded,
 };

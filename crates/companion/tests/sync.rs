@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use overtone_companion::server::{CompanionServerHandle, start_server};
-use overtone_companion::token::{MAX_PAIRING_ATTEMPTS, now_millis};
+use overtone_companion::token::MAX_PAIRING_ATTEMPTS;
 use overtone_companion::{
     CompanionClient, CompanionError, CompanionOp, CompanionServerConfig, PairRequest, SyncSummary,
     ensure_track_cached, pinned_tracks_to_download, sync_with_host,
@@ -17,7 +17,7 @@ use overtone_library::{CompanionAudioQuality, CompanionHost, Library, ScannedTra
 use overtone_model::{
     AudioFormat, AudioProperties, EmbeddedKeyBpm, HostId, KeyBpmSource, MetadataField, OpId,
     QualityReport, QualityVerdict, RemoteTrackId, ReviewStatus, Secret, TrackId, TrackTags, Vibe,
-    VibePath,
+    VibePath, now_millis,
 };
 
 static HOST: LazyLock<HostId> = LazyLock::new(|| HostId::new("mac"));

@@ -5,6 +5,7 @@ use std::process::ExitCode;
 
 use comfy_table::presets::UTF8_FULL_CONDENSED;
 use comfy_table::{ContentArrangement, Table};
+use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use overtone_core::CoreError;
 use serde::Serialize;
 
@@ -38,6 +39,19 @@ impl Output {
         }
     }
 
+    /// A bar on stderr counting to `len`, for work reported item by item.
+    /// Hidden in JSON mode. Pass `None` when the total comes with the first
+    /// report.
+    pub fn progress(&self, label: &str, len: Option<u64>) -> ProgressBar {
+        let bar = if self.json {
+            ProgressBar::hidden()
+        } else {
+            ProgressBar::with_draw_target(len, ProgressDrawTarget::stderr())
+        };
+        bar.set_style(progress_style(label));
+        bar
+    }
+
     /// Settles the exit code of a command that works through several items.
     /// It fails only when some were tried and none succeeded. Leave out of
     /// both counts what was skipped, such as items already done, and don't
@@ -66,6 +80,12 @@ impl Output {
             eprintln!("error: {err}");
         }
     }
+}
+
+/// The look of [`Output::progress`], for changing a bar's label partway.
+pub fn progress_style(label: &str) -> ProgressStyle {
+    ProgressStyle::with_template(&format!("{label} {{wide_bar}} {{pos}}/{{len}} {{eta}}"))
+        .expect("valid template")
 }
 
 /// A table sized to the terminal, with the house style.

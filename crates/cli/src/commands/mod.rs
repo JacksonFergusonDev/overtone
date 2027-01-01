@@ -59,6 +59,14 @@ pub fn resolve_track(library: &Library, selector: &str) -> Result<Track, CoreErr
     }))
 }
 
+/// Resolves tracks given as ids or paths, in the order given.
+pub fn resolve_tracks(library: &Library, selectors: &[String]) -> Result<Vec<TrackId>, CoreError> {
+    selectors
+        .iter()
+        .map(|selector| resolve_track(library, selector).map(|track| track.id))
+        .collect()
+}
+
 pub fn parse_vibe(input: &str) -> Result<VibePath, CoreError> {
     VibePath::parse(input).map_err(|err| CoreError::Library(LibraryError::InvalidVibe(err)))
 }

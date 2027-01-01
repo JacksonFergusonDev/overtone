@@ -1,9 +1,9 @@
 //! Pairing code generation and bearer token hashing. The pairing session
 //! itself lives in the library database (`companion_pairing`).
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
-use overtone_model::{Secret, UnixMillis};
+use overtone_model::{Secret, UnixMillis, now_millis};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -41,14 +41,6 @@ pub fn generate_pairing_code() -> String {
     let bytes = *Uuid::new_v4().as_bytes();
     let raw = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
     format!("{:06}", raw % 1_000_000)
-}
-
-/// Current Unix timestamp in milliseconds.
-pub fn now_millis() -> UnixMillis {
-    let since_epoch = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    i64::try_from(since_epoch.as_millis()).unwrap_or(i64::MAX)
 }
 
 /// Expiry time, in Unix milliseconds, for a pairing session started now.

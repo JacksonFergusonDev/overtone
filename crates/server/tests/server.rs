@@ -1315,7 +1315,7 @@ fn a_removal_is_still_remembered_after_months_of_scheduled_passes() {
         .create_vibe(&"Dubs".parse().expect("path"))
         .expect("vibe")
         .id;
-    let now = overtone_companion::token::now_millis();
+    let now = overtone_model::now_millis();
     lib.unassign_vibe_at(&[track], vibe, now - 100 * DAY)
         .expect("removed 100 days ago");
     run_pass(&prepared, config.settle, 1, &cancel).expect("a later pass");

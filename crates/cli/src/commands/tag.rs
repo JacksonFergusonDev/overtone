@@ -5,7 +5,7 @@ use overtone_core::library::Library;
 use overtone_core::model::{ErrorCode, TrackId};
 use overtone_core::tags::{self, MirrorReport};
 
-use super::resolve_track;
+use super::resolve_tracks;
 use crate::output::Output;
 
 #[derive(Debug, Subcommand)]
@@ -85,11 +85,7 @@ fn select(
     let mut ids: Vec<TrackId> = if selection.tracks.is_empty() {
         library.tracks_with_tag_snapshot(overtone_core::model::MetadataField::Comment)?
     } else {
-        selection
-            .tracks
-            .iter()
-            .map(|s| resolve_track(library, s).map(|t| t.id))
-            .collect::<Result<_, _>>()?
+        resolve_tracks(library, &selection.tracks)?
     };
     if let Some(name) = &selection.vibe {
         tags::filter_by_vibe(library, &mut ids, name)?;

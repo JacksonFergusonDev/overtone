@@ -9,7 +9,7 @@ use overtone_core::model::{
     SuggestionStatus, TrackId,
 };
 
-use super::resolve_track;
+use super::{resolve_track, resolve_tracks};
 use crate::output::{Output, or_blank, table};
 
 /// Takes any text, as clap does for a `String`.
@@ -109,11 +109,7 @@ fn select_files(
     let mut ids = if selection.tracks.is_empty() {
         default()?
     } else {
-        selection
-            .tracks
-            .iter()
-            .map(|s| resolve_track(library, s).map(|t| t.id))
-            .collect::<Result<Vec<_>, _>>()?
+        resolve_tracks(library, &selection.tracks)?
     };
     if let Some(name) = &selection.vibe {
         overtone_core::tags::filter_by_vibe(library, &mut ids, name)?;
@@ -366,7 +362,6 @@ fn lookup(
     providers: &[String],
     out: &Output,
 ) -> Result<(), CoreError> {
-    use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
     use overtone_core::lookup::{self, LookupConfig, LookupOptions, Provider};
 
     let mut chosen = Vec::new();
@@ -387,20 +382,9 @@ fn lookup(
     let ids = if tracks.is_empty() {
         lookup::tracks_needing_lookup(library, &effective)?
     } else {
-        tracks
-            .iter()
-            .map(|t| resolve_track(library, t).map(|t| t.id))
-            .collect::<Result<_, _>>()?
+        resolve_tracks(library, tracks)?
     };
-    let bar = if out.is_json() {
-        ProgressBar::hidden()
-    } else {
-        ProgressBar::with_draw_target(Some(ids.len() as u64), ProgressDrawTarget::stderr())
-    };
-    bar.set_style(
-        ProgressStyle::with_template("Looking up {wide_bar} {pos}/{len} {eta}")
-            .expect("valid template"),
-    );
+    let bar = out.progress("Looking up", Some(ids.len() as u64));
     let report = lookup::lookup_tracks(
         library,
         &ids,

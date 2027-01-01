@@ -11,8 +11,9 @@
 use std::path::PathBuf;
 
 use quick_xml::Reader;
-use quick_xml::events::{BytesStart, Event};
+use quick_xml::events::Event;
 
+use crate::scan::{attr, malformed};
 use crate::{TraktorError, path_from_key, scan};
 
 /// One collection entry's key and BPM.
@@ -35,23 +36,6 @@ struct Entry {
     bpm: Option<f64>,
     key_text: Option<String>,
     musical_key: Option<i64>,
-}
-
-fn malformed(err: impl std::fmt::Display) -> TraktorError {
-    TraktorError::Malformed(err.to_string())
-}
-
-fn attr(e: &BytesStart<'_>, name: &[u8]) -> Result<Option<String>, TraktorError> {
-    for attr in e.attributes() {
-        let attr = attr.map_err(malformed)?;
-        if attr.key.as_ref().as_bytes() == name {
-            let value = attr
-                .normalized_value(quick_xml::XmlVersion::Explicit1_0)
-                .map_err(malformed)?;
-            return Ok(Some(value.into_owned()));
-        }
-    }
-    Ok(None)
 }
 
 /// Reads every collection entry's key and BPM. Entries without a usable

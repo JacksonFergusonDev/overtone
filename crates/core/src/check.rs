@@ -15,20 +15,17 @@ use std::time::Instant;
 use overtone_audio::analysis::{
     ANALYZER_VERSION, AnalysisOptions, Waveform, analyze, unchecked_report,
 };
-use overtone_model::{AudioFormat, QualityReport, is_audio_extension};
+use overtone_model::{AudioFormat, QualityReport};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-use walkdir::{DirEntry, WalkDir};
+use walkdir::WalkDir;
 
 use crate::CoreError;
 use crate::audit::{DEFAULT_AUDIT_THREADS, VerdictCounts};
+use crate::scan::{has_audio_extension, is_skipped};
 
 pub use archive::{ArchiveFormat, is_archive_path, is_rar_path};
-
-/// Folder and file names skipped during recursive folder walks, beyond
-/// dot-prefixed hidden entries.
-const SKIPPED_NAMES: &[&str] = &["$RECYCLE.BIN", "System Volume Information"];
 
 /// Tuning for [`check_paths_with`].
 #[derive(Debug, Clone)]
@@ -584,17 +581,6 @@ fn next_id(targets: &[Target]) -> u32 {
 
 fn is_cancelled(cancel: Option<&AtomicBool>) -> bool {
     cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
-}
-
-fn is_skipped(entry: &DirEntry) -> bool {
-    let name = entry.file_name().to_string_lossy();
-    name.starts_with('.') || SKIPPED_NAMES.contains(&name.as_ref())
-}
-
-fn has_audio_extension(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(is_audio_extension)
 }
 
 fn elapsed_ms(started: Instant) -> u64 {

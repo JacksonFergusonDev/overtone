@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 
 use clap::Args;
-use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use overtone_core::CoreError;
 use overtone_core::duplicates::{DuplicateKind, find};
 use overtone_core::library::Library;
@@ -17,15 +16,7 @@ pub struct DuplicatesArgs {
 
 pub fn run(library: &Library, args: &DuplicatesArgs, out: &Output) -> Result<(), CoreError> {
     let tracks = library.tracks()?;
-    let bar = if out.is_json() {
-        ProgressBar::hidden()
-    } else {
-        ProgressBar::with_draw_target(Some(0), ProgressDrawTarget::stderr())
-    };
-    bar.set_style(
-        ProgressStyle::with_template("Comparing candidate groups {wide_bar} {pos}/{len} {eta}")
-            .expect("valid template"),
-    );
+    let bar = out.progress("Comparing candidate groups", Some(0));
     let report = find(&tracks, args.exact, None, |progress| {
         bar.set_length(progress.total as u64);
         bar.set_position(progress.done as u64);
