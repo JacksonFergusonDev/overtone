@@ -103,37 +103,96 @@ pub struct TrackMusicMap {
     pub map: MusicMap,
 }
 
-/// The stored map, or a new analysis when Music Understanding is ready.
-/// Blocks for the analysis; call it off the main thread. Analysis failures
-/// are logged and give `None`, since the map only adds to what the app
-/// already shows.
+/// The stored map, or a new analysis when Music Understanding is ready
+/// (replacing any non-Music Understanding map). Blocks for the analysis;
+/// call it off the main thread. Analysis failures are logged and keep any
+/// previously stored map, since the map only adds to what the app already
+/// shows.
 pub(crate) fn music_map_for(
     state: &AppState,
     track_id: TrackId,
     on_progress: &dyn Fn(music_map::TrackMapProgress),
 ) -> Result<Option<MusicMap>, CommandError> {
+    music_map_for_with(state, track_id, on_progress, analyze_with_apple)
+}
+
+fn analyze_with_apple(
+    analyzer: &mut Option<MusicAnalyzer>,
+    path: &Path,
+) -> Result<Option<(MusicMap, String)>, String> {
+    if analyzer.is_none() {
+        *analyzer = Some(
+            MusicAnalyzer::start()
+                .map_err(|err| format!("Music Understanding helper didn't start: {err}"))?,
+        );
+    }
+    let Some(running) = analyzer.as_mut() else {
+        return Ok(None);
+    };
+    match music_map::analyze(running, path) {
+        Ok(found) => Ok(found),
+        Err(err) => {
+            // A failed request may have left the helper in a bad state;
+            // start a fresh one next time.
+            *analyzer = None;
+            Err(format!(
+                "Music Understanding couldn't analyze {}: {err}",
+                path.display()
+            ))
+        }
+    }
+}
+
+pub(crate) fn music_map_for_with(
+    state: &AppState,
+    track_id: TrackId,
+    on_progress: &dyn Fn(music_map::TrackMapProgress),
+    analyze_apple: impl FnOnce(
+        &mut Option<MusicAnalyzer>,
+        &Path,
+    ) -> Result<Option<(MusicMap, String)>, String>,
+) -> Result<Option<MusicMap>, CommandError> {
     let apple_ready = features(state, false).music_understanding.state == AppleFeatureState::Ready;
     super::companion::fetch_desktop_music_map(state, track_id);
-    let (path, audio_hash, stored) = state.with_library(|library| {
-        let track = library.track(track_id)?;
-        let stored = music_map::load_any(library, track_id, track.audio_hash.as_deref())?;
-        Ok((PathBuf::from(track.path), track.audio_hash, stored))
-    })?;
-    if stored.is_some() {
-        return Ok(stored);
-    }
     if !apple_ready {
+        let (path, audio_hash, current) = state.with_library(|library| {
+            let track = library.track(track_id)?;
+            let hash = track.audio_hash.as_deref();
+            let current =
+                music_map::load_current_for(library, track_id, music_map::MAP_VERSION, hash)?.or(
+                    music_map::load_current_for(
+                        library,
+                        track_id,
+                        music_map::LOCAL_MAP_VERSION,
+                        hash,
+                    )?,
+                );
+            Ok((PathBuf::from(track.path), track.audio_hash, current))
+        })?;
+        if let Some(map) = current {
+            return Ok(map);
+        }
         on_progress(music_map::TrackMapProgress::Preparing);
         let _guard = state
             .local_music_analyzer()
             .lock()
             .map_err(|_| CommandError::internal("local music analyzer lock poisoned"))?;
         // Another request may have analyzed it while this one waited.
-        let stored = state.with_library(|library| {
-            music_map::load_any(library, track_id, audio_hash.as_deref())
+        let current = state.with_library(|library| {
+            let hash = audio_hash.as_deref();
+            Ok(
+                music_map::load_current_for(library, track_id, music_map::MAP_VERSION, hash)?.or(
+                    music_map::load_current_for(
+                        library,
+                        track_id,
+                        music_map::LOCAL_MAP_VERSION,
+                        hash,
+                    )?,
+                ),
+            )
         })?;
-        if stored.is_some() {
-            return Ok(stored);
+        if let Some(map) = current {
+            return Ok(map);
         }
         let playable = super::companion::resolve_playable_path(
             state.library_path(),
@@ -189,29 +248,41 @@ pub(crate) fn music_map_for(
             }
         }
     }
+    let (path, audio_hash, current, fallback) = state.with_library(|library| {
+        let track = library.track(track_id)?;
+        let hash = track.audio_hash.as_deref();
+        let current = music_map::load_current_for(library, track_id, music_map::MAP_VERSION, hash)?;
+        let fallback = if current.is_none() {
+            music_map::load_for(library, track_id, music_map::LOCAL_MAP_VERSION, hash)?
+        } else {
+            None
+        };
+        Ok((
+            PathBuf::from(track.path),
+            track.audio_hash,
+            current,
+            fallback,
+        ))
+    })?;
+    if let Some(map) = current {
+        return Ok(map);
+    }
     let mut analyzer = state
         .music_analyzer()
         .lock()
         .map_err(|_| CommandError::internal("music analyzer lock poisoned"))?;
     // Another request may have analyzed it while this one waited.
-    let stored =
-        state.with_library(|library| music_map::load(library, track_id, audio_hash.as_deref()))?;
-    if stored.is_some() {
-        return Ok(stored);
+    if let Some(map) = state.with_library(|library| {
+        music_map::load_current_for(
+            library,
+            track_id,
+            music_map::MAP_VERSION,
+            audio_hash.as_deref(),
+        )
+    })? {
+        return Ok(map);
     }
-    if analyzer.is_none() {
-        match MusicAnalyzer::start() {
-            Ok(started) => *analyzer = Some(started),
-            Err(err) => {
-                log::warn!("Music Understanding helper didn't start: {err}");
-                return Ok(None);
-            }
-        }
-    }
-    let Some(running) = analyzer.as_mut() else {
-        return Ok(None);
-    };
-    match music_map::analyze(running, &path) {
+    match analyze_apple(&mut analyzer, &path) {
         Ok(Some((map, os_build))) => {
             state.with_library(|library| {
                 music_map::save(
@@ -221,23 +292,19 @@ pub(crate) fn music_map_for(
                     audio_hash.as_deref(),
                 )
             })?;
+            state.note_changed_music_maps([track_id]);
             Ok(Some(map))
         }
         Ok(None) => {
             state.with_library(|library| {
                 music_map::save(library, track_id, None, audio_hash.as_deref())
             })?;
+            state.note_changed_music_maps([track_id]);
             Ok(None)
         }
         Err(err) => {
-            log::warn!(
-                "Music Understanding couldn't analyze {}: {err}",
-                path.display()
-            );
-            // A failed request may have left the helper in a bad state;
-            // start a fresh one next time.
-            *analyzer = None;
-            Ok(None)
+            log::warn!("{err}");
+            Ok(fallback)
         }
     }
 }
@@ -341,4 +408,153 @@ pub fn run_music_pass(
         );
     }
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use overtone_core::apple::{AppleFeature, AppleFeatureState, AppleFeatures};
+    use overtone_core::library::ScannedTrack;
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::state::tests::state_in;
+
+    fn sample_map(bpm: f32) -> MusicMap {
+        MusicMap {
+            duration_sec: 180.0,
+            bpm: Some(bpm),
+            beats: (0..32).map(|i| i as f32 * 0.5).collect(),
+            bars: (0..8).map(|i| i as f32 * 2.0).collect(),
+            sections: Vec::new(),
+            segment_starts: Vec::new(),
+            phrase_starts: Vec::new(),
+            curve_start_sec: 0.0,
+            curve_interval_sec: 0.1,
+            instruments: Vec::new(),
+            loudness: Vec::new(),
+            integrated_lufs: None,
+        }
+    }
+
+    fn apple_ready_features() -> AppleFeatures {
+        AppleFeatures {
+            music_understanding: AppleFeature {
+                state: AppleFeatureState::Ready,
+                message: None,
+            },
+            ..AppleFeatures::unsupported()
+        }
+    }
+
+    #[test]
+    fn reanalyzes_local_map_with_music_understanding_and_replaces_it() {
+        let dir = TempDir::new().expect("tempdir");
+        let state = state_in(&dir);
+        state.set_apple_features(apple_ready_features());
+
+        let id = state
+            .with_library(|library| {
+                let (id, _) = library.upsert_scanned(&ScannedTrack {
+                    path: dir.path().join("track.flac").display().to_string(),
+                    audio_hash: Some("hash-1".into()),
+                    ..ScannedTrack::default()
+                })?;
+                music_map::save_with_version(
+                    library,
+                    id,
+                    music_map::LOCAL_MAP_VERSION,
+                    Some((&sample_map(87.0), "local")),
+                    Some("hash-1"),
+                )?;
+                Ok(id)
+            })
+            .expect("seed");
+
+        let calls = AtomicUsize::new(0);
+        let upgraded = music_map_for_with(&state, id, &|_| {}, |_, _| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(Some((sample_map(174.0), "27A1".into())))
+        })
+        .expect("upgrade");
+
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(upgraded.as_ref().and_then(|m| m.bpm), Some(174.0));
+        assert_eq!(state.take_changed_music_maps(), vec![id]);
+
+        let stored = state
+            .with_library(|library| Ok(library.music_map(id)?))
+            .expect("stored")
+            .expect("row");
+        assert_eq!(stored.algorithm, music_map::ALGORITHM);
+        assert_eq!(stored.version, music_map::DERIVE_VERSION);
+
+        // A second call sees the current Music Understanding map and skips reanalysis.
+        let cached = music_map_for_with(&state, id, &|_| {}, |_, _| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(Some((sample_map(120.0), "27A1".into())))
+        })
+        .expect("cached");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(cached.as_ref().and_then(|m| m.bpm), Some(174.0));
+    }
+
+    #[test]
+    fn keeps_local_map_when_music_understanding_fails_and_skips_retry_after_empty_result() {
+        let dir = TempDir::new().expect("tempdir");
+        let state = state_in(&dir);
+        state.set_apple_features(apple_ready_features());
+
+        let (failing_id, empty_id) = state
+            .with_library(|library| {
+                let (failing_id, _) = library.upsert_scanned(&ScannedTrack {
+                    path: dir.path().join("a.flac").display().to_string(),
+                    audio_hash: Some("hash-a".into()),
+                    ..ScannedTrack::default()
+                })?;
+                music_map::save_with_version(
+                    library,
+                    failing_id,
+                    music_map::LOCAL_MAP_VERSION,
+                    Some((&sample_map(126.0), "local")),
+                    Some("hash-a"),
+                )?;
+                let (empty_id, _) = library.upsert_scanned(&ScannedTrack {
+                    path: dir.path().join("b.flac").display().to_string(),
+                    audio_hash: Some("hash-b".into()),
+                    ..ScannedTrack::default()
+                })?;
+                Ok((failing_id, empty_id))
+            })
+            .expect("seed");
+
+        // On error, keep the local map in the database and return it as fallback.
+        let fallback = music_map_for_with(&state, failing_id, &|_| {}, |_, _| {
+            Err("helper crashed".into())
+        })
+        .expect("fallback");
+        assert_eq!(fallback.as_ref().and_then(|m| m.bpm), Some(126.0));
+        let stored = state
+            .with_library(|library| Ok(library.music_map(failing_id)?))
+            .expect("stored")
+            .expect("row");
+        assert_eq!(stored.algorithm, music_map::LOCAL_ALGORITHM);
+
+        // When Music Understanding succeeds with None, record it so later plays don't re-run.
+        let calls = AtomicUsize::new(0);
+        let first = music_map_for_with(&state, empty_id, &|_| {}, |_, _| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(None)
+        })
+        .expect("first");
+        assert!(first.is_none());
+        let second = music_map_for_with(&state, empty_id, &|_| {}, |_, _| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(Some((sample_map(128.0), "27A1".into())))
+        })
+        .expect("second");
+        assert!(second.is_none());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
 }

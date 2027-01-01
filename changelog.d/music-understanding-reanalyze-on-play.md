@@ -1,0 +1,1 @@
+- Playing a track on its own or in **Quick Double** on a Mac with **Music Understanding** ready now analyzes it with Music Understanding when it has no Music Understanding map yet, replacing any earlier basic analysis.
