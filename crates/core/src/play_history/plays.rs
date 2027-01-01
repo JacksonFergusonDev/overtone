@@ -206,6 +206,13 @@ impl Scope {
     }
 }
 
+#[derive(Hash, PartialEq, Eq)]
+enum SongIdentity {
+    Track(usize),
+    Stream(String),
+    File(String, String),
+}
+
 impl History {
     /// Reads the history and matches it to the library's tracks. `zone` dates
     /// sessions that don't record an offset of their own.
@@ -219,12 +226,6 @@ impl History {
 
         let decisions = library.play_history_decisions()?;
         let matcher = Matcher::new(&tracks);
-        #[derive(Hash, PartialEq, Eq)]
-        enum SongIdentity {
-            Track(usize),
-            Stream(String),
-            File(String, String),
-        }
         let mut songs: Vec<Song> = Vec::new();
         let mut known: HashMap<SongIdentity, usize> = HashMap::new();
         let mut matches = Vec::with_capacity(entries.len());
