@@ -292,6 +292,38 @@ export const EXPLANATIONS = {
       },
     ],
   },
+  "visualizer.kaleidoscope": {
+    title: "How Kaleidoscope works",
+    intro: [
+      `Thousands of metal blocks, laid out by folding mirrors, with light burning underneath. On the bar grid they refold from one of four shapes into the next. ${VISUALIZER_REACTS}`,
+    ],
+    list: [
+      {
+        label: "Kick",
+        text: "A ring of blocks is thrown up and runs outward.",
+      },
+      {
+        label: "Bass",
+        text: "Light swells through the seams: wide for low notes, tight for high ones.",
+      },
+      { label: "Mids", text: "Some of the blocks glow from within." },
+      { label: "Vocals", text: "The heart in the middle burns brighter." },
+      {
+        label: "Snare or clap",
+        text: "The spokes light up outward, block by block.",
+      },
+      {
+        label: "Hats and highs",
+        text: "Single blocks glint, and the edges catch a fine light.",
+      },
+      { label: "Downbeat", text: "The mirrors turn one step." },
+      {
+        label: "Build",
+        text: "The blocks sink, the light drains inward, and a spire rises.",
+      },
+      { label: "Drop", text: "The spire falls and a wave throws it all up." },
+    ],
+  },
   "visualizer.oscilloscope": {
     title: "How Oscilloscope works",
     intro: [

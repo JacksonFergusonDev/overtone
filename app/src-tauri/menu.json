@@ -144,6 +144,7 @@
           { "id": "visualizer.pulsar", "title": "Pulsar", "check": true },
           { "id": "visualizer.ink", "title": "Ink", "check": true },
           { "id": "visualizer.fractal", "title": "Fractal", "check": true },
+          { "id": "visualizer.kaleidoscope", "title": "Kaleidoscope", "check": true },
           { "id": "visualizer.oscilloscope", "title": "Oscilloscope", "check": true },
           { "separator": true },
           { "id": "visualizer.next", "title": "Next Visualizer" },

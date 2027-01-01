@@ -1,7 +1,7 @@
 //! Renders a visualizer offline, one fixed 1/60 s step at a time,
 //! so a look can be reviewed and compared without playing anything.
 //!
-//! `capture <track> --at 41.3,41.8,42.4 [--scene particles|blackHole|ink|oscilloscope|fractal|pulsar] [--look 0] [--then LOOK@SECONDS,...] [--size 1500x1000] [--out sheet.png] [--cols 3] [--lead 8] [--particles N] [--grid N] [--detail N] [--steps STEP,STEP@SECONDS,...] [--music FILE.json] [--bench | --passes | --govern HZ]`
+//! `capture <track> --at 41.3,41.8,42.4 [--scene particles|blackHole|ink|oscilloscope|fractal|pulsar|kaleidoscope] [--look 0] [--then LOOK@SECONDS,...] [--size 1500x1000] [--out sheet.png] [--cols 3] [--lead 8] [--particles N] [--grid N] [--detail N] [--steps STEP,STEP@SECONDS,...] [--music FILE.json] [--bench | --passes | --govern HZ]`
 //!
 //! `--watch` (needs `--features hot-reload`) draws again, and rewrites the
 //! sheet, each time a `.wgsl` file changes. A shader that doesn't compile is
@@ -43,7 +43,7 @@ use overtone_visualizer::music::Conductor;
 use overtone_visualizer::pace::{Display, Level, NATIVE, Pace};
 use shared::{Choice, Options, Scene};
 
-const USAGE: &str = "usage: capture <track> --at T1,T2,... [--scene particles|blackHole|ink|oscilloscope|fractal|pulsar] [--look N] [--then LOOK@SECONDS,...] [--size WxH] [--out FILE.png] [--cols N] [--lead SECONDS] [--particles N] [--grid N] [--detail N] [--steps STEP,STEP@SECONDS,...] [--music FILE.json] [--bench | --passes | --govern HZ]
+const USAGE: &str = "usage: capture <track> --at T1,T2,... [--scene particles|blackHole|ink|oscilloscope|fractal|pulsar|kaleidoscope] [--look N] [--then LOOK@SECONDS,...] [--size WxH] [--out FILE.png] [--cols N] [--lead SECONDS] [--particles N] [--grid N] [--detail N] [--steps STEP,STEP@SECONDS,...] [--music FILE.json] [--bench | --passes | --govern HZ]
        capture --frames FILE.bin [--beats FILE.json] --at T1,T2,... (same options)";
 const FPS: f64 = 60.0;
 const STEP: f32 = 1.0 / 60.0;

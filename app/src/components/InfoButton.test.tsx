@@ -128,6 +128,7 @@ describe("explanations", () => {
       "particles",
       "ink",
       "fractal",
+      "kaleidoscope",
       "oscilloscope",
     ];
     for (const scene of scenes) {

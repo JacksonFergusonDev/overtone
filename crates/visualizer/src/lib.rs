@@ -14,6 +14,7 @@ pub mod frame;
 mod gpu;
 mod hits;
 pub mod ink;
+pub mod kaleidoscope;
 pub mod levels;
 mod look_blend;
 pub mod music;
@@ -94,17 +95,19 @@ pub enum VisualizerKind {
     Oscilloscope,
     Fractal,
     Pulsar,
+    Kaleidoscope,
 }
 
 impl VisualizerKind {
     /// All visualizers in display order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Particles,
         Self::BlackHole,
         Self::Ink,
         Self::Oscilloscope,
         Self::Fractal,
         Self::Pulsar,
+        Self::Kaleidoscope,
     ];
 
     /// The frontend identifier used by the desktop page.
@@ -116,6 +119,7 @@ impl VisualizerKind {
             Self::Oscilloscope => "oscilloscope",
             Self::Fractal => "fractal",
             Self::Pulsar => "pulsar",
+            Self::Kaleidoscope => "kaleidoscope",
         }
     }
 
@@ -128,6 +132,7 @@ impl VisualizerKind {
             Self::Oscilloscope => "oscilloscope",
             Self::Fractal => "fractal",
             Self::Pulsar => "pulsar",
+            Self::Kaleidoscope => "kaleidoscope",
         }
     }
 
@@ -140,6 +145,7 @@ impl VisualizerKind {
             "oscilloscope" => Some(Self::Oscilloscope),
             "fractal" => Some(Self::Fractal),
             "pulsar" => Some(Self::Pulsar),
+            "kaleidoscope" => Some(Self::Kaleidoscope),
             _ => None,
         }
     }
@@ -153,6 +159,7 @@ impl VisualizerKind {
             Self::Oscilloscope => "Overtone Oscilloscope",
             Self::Fractal => "Overtone Fractal",
             Self::Pulsar => "Overtone Pulsar",
+            Self::Kaleidoscope => "Overtone Kaleidoscope",
         }
     }
 
@@ -174,6 +181,7 @@ impl VisualizerKind {
                 "star",
             ],
             Self::Pulsar => &["lighthouse", "disk", "magnetar"],
+            Self::Kaleidoscope => &["citadel", "snowflake", "amphitheater", "towers"],
         }
     }
 
@@ -216,6 +224,7 @@ impl VisualizerKind {
                 format,
                 pulsar::Quality::default(),
             )),
+            Self::Kaleidoscope => Box::new(kaleidoscope::Kaleidoscope::new(device, queue, format)),
         }
     }
 }

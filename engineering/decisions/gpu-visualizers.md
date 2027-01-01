@@ -144,6 +144,22 @@ Choices worth keeping:
 - The only way to draw less is a smaller picture (`set_level`), so Fractal asks for the picture-only quality steps (`pace::PIXELS`), which change the picture's size and nothing else: the rings cost the same on every pixel. The grade samples the picture with filtering, and rings narrower than a few pixels fade to their average, so a smaller picture stays calm. The picture is capped at 2,160 pixels on its short side, so a 5K display in fullscreen draws 3840×2160 and enlarges it, which the soft, filtered rings hide.
 - The page's `fwidth` ring widths and moire guard are unchanged, so the rings stay smooth at any picture size.
 
+## How Kaleidoscope works
+
+Kaleidoscope is a World: a relief of dark metal blocks laid out by folding mirrors, with light burning underneath. The idea of folding a brick wall with mirrors that move in steps comes from a Shadertoy sketch the maintainer shared without its author's name. Shadertoy shaders are non-commercial, share-alike unless their author says otherwise, which doesn't fit GPL-3.0, so none of its code is used: the folds, the relief, the light, and the motion were written for Overtone. If the author turns up, credit them in `credits.ts`.
+
+`kaleidoscope/motion.rs` turns the music into numbers, and one fragment shader on the shared [rig](#the-rig) (`blocks.wgsl`) draws the picture.
+
+- **Folding keeps distances.** Every fold is a reflection, a turn, or a shift, so a block has the same size and shape wherever its mirror image lands. That lets a ray go down through real space and look up the block under it in folded space. Anything that stretches the plane, such as the sine-bent offsets of the sketch, would break this.
+- **The ray walk is exact.** The ray's direction is folded along with its position, so the shader works out where the ray meets the block's wall, its top, the edge of its cell, or the next mirror, and jumps there. The first version took small steps instead, ran out of them where the view is most oblique, and drew long streaks.
+- **What depends only on the distance from the middle is a table.** `motion.rs` adds up the relief, kick waves, the drop's wave, and the light under the blocks into 128 rings, so the shader costs the same however many kicks are on their way, and tests cover all of it without a GPU. A second table (`tops`) says how low a ray may drop before a block could be in its way. It changes nothing on screen.
+- **A wave's light replaces the light it passes through.** Adding the accent to its near opposite gave a muddy grey on drops.
+- **Bevels are lit from their own side.** Lit evenly all round, the blocks turned into neon outlines.
+- **The mirrors step on downbeats.** They glide to the next place in about a third of a second and then almost rest. Without a bar grid they step on a kick, at most every 1.9 seconds.
+- **Edges are smoothed in the grade**, with a short form of FXAA, since each pixel follows one ray.
+
+Measured at 2560×1720 on an M3 with `capture --scene kaleidoscope --bench` during a drum and bass drop, while other builds ran: 6.4 ms (citadel), 8.3 ms (snowflake), 7.8 ms (amphitheater), and 8.6 ms (towers) of GPU time in the fastest tenth of frames. Particles took 13.6 ms in the same conditions. Only the picture's size can lower the cost, so it uses `pace::PIXELS`.
+
 ## How Pulsar works
 
 Pulsar is a port of the page's former WebGL version (`pulsarScene.ts`, `pulsarShader.ts`, `pulsarMotion.ts` with its test, and `hitHistory.ts`, deleted in the same change and still in Git history). It keeps the look and the musical behaviour but is not pixel for pixel the same picture. It runs on the shared [rig](#the-rig), like Fractal, because the WebGL version drew HDR light, bloomed it, and graded it with `filmGrade`.

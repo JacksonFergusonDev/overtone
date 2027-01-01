@@ -13,6 +13,7 @@ use overtone_visualizer::clock::GpuClock;
 use overtone_visualizer::events::MusicEvents;
 use overtone_visualizer::fractal::Fractal;
 use overtone_visualizer::ink::{self, Ink};
+use overtone_visualizer::kaleidoscope::Kaleidoscope;
 use overtone_visualizer::music::Moment;
 use overtone_visualizer::oscilloscope::{self, Oscilloscope};
 use overtone_visualizer::pace::Level;
@@ -32,6 +33,7 @@ pub enum Choice {
     Oscilloscope(oscilloscope::Quality),
     Fractal,
     Pulsar(pulsar::Quality),
+    Kaleidoscope,
 }
 
 /// Options that mean something to only some visualizers.
@@ -69,7 +71,7 @@ impl Options {
             None => VisualizerKind::Particles,
             Some(name) => VisualizerKind::from_id(name).ok_or_else(|| {
                 format!(
-                    "no scene {name:?}: use particles, blackHole, ink, oscilloscope, fractal, or pulsar"
+                    "no scene {name:?}: use particles, blackHole, ink, oscilloscope, fractal, pulsar, or kaleidoscope"
                 )
             })?,
         };
@@ -132,6 +134,15 @@ impl Options {
                     ..usual
                 }))
             }
+            VisualizerKind::Kaleidoscope => {
+                if self.particles.is_some() || self.grid.is_some() || self.detail.is_some() {
+                    return Err(
+                        "--particles, --grid, and --detail don't go with --scene kaleidoscope"
+                            .to_string(),
+                    );
+                }
+                Ok(Choice::Kaleidoscope)
+            }
         }
     }
 }
@@ -145,6 +156,7 @@ impl Choice {
             Self::Oscilloscope(_) => VisualizerKind::Oscilloscope,
             Self::Fractal => VisualizerKind::Fractal,
             Self::Pulsar(_) => VisualizerKind::Pulsar,
+            Self::Kaleidoscope => VisualizerKind::Kaleidoscope,
         }
     }
 
@@ -177,6 +189,9 @@ impl Choice {
             Self::Pulsar(quality) => {
                 Scene::Pulsar(Box::new(Pulsar::new(device, queue, format, quality)))
             }
+            Self::Kaleidoscope => {
+                Scene::Kaleidoscope(Box::new(Kaleidoscope::new(device, queue, format)))
+            }
         }
     }
 }
@@ -208,6 +223,7 @@ pub enum Scene {
     Oscilloscope(Box<Oscilloscope>),
     Fractal(Box<Fractal>),
     Pulsar(Box<Pulsar>),
+    Kaleidoscope(Box<Kaleidoscope>),
 }
 
 macro_rules! each {
@@ -219,6 +235,7 @@ macro_rules! each {
             Scene::Oscilloscope($inner) => $call,
             Scene::Fractal($inner) => $call,
             Scene::Pulsar($inner) => $call,
+            Scene::Kaleidoscope($inner) => $call,
         }
     };
 }
@@ -262,6 +279,7 @@ impl Scene {
             Self::Oscilloscope(scene) => scene.status(),
             Self::Fractal(scene) => scene.status(events),
             Self::Pulsar(scene) => scene.status(events),
+            Self::Kaleidoscope(scene) => scene.status(events),
         }
     }
 }
