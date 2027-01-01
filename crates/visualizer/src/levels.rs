@@ -120,8 +120,16 @@ impl AdaptiveLevel {
 
     fn update(&mut self, dt: f32, input: f32, playing: bool) {
         let t = self.tuning;
-        let toward =
-            |from: f32, to: f32, rate: f32| from + (to - from) * (1.0 - (-rate * dt).exp());
+        let toward = |from: f32, to: f32, rate: f32| {
+            // An infinite rate follows at once, even over a step of 0 s, where
+            // the product would be NaN.
+            let share = if rate.is_infinite() {
+                1.0
+            } else {
+                1.0 - (-rate * dt).exp()
+            };
+            from + (to - from) * share
+        };
         let level = if playing { input.clamp(0.0, 1.0) } else { 0.0 };
         self.smoothed = toward(self.smoothed, level, t.input);
         let x = self.smoothed;
@@ -417,5 +425,29 @@ mod tests {
             levels.update(1.0 / 60.0, &Frame::default());
         }
         assert!(levels.loudness < 0.01 && levels.bass < 0.01);
+    }
+
+    /// The app steps by exactly 0 s when it asks for the visualizer already on
+    /// screen.
+    #[test]
+    fn a_step_of_no_time_keeps_following_the_music() {
+        let music = |sub_bass| Frame {
+            playing: true,
+            duration: 100.0,
+            momentary_lufs: -12.0,
+            sub_bass,
+            ..Frame::default()
+        };
+        for stopped in [music(0.5), Frame::default()] {
+            let mut levels = settle(-12.0, 0.5);
+            levels.update(0.0, &stopped);
+            assert!((0.0..=1.0).contains(&levels.bass), "{}", levels.bass);
+            assert!((0.0..=1.0).contains(&levels.loudness));
+            levels.update(1.0 / 60.0, &music(1.0));
+            let kick = levels.bass;
+            levels.update(1.0 / 60.0, &music(0.1));
+            let trough = levels.bass;
+            assert!(kick > 0.85 && trough < 0.15, "{kick} then {trough}");
+        }
     }
 }
