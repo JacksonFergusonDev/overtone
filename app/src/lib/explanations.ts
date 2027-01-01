@@ -130,8 +130,8 @@ export const EXPLANATIONS = {
     title: "What a block is for",
     intro: [
       "A block is a short run of tracks, often two to six, that you know mix well in that order. Use it as a building block: play it whole in a set, or start it when the moment fits and freestyle around it.",
-      "Between two tracks you see how far the tempo has to move and whether the keys mix. Open the pair in Quick Double to work out the transition, save it there, and it shows here with your notes.",
-      "Sync puts each block in your DJ software as a crate or playlist in the same order. The transitions and notes stay in Overtone. Serato lists a track only once per crate, so one that comes back later in a block is exported at its first place.",
+      "Between two tracks you see how far the tempo has to move and whether the keys mix. Keep notes there, or open the pair in Quick Double to work out the transition. Once you save it, it shows here too.",
+      "Line up blocks in a planned set to see how each one leads into the next. Sync puts each block and each planned set in your DJ software as a crate or playlist in the same order. The transitions and notes stay in Overtone. Serato lists a track only once per crate, so one that comes back later is exported at its first place.",
     ],
   },
   quickDouble: {

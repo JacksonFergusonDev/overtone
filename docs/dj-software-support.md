@@ -11,7 +11,7 @@ Overtone treats your local library database and embedded audio tags as the sourc
 
 Embedded Comment hashtags (`overtone-cli tag mirror`) work as a fallback for smart crates and playlists in all three apps. See [vibe tags](../engineering/decisions/vibe-tags.md).
 
-[Blocks](blocks.md) sync along with your vibes, as crates or playlists in a **Blocks** folder inside `Overtone`.
+[Blocks and planned sets](blocks.md) sync along with your vibes, as crates or playlists in the **Blocks** and **Planned Sets** folders inside `Overtone`.
 
 ## Rekordbox export
 

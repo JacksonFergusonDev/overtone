@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  selectBlock,
   addToBlock,
   newBlock,
   openTransition,
@@ -8,6 +9,7 @@ import {
   useBlocks,
 } from "../store/blocks";
 import { loadDoublePair, useQuickDouble } from "../store/quickDouble";
+import { addToSetPlan, newSetPlan } from "../store/setPlans";
 import { setView, useUi } from "../store/ui";
 import { backend, resetBackend } from "../test/backendMock";
 import { renderApp, resetStores } from "../test/render";
@@ -138,7 +140,7 @@ describe("BlocksView", () => {
       }),
     );
 
-    const { settings } = useBlocks.getState().transitions[0];
+    const settings = useBlocks.getState().transitions[0].settings!;
     backend.doublePrepare.mockClear();
     await user.click(
       within(join).getByRole("button", { name: "Quick Double" }),
@@ -157,7 +159,7 @@ describe("BlocksView", () => {
   it("says so when a saved drop is no longer there", async () => {
     const { user } = await openWith(1, 2);
     await saveAlphaIntoBravo(user);
-    const { settings } = useBlocks.getState().transitions[0];
+    const settings = useBlocks.getState().transitions[0].settings!;
     act(() =>
       useBlocks.setState(({ transitions }) => ({
         transitions: transitions.map((saved) => ({
@@ -181,6 +183,80 @@ describe("BlocksView", () => {
     ).toBeInTheDocument();
   });
 
+  it("takes notes and Practiced before anything is saved in Quick Double", async () => {
+    const { user } = await openWith(1, 2);
+    const join = screen.getByRole("group", { name: "Mix Alpha into Bravo" });
+    await user.type(
+      within(join).getByRole("textbox", { name: "Notes on Alpha into Bravo" }),
+      "Long blend",
+    );
+    await user.click(within(join).getByRole("button", { name: "Practiced" }));
+    await waitFor(() =>
+      expect(useBlocks.getState().transitions).toMatchObject([
+        { settings: null, notes: "Long blend", practiced: true },
+      ]),
+    );
+    expect(
+      within(join).queryByRole("button", { name: /Delete the saved/ }),
+    ).not.toBeInTheDocument();
+
+    // The setup joins the notes instead of starting a second transition.
+    await saveAlphaIntoBravo(user);
+    const [saved] = useBlocks.getState().transitions;
+    expect(saved).toMatchObject({ notes: "Long blend", practiced: true });
+    expect(saved.settings).not.toBeNull();
+  });
+
+  it("plans a set from blocks, in order", async () => {
+    const { user } = await openWith(1, 2);
+    await act(() => newBlock([3]));
+    await user.click(screen.getByRole("button", { name: "New set" }));
+    const name = await screen.findByRole("textbox", {
+      name: "Planned set name",
+    });
+    expect(name).toHaveFocus();
+    await user.keyboard("Friday{Enter}");
+    await user.click(screen.getByRole("button", { name: "Add Block 1" }));
+    await user.click(screen.getByRole("button", { name: "Add Block 2" }));
+    expect(
+      screen.getByRole("group", { name: "Mix Bravo into Charlie" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Friday 2 blocks/ }),
+    ).toHaveAttribute("aria-current", "page");
+
+    await user.click(screen.getByRole("button", { name: "Move Block 2 up" }));
+    expect(
+      screen.getByRole("group", { name: "Mix Charlie into Alpha" }),
+    ).toBeInTheDocument();
+    const [one, two] = useBlocks.getState().blocks;
+    await waitFor(async () =>
+      expect(await backend.listSetPlans()).toMatchObject([
+        { name: "Friday", blocks: [two.id, one.id] },
+      ]),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Remove Block 2" }));
+    expect(useBlocks.getState().plans[0].blocks).toEqual([one.id]);
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(useBlocks.getState().plans[0].blocks).toEqual([two.id, one.id]);
+  });
+
+  it("takes a deleted block out of planned sets", async () => {
+    const { user } = await openWith(1);
+    const { id } = useBlocks.getState().blocks[0];
+    await act(() => newSetPlan());
+    act(() => addToSetPlan(useBlocks.getState().plans[0].id, id));
+    act(() => selectBlock(id));
+    await user.click(screen.getByRole("button", { name: "Delete…" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Delete block" }),
+    );
+    await waitFor(() =>
+      expect(useBlocks.getState().plans[0].blocks).toEqual([]),
+    );
+  });
+
   it("finds a saved drop by its time once a new analysis renumbers it", async () => {
     await openWith(1, 2);
     await act(() => loadDoublePair(1, 2, { autoplay: false }));
@@ -191,8 +267,8 @@ describe("BlocksView", () => {
       openTransition({
         ...saved,
         settings: {
-          ...saved.settings,
-          point_a: { ...saved.settings.point_a, anchor_id: "drop-9" },
+          ...saved.settings!,
+          point_a: { ...saved.settings!.point_a, anchor_id: "drop-9" },
         },
       }),
     );

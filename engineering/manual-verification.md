@@ -229,6 +229,7 @@ Use a throwaway Serato library for the sync checks. Serato's own handling of ord
 - [ ] Reorder the crate in Serato, quit, and preview a sync. The preview lists a new order, and applying it brings back Overtone's.
 - [ ] Import the Rekordbox XML and load the Traktor collection: the block's playlist is in order in both.
 - [ ] In the packaged app, save a transition in Quick Double with a changed nudge, bar offset, and preset. Open it from the block after a restart: it sounds the same.
+- [ ] Make a planned set of two blocks and sync. Serato shows it under **Overtone > Planned Sets** with the tracks of both blocks in order.
 - [ ] Judge whether the good matches under a block are useful next tracks, and whether the facts between two tracks are the ones you want to see.
 
 ### Serato smart crates

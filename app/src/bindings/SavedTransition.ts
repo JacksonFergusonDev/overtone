@@ -4,9 +4,14 @@ import type { TransitionId } from "./TransitionId";
 import type { TransitionSettings } from "./TransitionSettings";
 
 /**
- * A transition from one track into another, worked out in Quick Double.
+ * A transition from one track into another: a setup worked out in Quick
+ * Double, the DJ's notes, or both.
  */
-export type SavedTransition = { id: TransitionId, track_a: TrackId, track_b: TrackId, settings: TransitionSettings, notes: string, 
+export type SavedTransition = { id: TransitionId, track_a: TrackId, track_b: TrackId, 
+/**
+ * `None` while only notes were made.
+ */
+settings: TransitionSettings | null, notes: string, 
 /**
  * The DJ marked it as practiced.
  */
