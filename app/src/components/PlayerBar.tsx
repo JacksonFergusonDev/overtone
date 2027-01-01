@@ -21,6 +21,7 @@ import {
   useTrackMapProgress,
 } from "../store/musicMaps";
 import { toggleInspectPlaying } from "../store/actions";
+import { useAppleFeatureReady } from "../store/apple";
 import { useLibrary } from "../store/library";
 import {
   activeCheckId,
@@ -165,15 +166,17 @@ export function PlayerBar() {
     if (!phone && expanded) collapsePlayer();
   }, [phone, expanded]);
   const mapsReady = useMusicMapsReady();
+  const appleReady = useAppleFeatureReady("music_understanding");
   const mapProgress = useTrackMapProgress(currentId);
   const mapStatus =
     phone && mapProgress ? describeTrackMapProgress(mapProgress) : undefined;
 
   // The scrubber's sections and lanes, and the phrase and section jumps,
-  // come from the playing track's map (analyzed now if it has none).
+  // come from the playing track's map (analyzed or upgraded to Music
+  // Understanding when ready).
   useEffect(() => {
     if (currentId !== null && mapsReady) void ensureMusicMap(currentId);
-  }, [currentId, mapsReady]);
+  }, [currentId, mapsReady, appleReady, playing]);
 
   const play = (
     <button

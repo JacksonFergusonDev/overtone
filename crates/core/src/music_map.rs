@@ -403,16 +403,24 @@ pub fn save(
     save_with_version(library, track, MAP_VERSION, found, audio_hash)
 }
 
+/// Whether `stored` was computed by `version` for `audio_hash` (when known).
+pub fn is_current_for(
+    stored: &StoredMusicMap,
+    version: MapVersion<'_>,
+    audio_hash: Option<&str>,
+) -> bool {
+    stored.algorithm == version.algorithm
+        && stored.version == version.version
+        && (audio_hash.is_none() || stored.audio_hash.as_deref() == audio_hash)
+}
+
 /// The stored map, if it matches `version` and `audio_hash` (when known).
 pub fn fresh_for(
     stored: &StoredMusicMap,
     version: MapVersion<'_>,
     audio_hash: Option<&str>,
 ) -> Option<MusicMap> {
-    let current = stored.algorithm == version.algorithm
-        && stored.version == version.version
-        && (audio_hash.is_none() || stored.audio_hash.as_deref() == audio_hash);
-    current
+    is_current_for(stored, version, audio_hash)
         .then(|| serde_json::from_slice(&stored.data).ok())
         .flatten()
 }
@@ -421,6 +429,23 @@ pub fn fresh_for(
 /// audio the track has now (`audio_hash`, when known).
 pub fn fresh(stored: &StoredMusicMap, audio_hash: Option<&str>) -> Option<MusicMap> {
     fresh_for(stored, MAP_VERSION, audio_hash)
+}
+
+/// `track`'s stored map if `version` already analyzed the current audio:
+/// - `None` when `version` hasn't analyzed this audio yet (no row, another
+///   algorithm, an older version, or changed audio).
+/// - `Some(None)` when `version` analyzed it and found no map.
+/// - `Some(Some(map))` when `version` stored a map.
+pub fn load_current_for(
+    library: &Library,
+    track: TrackId,
+    version: MapVersion<'_>,
+    audio_hash: Option<&str>,
+) -> Result<Option<Option<MusicMap>>, CoreError> {
+    Ok(library
+        .music_map(track)?
+        .filter(|stored| is_current_for(stored, version, audio_hash))
+        .map(|stored| serde_json::from_slice(&stored.data).ok()))
 }
 
 /// `track`'s fresh stored map for `version`, if any.
@@ -865,5 +890,66 @@ mod tests {
         let stored = to_stored_with_version(&map, LOCAL_MAP_VERSION, "local", Some("h1"));
         assert_eq!(fresh_for(&stored, LOCAL_MAP_VERSION, Some("h1")), Some(map));
         assert_eq!(fresh(&stored, Some("h1")), None);
+    }
+
+    #[test]
+    fn load_current_for_distinguishes_missing_empty_and_other_algorithms() {
+        let mut lib = Library::open_in_memory().expect("open");
+        let (id, _) = lib
+            .upsert_scanned(&overtone_library::ScannedTrack {
+                path: "/m/track.flac".into(),
+                audio_hash: Some("h1".into()),
+                ..overtone_library::ScannedTrack::default()
+            })
+            .expect("seed");
+
+        assert_eq!(
+            load_current_for(&lib, id, MAP_VERSION, Some("h1")).expect("missing"),
+            None
+        );
+
+        let sample = MusicMap {
+            duration_sec: 120.0,
+            bpm: Some(128.0),
+            beats: vec![0.0, 0.5],
+            bars: vec![0.0],
+            sections: Vec::new(),
+            segment_starts: Vec::new(),
+            phrase_starts: Vec::new(),
+            curve_start_sec: 0.0,
+            curve_interval_sec: 0.1,
+            instruments: Vec::new(),
+            loudness: Vec::new(),
+            integrated_lufs: None,
+        };
+        save_with_version(
+            &mut lib,
+            id,
+            LOCAL_MAP_VERSION,
+            Some((&sample, "local")),
+            Some("h1"),
+        )
+        .expect("save local");
+        // Local map is current for LOCAL_MAP_VERSION, but not for MAP_VERSION.
+        assert_eq!(
+            load_current_for(&lib, id, LOCAL_MAP_VERSION, Some("h1")).expect("local"),
+            Some(Some(sample.clone()))
+        );
+        assert_eq!(
+            load_current_for(&lib, id, MAP_VERSION, Some("h1")).expect("not apple"),
+            None
+        );
+
+        // An empty MAP_VERSION row means Music Understanding ran and found no map.
+        save(&mut lib, id, None, Some("h1")).expect("save empty apple");
+        assert_eq!(
+            load_current_for(&lib, id, MAP_VERSION, Some("h1")).expect("empty apple"),
+            Some(None)
+        );
+        // Stale audio hash needs reanalysis.
+        assert_eq!(
+            load_current_for(&lib, id, MAP_VERSION, Some("h2")).expect("stale"),
+            None
+        );
     }
 }

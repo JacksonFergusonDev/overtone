@@ -411,7 +411,10 @@ export async function loadDoublePair(
       },
       () => seq === prepareSeq,
     );
-    // Preparing may have fetched a paired desktop's map for either deck.
+    // Preparing may have analyzed a deck with Music Understanding or fetched
+    // a paired desktop's map for either deck.
+    if (snapshot.plan.deck_a.has_music_map) void ensureMusicMap(trackAId);
+    if (snapshot.plan.deck_b.has_music_map) void ensureMusicMap(trackBId);
     void refreshChangedMusicMaps();
     if (seq !== prepareSeq) return;
     const controlsChangedDuringLoad = controlSeq !== prepareControlSeq;

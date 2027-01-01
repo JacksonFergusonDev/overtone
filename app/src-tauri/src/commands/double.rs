@@ -4,9 +4,10 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use overtone_core::apple::AppleFeatureState;
 use overtone_core::model::{
     DoubleLiveControls, DoublePlaybackState, DoublePrepareRequest, DoubleSessionSnapshot,
-    ErrorCode, PlaybackState, TrackId,
+    ErrorCode, MusicMap, PlaybackState, TrackId,
 };
 use overtone_core::quick_double::{
     self, CachedDeckWindow, DeckInput, effective_deck_bpm, resolve_anchors,
@@ -65,7 +66,25 @@ pub struct DoubleCache {
 }
 
 fn resolve_deck_input(state: &AppState, track_id: TrackId) -> Result<DeckInput, CommandError> {
-    super::companion::fetch_desktop_music_map(state, track_id);
+    resolve_deck_input_with(state, track_id, |state, track_id| {
+        super::apple::music_map_for(state, track_id, &|_| {})
+    })
+}
+
+fn resolve_deck_input_with(
+    state: &AppState,
+    track_id: TrackId,
+    ensure_apple_map: impl FnOnce(&AppState, TrackId) -> Result<Option<MusicMap>, CommandError>,
+) -> Result<DeckInput, CommandError> {
+    if super::apple::features(state, false)
+        .music_understanding
+        .state
+        == AppleFeatureState::Ready
+    {
+        ensure_apple_map(state, track_id)?;
+    } else {
+        super::companion::fetch_desktop_music_map(state, track_id);
+    }
     let (path, audio_hash, duration_sec, key_bpm, stored_map, integrated_lufs) = state
         .with_library(|library| {
             let track = library.track(track_id)?;
@@ -183,6 +202,14 @@ fn prepare_sync_with_gen(
     }
 
     let input_a = resolve_deck_input(state, request.track_a)?;
+    if let Some(expected) = expected_gen
+        && state.double_prepare_gen() != expected
+    {
+        return Err(CommandError {
+            code: ErrorCode::Superseded,
+            message: "Superseded by a newer playback request.".into(),
+        });
+    }
     let input_b = resolve_deck_input(state, request.track_b)?;
 
     let cached_win = state
@@ -334,6 +361,7 @@ pub fn double_state(state: State<'_, AppState>) -> DoublePlaybackState {
 
 #[cfg(test)]
 mod tests {
+    use overtone_core::apple::{AppleFeature, AppleFeatures};
     use overtone_core::library::ScannedTrack;
     use overtone_core::model::{DeckSide, DoubleStretchMode, DoubleTransitionConfig};
     use overtone_testkit::{Fixture, Signal, write_fixture};
@@ -374,6 +402,7 @@ mod tests {
     fn prepare_sync_rejects_identical_tracks_and_loads_valid_pair() {
         let dir = TempDir::new().expect("tempdir");
         let state = state_in(&dir);
+        state.set_apple_features(AppleFeatures::unsupported());
         let wav_a = dir.path().join("a.wav");
         let wav_b = dir.path().join("b.wav");
         write_fixture(&wav_a, &Signal::cd(12_000.0), Fixture::Wav { bits: 16 }).expect("wav a");
@@ -442,6 +471,7 @@ mod tests {
     fn a_cached_deck_is_rebuilt_when_its_map_changes() {
         let dir = TempDir::new().expect("tempdir");
         let state = state_in(&dir);
+        state.set_apple_features(AppleFeatures::unsupported());
         let wav = dir.path().join("a.wav");
         write_fixture(&wav, &Signal::cd(12_000.0), Fixture::Wav { bits: 16 }).expect("wav");
         let id = state
@@ -494,5 +524,84 @@ mod tests {
         // where Beat This! can't run.
         assert!(!rebuilt.beats_estimated);
         assert_eq!(rebuilt.music_map.and_then(|m| m.bpm), Some(124.0));
+    }
+
+    #[test]
+    fn quick_double_reanalyzes_track_without_music_understanding_when_ready() {
+        let dir = TempDir::new().expect("tempdir");
+        let state = state_in(&dir);
+        state.set_apple_features(AppleFeatures {
+            music_understanding: AppleFeature {
+                state: AppleFeatureState::Ready,
+                message: None,
+            },
+            ..AppleFeatures::unsupported()
+        });
+        let wav = dir.path().join("a.wav");
+        write_fixture(&wav, &Signal::cd(12_000.0), Fixture::Wav { bits: 16 }).expect("wav");
+        let id = state
+            .with_library(|library| {
+                let (id, _) = library.upsert_scanned(&ScannedTrack {
+                    path: wav.display().to_string(),
+                    audio_hash: Some("hash-a".into()),
+                    ..ScannedTrack::default()
+                })?;
+                // Previously only had a local (non-Music Understanding) map.
+                let local_map = MusicMap {
+                    duration_sec: 12.0,
+                    bpm: Some(87.0),
+                    beats: (0..24).map(|i| i as f32 * 0.5).collect(),
+                    bars: (0..6).map(|i| i as f32 * 2.0).collect(),
+                    sections: Vec::new(),
+                    segment_starts: Vec::new(),
+                    phrase_starts: Vec::new(),
+                    curve_start_sec: 0.0,
+                    curve_interval_sec: 0.1,
+                    instruments: Vec::new(),
+                    loudness: Vec::new(),
+                    integrated_lufs: None,
+                };
+                music_map::save_with_version(
+                    library,
+                    id,
+                    music_map::LOCAL_MAP_VERSION,
+                    Some((&local_map, "local")),
+                    Some("hash-a"),
+                )?;
+                Ok(id)
+            })
+            .expect("seed");
+
+        let deck = resolve_deck_input_with(&state, id, |state, track_id| {
+            super::super::apple::music_map_for_with(state, track_id, &|_| {}, |_, _| {
+                Ok(Some((
+                    MusicMap {
+                        duration_sec: 12.0,
+                        bpm: Some(174.0),
+                        beats: (0..24).map(|i| i as f32 * 0.5).collect(),
+                        bars: (0..6).map(|i| i as f32 * 2.0).collect(),
+                        sections: Vec::new(),
+                        segment_starts: Vec::new(),
+                        phrase_starts: Vec::new(),
+                        curve_start_sec: 0.0,
+                        curve_interval_sec: 0.1,
+                        instruments: Vec::new(),
+                        loudness: Vec::new(),
+                        integrated_lufs: None,
+                    },
+                    "27A1".into(),
+                )))
+            })
+        })
+        .expect("resolve deck");
+
+        assert_eq!(deck.music_map.as_ref().and_then(|m| m.bpm), Some(174.0));
+        assert!(!deck.beats_estimated);
+        assert_eq!(state.take_changed_music_maps(), vec![id]);
+        let stored = state
+            .with_library(|library| Ok(library.music_map(id)?))
+            .expect("stored")
+            .expect("row");
+        assert_eq!(stored.algorithm, music_map::ALGORITHM);
     }
 }
