@@ -109,8 +109,8 @@ jobs:
       - name: Restore Rust cache
         uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@47eaf4818abb55d37eed0ac1561fa29293e8ca2b # v1.6.1
         with:
-          # Crates built with one NDK are rebuilt under another, so each NDK
-          # version gets a cache of its own.
+          # Crates that compile C or C++ are rebuilt under another NDK, and the
+          # cache's own key leaves the NDK out, so each version gets a cache.
           key: aarch64-linux-android-ndk-${{ steps.ndk.outputs.version }}
           # Nothing here runs cargo install, so drop obsolete .crate files and
           # unpacked registry sources when saving.
@@ -131,8 +131,10 @@ jobs:
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION"
           fi
           test -f "$NDK_DIR/source.properties"
-          echo "NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          # The image points some of these at its own NDK, so set them all.
+          for name in NDK_HOME ANDROID_NDK_HOME ANDROID_NDK ANDROID_NDK_ROOT; do
+            echo "$name=$NDK_DIR" >> "$GITHUB_ENV"
+          done
 
       - name: Configure Gradle Maven mirror
         # Maven Central rate-limits shared GitHub Actions IPs with HTTP 429;
