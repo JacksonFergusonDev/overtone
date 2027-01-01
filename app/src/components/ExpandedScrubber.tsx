@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   barAt,
   describeMoment,
@@ -18,7 +18,7 @@ import {
 } from "../lib/inspectViewport";
 import type { Instrument, Track } from "../lib/types";
 import { SECTION_COLORS_CSS } from "../lib/visualizer/beatState";
-import { canvasSize, clamp } from "../lib/waveform";
+import { clamp } from "../lib/waveform";
 import { useLibrary } from "../store/library";
 import { useMusicMap } from "../store/musicMaps";
 import {
@@ -33,6 +33,7 @@ import { OverviewMinimap } from "./scrubber/OverviewMinimap";
 import {
   BAR,
   barsInRange,
+  drawCanvas,
   drawExpandedWaveCanvas,
   drawInstrumentLanesCanvas,
   GAP,
@@ -140,11 +141,6 @@ export function ExpandedScrubber({
   useEffect(() => {
     const canvas = waveCanvasRef.current;
     if (!canvas || waveSize.width === 0 || waveSize.height === 0) return;
-    const ratio = window.devicePixelRatio || 1;
-    const backing = canvasSize(waveSize.width, waveSize.height, ratio);
-    if (canvas.width !== backing.width) canvas.width = backing.width;
-    if (canvas.height !== backing.height) canvas.height = backing.height;
-
     const colors = {
       played: cssVar("--wave-played", "#f472b6"),
       rest: cssVar("--wave", "#475569"),
@@ -153,34 +149,29 @@ export function ExpandedScrubber({
       monoFont: cssVar("--mono", "ui-monospace, monospace"),
     };
 
-    const render = () => {
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      drawExpandedWaveCanvas(ctx, {
-        width: waveSize.width,
-        height: waveSize.height,
-        ratio,
-        duration,
-        startSec,
-        endSec,
-        spanSec,
-        visibleColumns,
-        map,
-        layers,
-        leadingSilenceMs,
-        hoverSec,
-        playheadSec: isPlayingThis ? playbackClock().position : null,
-        colors,
-      });
-    };
-
-    render();
-    if (!playing || !isPlayingThis) return;
-    let frame = requestAnimationFrame(function tick() {
-      render();
-      frame = requestAnimationFrame(tick);
-    });
-    return () => cancelAnimationFrame(frame);
+    return drawCanvas(
+      canvas,
+      waveSize,
+      playing && isPlayingThis,
+      (ctx, ratio) => {
+        drawExpandedWaveCanvas(ctx, {
+          width: waveSize.width,
+          height: waveSize.height,
+          ratio,
+          duration,
+          startSec,
+          endSec,
+          spanSec,
+          visibleColumns,
+          map,
+          layers,
+          leadingSilenceMs,
+          hoverSec,
+          playheadSec: isPlayingThis ? playbackClock().position : null,
+          colors,
+        });
+      },
+    );
   }, [
     visibleColumns,
     waveSize,
@@ -202,42 +193,32 @@ export function ExpandedScrubber({
   useEffect(() => {
     const canvas = lanesCanvasRef.current;
     if (!canvas || !map || !layers.instruments || waveSize.width === 0) return;
-    const ratio = window.devicePixelRatio || 1;
-    const backing = canvasSize(waveSize.width, LANES_TOTAL_H, ratio);
-    if (canvas.width !== backing.width) canvas.width = backing.width;
-    if (canvas.height !== backing.height) canvas.height = backing.height;
-
     const colors = {
       playhead: cssVar("--text", "#e5e7eb"),
       ink: cssVar("--ink-rgb", "248, 250, 252"),
     };
 
-    const render = () => {
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      drawInstrumentLanesCanvas(ctx, {
-        width: waveSize.width,
-        ratio,
-        duration,
-        startSec,
-        endSec,
-        spanSec,
-        map,
-        breaks,
-        showBeats: layers.beats,
-        hoverSec,
-        playheadSec: isPlayingThis ? playbackClock().position : null,
-        colors,
-      });
-    };
-
-    render();
-    if (!playing || !isPlayingThis) return;
-    let frame = requestAnimationFrame(function tick() {
-      render();
-      frame = requestAnimationFrame(tick);
-    });
-    return () => cancelAnimationFrame(frame);
+    return drawCanvas(
+      canvas,
+      { width: waveSize.width, height: LANES_TOTAL_H },
+      playing && isPlayingThis,
+      (ctx, ratio) => {
+        drawInstrumentLanesCanvas(ctx, {
+          width: waveSize.width,
+          ratio,
+          duration,
+          startSec,
+          endSec,
+          spanSec,
+          map,
+          breaks,
+          showBeats: layers.beats,
+          hoverSec,
+          playheadSec: isPlayingThis ? playbackClock().position : null,
+          colors,
+        });
+      },
+    );
   }, [
     map,
     layers.instruments,
@@ -268,28 +249,32 @@ export function ExpandedScrubber({
   const handleTimelineWheelRef = useRef<
     (event: WheelEvent, el: HTMLElement) => void
   >(() => {});
-  handleTimelineWheelRef.current = (event: WheelEvent, el: HTMLElement) => {
-    if (duration <= 0) return;
-    const absX = Math.abs(event.deltaX);
-    const absY = Math.abs(event.deltaY);
-    if (absY >= absX && absY > 0) {
-      event.preventDefault();
-      const { anchorX } = timeFromClientX(event.clientX, el);
-      const factor = Math.exp(-event.deltaY * 0.0025);
-      onViewportChange(zoomViewport(viewport, { timeFactor: factor, anchorX }));
-    } else if (absX > 0 && isTimeZoomed(viewport)) {
-      event.preventDefault();
-      const rect = el.getBoundingClientRect();
-      const deltaFrac = rect.width > 0 ? event.deltaX / rect.width : 0;
-      const span = viewport.timeEnd - viewport.timeStart;
-      const nextStart = clamp(
-        viewport.timeStart + deltaFrac * span,
-        0,
-        1 - span,
-      );
-      onViewportChange(setTimeWindow(viewport, nextStart, nextStart + span));
-    }
-  };
+  useLayoutEffect(() => {
+    handleTimelineWheelRef.current = (event: WheelEvent, el: HTMLElement) => {
+      if (duration <= 0) return;
+      const absX = Math.abs(event.deltaX);
+      const absY = Math.abs(event.deltaY);
+      if (absY >= absX && absY > 0) {
+        event.preventDefault();
+        const { anchorX } = timeFromClientX(event.clientX, el);
+        const factor = Math.exp(-event.deltaY * 0.0025);
+        onViewportChange(
+          zoomViewport(viewport, { timeFactor: factor, anchorX }),
+        );
+      } else if (absX > 0 && isTimeZoomed(viewport)) {
+        event.preventDefault();
+        const rect = el.getBoundingClientRect();
+        const deltaFrac = rect.width > 0 ? event.deltaX / rect.width : 0;
+        const span = viewport.timeEnd - viewport.timeStart;
+        const nextStart = clamp(
+          viewport.timeStart + deltaFrac * span,
+          0,
+          1 - span,
+        );
+        onViewportChange(setTimeWindow(viewport, nextStart, nextStart + span));
+      }
+    };
+  });
 
   const hasMap = Boolean(map);
   useEffect(() => {

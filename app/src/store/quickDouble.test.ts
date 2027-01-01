@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { backend, resetBackend } from "../test/backendMock";
 import { TRACKS } from "../test/fixtures";
+import { openTracksInQuickDouble } from "./actions";
 import { useLibrary } from "./library";
 import { playTrack, resetPlayer, seek, togglePlay, usePlayer } from "./player";
 import {
   loadDoublePair,
+  replaceQuickDoubleDeck,
   resetQuickDouble,
+  setCandidateFilters,
+  stepCandidateB,
   toggleDoublePlay,
   useQuickDouble,
 } from "./quickDouble";
@@ -86,6 +90,48 @@ describe("a pair that fails to load", () => {
       error: "can't decode",
     });
   });
+});
+
+describe("pairing one track", () => {
+  const messages = () => useToasts.getState().toasts.map((t) => t.message);
+
+  it("pairs it whatever the candidate list is filtered to", async () => {
+    setCandidateFilters({ query: "matches nothing" });
+    openTracksInQuickDouble([a.id]);
+    await settle();
+    const { trackAId, trackBId } = useQuickDouble.getState();
+    expect(trackAId).toBe(a.id);
+    expect(trackBId).not.toBeNull();
+
+    // Stepping follows the filters, so there is nothing to step to.
+    stepCandidateB(1);
+    expect(useQuickDouble.getState().trackBId).toBe(trackBId);
+    expect(backend.doublePrepare).toHaveBeenCalledOnce();
+  });
+
+  it("asks for a second track only when there is none to pair with", () => {
+    useLibrary.setState({
+      tracks: new Map(
+        [a, { ...b, missing_since: 1 }].map((track) => [track.id, track]),
+      ),
+      order: [a.id, b.id],
+    });
+    const needsTwo =
+      "Quick Double needs at least two playable tracks in your library.";
+    openTracksInQuickDouble([a.id]);
+    replaceQuickDoubleDeck("a", a.id);
+    replaceQuickDoubleDeck("b", a.id);
+    expect(messages()).toEqual([needsTwo, needsTwo, needsTwo]);
+    expect(backend.doublePrepare).not.toHaveBeenCalled();
+  });
+
+  it.each(["a", "b"] as const)(
+    "says a track dropped on Deck %s has left the library, not that there are too few",
+    (side) => {
+      replaceQuickDoubleDeck(side, 99);
+      expect(messages()).toEqual(["This track is no longer in the library."]);
+    },
+  );
 });
 
 it("tries again when a library track change superseded the prepare", async () => {

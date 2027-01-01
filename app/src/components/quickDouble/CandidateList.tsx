@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronUp, Search } from "lucide-react";
 import { useMemo } from "react";
-import { formatBpm, trackTitle } from "../../lib/format";
+import { formatBpm, plural, trackTitle } from "../../lib/format";
 import {
   formatStretchPct,
   rankDeckBCandidates,
@@ -17,9 +17,12 @@ import {
   setCandidateFilters,
   stepCandidateB,
 } from "../../store/quickDouble";
-import { endTrackDrag, startTrackDrag } from "../../store/trackDrag";
+import {
+  endTrackDrag,
+  startTrackDrag,
+  TRACK_DRAG_TYPE,
+} from "../../store/trackDrag";
 import { openTrackInspect } from "../../store/ui";
-import { TRACK_DRAG_TYPE } from "../TrackTable";
 
 export function CandidateList({
   trackA,
@@ -186,7 +189,7 @@ export function CandidateList({
         >
           {candidates.length > candidateLimit
             ? `Showing ${candidateLimit.toLocaleString()} of ${candidates.length.toLocaleString()}`
-            : `${candidates.length.toLocaleString()} ${candidates.length === 1 ? "candidate" : "candidates"}`}
+            : plural(candidates.length, "candidate")}
         </span>
         <div className="qd-step-buttons">
           <button

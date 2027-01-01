@@ -205,19 +205,18 @@ function warmNextSet(): void {
     })
     .finally(() => {
       warming = null;
-      const current = useSets
-        .getState()
-        .catalog?.recordings.find(
-          (item) => item.path === useSets.getState().selected,
-        );
-      if (
-        current &&
-        useSets.getState().analyses.get(current.path) === "loading"
-      ) {
-        loadSelectedSet(current);
-      }
-      warmNextSet();
+      resumeSetWork();
     });
+}
+
+/** Once a file is done, loads the selected set if it waits, then warms more. */
+function resumeSetWork(): void {
+  const { catalog, selected, analyses } = useSets.getState();
+  const current = catalog?.recordings.find((item) => item.path === selected);
+  if (current && analyses.get(current.path) === "loading") {
+    loadSelectedSet(current);
+  }
+  warmNextSet();
 }
 
 function setReport(path: string, report: SetAnalysis | string): void {
@@ -246,17 +245,7 @@ function loadSelectedSet(set: DjSet): void {
     .then(publish, (error: unknown) => publish(errorMessage(error)))
     .finally(() => {
       loading.delete(set.path);
-      const current = useSets
-        .getState()
-        .catalog?.recordings.find(
-          (item) => item.path === useSets.getState().selected,
-        );
-      if (
-        current &&
-        useSets.getState().analyses.get(current.path) === "loading"
-      )
-        loadSelectedSet(current);
-      warmNextSet();
+      resumeSetWork();
     });
 }
 

@@ -1,4 +1,4 @@
-import { useState, type DragEvent, type MouseEvent } from "react";
+import { useState, type MouseEvent } from "react";
 import { formatBpm, formatClock, trackTitle } from "../../lib/format";
 import { formatStretchPct } from "../../lib/quickDouble";
 import type {
@@ -18,10 +18,13 @@ import {
   toggleDeckSolo,
 } from "../../store/quickDouble";
 import { notify } from "../../store/toasts";
-import { useTrackDrag } from "../../store/trackDrag";
+import {
+  draggedTrackIds,
+  TRACK_DRAG_TYPE,
+  useTrackDrag,
+} from "../../store/trackDrag";
 import { openTrackInspect } from "../../store/ui";
 import { AnalysisLevel, deckAnalysisLevel } from "../AnalysisLevel";
-import { TRACK_DRAG_TYPE } from "../TrackTable";
 import { DropLockedWaveform } from "./DropLockedWaveform";
 
 export function DeckCard({
@@ -59,19 +62,6 @@ export function DeckCard({
   const draggedIds = useTrackDrag((s) => s.ids);
   const isDropOver = htmlDropOver || nativeDropOver;
   const draggedCount = draggedIds?.length ?? 1;
-
-  const parseDraggedIds = (event: DragEvent): number[] | null => {
-    const data = event.dataTransfer.getData(TRACK_DRAG_TYPE);
-    if (data) {
-      try {
-        const parsed = JSON.parse(data) as number[];
-        if (Array.isArray(parsed)) return parsed;
-      } catch {
-        // Ignore malformed drag payloads.
-      }
-    }
-    return useTrackDrag.getState().ids;
-  };
 
   const onDeckContextMenu = (event: MouseEvent) => {
     event.preventDefault();
@@ -125,7 +115,7 @@ export function DeckCard({
         setHtmlDropOver(false);
         if (!event.dataTransfer.types.includes(TRACK_DRAG_TYPE)) return;
         event.preventDefault();
-        const ids = parseDraggedIds(event);
+        const ids = draggedTrackIds(event.dataTransfer);
         if (!ids || ids.length === 0) return;
         if (ids.length === 1) {
           replaceQuickDoubleDeck(side, ids[0]);

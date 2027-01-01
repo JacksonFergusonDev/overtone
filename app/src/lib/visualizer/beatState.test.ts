@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { BeatStructure } from "../types";
-import { evaluateBeatState, sectionStartBars } from "./beatState";
+import {
+  evaluateBeatState,
+  lastIndexAtOrBefore,
+  sectionStartBars,
+} from "./beatState";
 
 describe("beat evaluation", () => {
   it("finds the bar, the beat in it, and the section", () => {
@@ -54,4 +58,12 @@ describe("beat evaluation", () => {
     // Section starts agree with the bar counter at the boundary.
     expect(evaluateBeatState(structure, downbeats[8]).barNumber).toBe(9);
   });
+});
+
+it("finds the last index at or before a value", () => {
+  expect(lastIndexAtOrBefore([], 1)).toBe(-1);
+  expect(lastIndexAtOrBefore([2, 4, 6], 1.9)).toBe(-1);
+  expect(lastIndexAtOrBefore([2, 4, 6], 2)).toBe(0);
+  expect(lastIndexAtOrBefore([2, 4, 4, 6], 4)).toBe(2);
+  expect(lastIndexAtOrBefore([2, 4, 6], 99)).toBe(2);
 });

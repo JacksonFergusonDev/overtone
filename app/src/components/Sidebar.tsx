@@ -33,12 +33,17 @@ import {
   goTo,
   openTracksInQuickDouble,
 } from "../store/actions";
+import { isFlaggedVerdict } from "../lib/filter";
 import { openContextMenu } from "../store/contextMenu";
-import { isFlaggedVerdict, useCheck } from "../store/check";
+import { useCheck } from "../store/check";
 import { createVibe, moveVibe, renameVibe, useLibrary } from "../store/library";
 import { useNeedsReviewCount, useVibeCounts } from "../store/selectors";
 import { notify, notifyError } from "../store/toasts";
-import { useTrackDrag } from "../store/trackDrag";
+import {
+  draggedTrackIds,
+  TRACK_DRAG_TYPE,
+  useTrackDrag,
+} from "../store/trackDrag";
 import { isTool, navView, showVibe, useUi, type View } from "../store/ui";
 import {
   deleteVibeWithConfirm,
@@ -52,7 +57,6 @@ import {
   useVibeEditor,
 } from "../store/vibeEditor";
 import { shortcutOf } from "../menu/spec";
-import { TRACK_DRAG_TYPE } from "./TrackTable";
 import {
   CheckIcon,
   DuplicatesIcon,
@@ -333,19 +337,6 @@ function QuickDoubleNavItem() {
   const phone = useMediaQuery(PHONE_LAYOUT);
   const draggedCount = draggedIds?.length ?? 0;
 
-  const parseDraggedIds = (event: DragEvent): number[] | null => {
-    const data = event.dataTransfer.getData(TRACK_DRAG_TYPE);
-    if (data) {
-      try {
-        const parsed = JSON.parse(data) as number[];
-        if (Array.isArray(parsed)) return parsed;
-      } catch {
-        // Ignore malformed payloads.
-      }
-    }
-    return useTrackDrag.getState().ids;
-  };
-
   return (
     <button
       type="button"
@@ -378,7 +369,7 @@ function QuickDoubleNavItem() {
         setHtmlOver(null);
         if (!event.dataTransfer.types.includes(TRACK_DRAG_TYPE)) return;
         event.preventDefault();
-        const ids = parseDraggedIds(event);
+        const ids = draggedTrackIds(event.dataTransfer);
         if (!ids || ids.length === 0) return;
         if (ids.length > 2) {
           notify("Quick Double accepts at most two tracks.");

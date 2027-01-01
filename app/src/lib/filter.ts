@@ -72,12 +72,19 @@ export function verdictOf(track: Track): QualityVerdict {
   return track.quality?.verdict ?? "unchecked";
 }
 
+/** Whether the analyzer flagged a file for you to check by ear. */
+export function isFlaggedVerdict(
+  verdict: QualityVerdict | null | undefined,
+): boolean {
+  return verdict === "warning" || verdict === "suspect";
+}
+
 /** Flagged by the analyzer and not yet decided on by the DJ. */
 export function needsReview(track: Track): boolean {
   const quality = track.quality;
   return (
     quality !== null &&
-    (quality.verdict === "warning" || quality.verdict === "suspect") &&
+    isFlaggedVerdict(quality.verdict) &&
     quality.review === "unreviewed"
   );
 }

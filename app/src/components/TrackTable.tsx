@@ -15,6 +15,7 @@ import {
 } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import {
+  bars,
   formatAudio,
   formatBpm,
   formatDuration,
@@ -45,7 +46,11 @@ import {
   usePlayer,
 } from "../store/player";
 import { currentVisibleIds, useVibeMap } from "../store/selectors";
-import { endTrackDrag, startTrackDrag } from "../store/trackDrag";
+import {
+  endTrackDrag,
+  startTrackDrag,
+  TRACK_DRAG_TYPE,
+} from "../store/trackDrag";
 import {
   dispatchSelection,
   openTrackInspect,
@@ -67,8 +72,6 @@ const PHONE_ROW_HEIGHT = 56;
  * layout and would otherwise render no rows.
  */
 export const TableRectContext = createContext<Rect | null>(null);
-
-export const TRACK_DRAG_TYPE = "application/x-overtone-tracks";
 
 interface Column {
   id: string;
@@ -112,10 +115,6 @@ const PLAYS_COLUMN: Column = {
   sort: "plays",
   className: "col-plays num",
 };
-
-function bars(count: number): string {
-  return `${count} ${count === 1 ? "bar" : "bars"}`;
-}
 
 /** Hover text for the Intro or Outro cell. */
 export function mixTitle(

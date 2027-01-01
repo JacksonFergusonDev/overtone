@@ -1,3 +1,4 @@
+import { isFlaggedVerdict } from "../lib/filter";
 import { plural } from "../lib/format";
 import { create } from "zustand";
 import { AUDIO_EXTENSIONS } from "../bindings/audioExtensions";
@@ -103,10 +104,6 @@ export function isArchivePath(path: string): boolean {
  */
 export function isCheckDropPath(path: string): boolean {
   return isArchivePath(path) || path.toLowerCase().endsWith(".rar");
-}
-
-export function isFlaggedVerdict(verdict: QualityVerdict): boolean {
-  return verdict === "warning" || verdict === "suspect";
 }
 
 export function filteredCheckItems(

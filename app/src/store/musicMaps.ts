@@ -3,7 +3,7 @@
  */
 import { create } from "zustand";
 import { backend } from "../lib/backend";
-import { formatClock } from "../lib/format";
+import { formatClock, plural } from "../lib/format";
 import type {
   MapSource,
   MusicMap,
@@ -193,7 +193,7 @@ export function describeTrackMapProgress(progress: TrackMapProgress) {
         seconds === null
           ? undefined
           : seconds < 60
-            ? `${seconds} ${seconds === 1 ? "second" : "seconds"}`
+            ? plural(seconds, "second")
             : formatClock(seconds);
       return {
         label:

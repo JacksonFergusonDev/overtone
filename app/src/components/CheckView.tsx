@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { isFlaggedVerdict } from "../lib/filter";
 import {
   formatBytes,
   formatDuration,
@@ -40,7 +41,6 @@ import {
   closeCheckInspect,
   ensureCheckForensics,
   filteredCheckItems,
-  isFlaggedVerdict,
   loadCheckSpectrogram,
   loadCheckWaveform,
   openCheckInspect,

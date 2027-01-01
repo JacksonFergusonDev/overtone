@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { PHONE_LAYOUT, useMediaQuery } from "../hooks/useMediaQuery";
-import { formatClock, trackTitle } from "../lib/format";
+import { bars, formatClock, trackTitle } from "../lib/format";
 import {
   TRANSITION_PRESET_DESCRIPTIONS,
   TRANSITION_PRESET_LABELS,
@@ -164,8 +164,7 @@ export function QuickDoubleView() {
               title="Both decks have active vocals simultaneously during the shaded bars"
             >
               <AlertTriangle size={12} aria-hidden="true" /> Vocal clash (
-              {comp.vocal_clash_bars}{" "}
-              {comp.vocal_clash_bars === 1 ? "bar" : "bars"})
+              {bars(comp.vocal_clash_bars)})
             </span>
           )}
           {(comp.grid_review_a ||
