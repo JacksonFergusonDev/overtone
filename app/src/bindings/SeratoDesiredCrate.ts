@@ -11,4 +11,9 @@ segments: Array<string>,
 /**
  * Absolute paths of the tracks, in the order they should be added.
  */
-tracks: Array<string>, };
+tracks: Array<string>, 
+/**
+ * Whether the crate has to hold the tracks in exactly this order. If
+ * not, an existing crate keeps its order and new tracks go at the end.
+ */
+ordered: boolean, };

@@ -1387,3 +1387,20 @@ fn ls_padded_filters_to_zero_padded_bit_depth_tracks() {
     assert_eq!(items[0]["id"], padded_id.0);
     assert_eq!(items[0]["quality"]["bit_depth_padded"], true);
 }
+
+#[test]
+fn block_names_and_missing_blocks_have_their_own_errors() {
+    let dir = TempDir::new().expect("tempdir");
+    let (ok, blocks) = run_json(&dir, &["block", "ls"]);
+    assert!(ok, "{blocks}");
+    assert_eq!(blocks, serde_json::json!([]));
+    for (args, code) in [
+        (&["block", "delete", "Nope"][..], "not_found"),
+        (&["block", "delete", "a/b"][..], "invalid_block"),
+        (&["block", "create", "Peak", "999"][..], "not_found"),
+    ] {
+        let (ok, err) = run_json(&dir, args);
+        assert!(!ok);
+        assert_eq!(err["error"]["code"], code, "{args:?}: {err}");
+    }
+}

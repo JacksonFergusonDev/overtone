@@ -24,7 +24,7 @@ use commands::history;
 #[cfg(desktop)]
 use commands::mirror;
 use commands::{
-    apple, backups, check, collection, companion, double, files, library, metadata, player,
+    apple, backups, blocks, check, collection, companion, double, files, library, metadata, player,
     quality, sets, stage as native, sync, tags, update, vibes,
 };
 pub use error::CommandError;
@@ -98,6 +98,16 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         vibes::delete_vibe,
         vibes::assign_vibe,
         vibes::unassign_vibe,
+        blocks::list_blocks,
+        blocks::create_block,
+        blocks::rename_block,
+        blocks::set_block_notes,
+        blocks::set_block_tracks,
+        blocks::delete_block,
+        blocks::list_transitions,
+        blocks::save_transition,
+        blocks::annotate_transition,
+        blocks::delete_transition,
         sync::dj_apps_running,
         sync::plan_serato_sync,
         sync::apply_serato_sync,
@@ -481,6 +491,8 @@ mod tests {
             ("delete_usb_profile", serde_json::json!({ "name": "Booth" })),
             ("audio_output_devices", serde_json::json!({})),
             ("double_state", serde_json::json!({})),
+            ("list_blocks", serde_json::json!({})),
+            ("list_transitions", serde_json::json!({})),
             ("double_stop", serde_json::json!({})),
             ("play_history_report", serde_json::json!({ "query": {} })),
             ("play_history_log", serde_json::json!({ "query": {} })),

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-transitions"
+description = "Enables the list_transitions command without any pre-configured scope."
+commands.allow = ["list_transitions"]
+
+[[permission]]
+identifier = "deny-list-transitions"
+description = "Denies the list_transitions command without any pre-configured scope."
+commands.deny = ["list_transitions"]

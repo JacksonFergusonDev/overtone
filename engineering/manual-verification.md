@@ -210,8 +210,8 @@ Do this on clones: `cp -c` a few analysed files (an ID3v2.3 MP3, an ID3v2.4 MP3,
 Test on a throwaway Serato library: a spare macOS user account, or temporarily swap in a copy of `~/Music/_Serato_` and `~/Library/Application Support/Serato` with Serato closed, and restore the originals afterwards. Serato 4 keeps its library in `master.sqlite` and tracks each `.crate` file's size and MD5, so its behavior with externally written crates is the main unknown.
 
 - [ ] With Serato closed, `ot sync serato --dry-run` shows the expected crates under `Overtone`, and `ot sync serato` writes them.
-- [ ] On launch, Serato DJ 4 shows the `Overtone` crate with nested vibe crates and the right tracks, in a sensible position in the crate list.
-- [ ] The crates survive a second launch: Serato doesn't remove them or rewrite them from its own database.
+- [ ] On launch, Serato DJ 4 shows the `Overtone` crate with nested vibe crates and the right tracks, in a sensible position in the crate list. December 31, 2026: Serato DJ Pro 5.0.0 imports crates written by hand in the same format. Serato 4, and crates from `ot sync`, are still open.
+- [x] The crates survive a second launch: Serato doesn't remove them or rewrite them from its own database. December 31, 2026: passes in Serato DJ Pro 5.0.0 on macOS with a throwaway library.
 - [ ] Tracks that weren't in the Serato library before show their metadata correctly.
 - [ ] Your own crates outside `Overtone` are unchanged.
 - [ ] Renaming a vibe (`ot vibe rename`), syncing again, and relaunching moves the crate; deleting a vibe removes its crate. Backups of replaced crate files appear under `~/Library/Application Support/com.jacksonferguson.overtone/backups/serato/`.
@@ -219,6 +219,17 @@ Test on a throwaway Serato library: a spare macOS user account, or temporarily s
 - [ ] Tracks on an external drive sync into that drive's `/Volumes/<Drive>/_Serato_` folder and appear in Serato (no external-drive sample has been tested yet).
 - [ ] After syncing a drive, take its tracks out of all their vibes and preview the sync with the drive connected. The preview lists only Overtone's crates on that drive for removal; after applying, Serato shows them gone and your own crates unchanged. Unplug the drive and preview again: a warning names it, and the rest still syncs.
 - [ ] Serato DJ 3.x, if you still use it, also picks up the crates.
+
+### Blocks and saved transitions
+
+Use a throwaway Serato library for the sync checks. Serato's own handling of ordered crates passed on December 31, 2026 ([results](decisions/dj-software-sync.md#what-serato-dj-pro-500-does-with-written-crates-december-31-2026)); these check what Overtone writes.
+
+- [ ] Make a block of four tracks that is not in title or artist order, and sync. Serato shows it under **Overtone > Blocks** in block order, without clicking a column.
+- [ ] Reorder the block and sync again. The preview says the order changes, and Serato shows the new order.
+- [ ] Reorder the crate in Serato, quit, and preview a sync. The preview lists a new order, and applying it brings back Overtone's.
+- [ ] Import the Rekordbox XML and load the Traktor collection: the block's playlist is in order in both.
+- [ ] In the packaged app, save a transition in Quick Double with a changed nudge, bar offset, and preset. Open it from the block after a restart: it sounds the same.
+- [ ] Judge whether the good matches under a block are useful next tracks, and whether the facts between two tracks are the ones you want to see.
 
 ### Serato smart crates
 

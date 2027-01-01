@@ -1,6 +1,7 @@
 pub mod apple;
 pub mod audit;
 pub mod backup;
+pub mod blocks;
 pub mod check;
 pub mod convert;
 pub mod duplicates;

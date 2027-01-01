@@ -5,6 +5,7 @@
 //! desktop app and CLI.
 
 mod backups;
+mod blocks;
 mod collection_import;
 mod companion;
 mod conversions;

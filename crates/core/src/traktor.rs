@@ -155,7 +155,7 @@ fn prepare(library: &Library, collection: Option<&Path>) -> Result<Prepared, Cor
     let vibe_tree = VibeTree::from_library(library)?;
     let mut keys = BTreeMap::new();
     let mut skipped_tracks = Vec::new();
-    for track in vibe_tree.tracks_in_vibes() {
+    for track in vibe_tree.tracks() {
         let found = traktor::location_for(Path::new(&track.path), &scan.startup_volume)
             .and_then(|location| scan.lookup(&location.key()).map(str::to_string));
         match found {
@@ -172,10 +172,10 @@ fn prepare(library: &Library, collection: Option<&Path>) -> Result<Prepared, Cor
     let track_count = keys.values().collect::<HashSet<_>>().len();
 
     let tree = vibe_tree.playlists();
-    let has_vibes = !tree.is_empty();
+    let has_playlists = !tree.is_empty();
     let mut playlists = Vec::new();
     let nodes = convert(tree, &keys, &mut Vec::new(), &mut playlists);
-    let folder = has_vibes.then(|| traktor::render_overtone_folder(&nodes, scan.newline));
+    let folder = has_playlists.then(|| traktor::render_overtone_folder(&nodes, scan.newline));
 
     let existing = scan.overtone_bytes(&bytes);
     let changed = existing != folder.as_deref().map(str::as_bytes);

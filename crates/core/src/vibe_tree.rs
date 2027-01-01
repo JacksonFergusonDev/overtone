@@ -1,4 +1,4 @@
-//! App-neutral projection of Overtone's vibes and their present tracks.
+//! App-neutral projection of Overtone's vibes, blocks and their present tracks.
 //!
 //! Serato crates, Rekordbox XML playlists, Rekordbox `master.db` My Tags,
 //! Traktor `collection.nml` playlists, and CDJ USB `export.pdb` playlists all
@@ -9,12 +9,15 @@
 //!   same-named [`VibeTreeNode::Playlist`] for its direct tracks (omitted when
 //!   empty), followed by its child nodes.
 //! - A vibe without child vibes becomes a leaf [`VibeTreeNode::Playlist`].
+//! - Blocks become playlists in one folder after the vibes, in the block's own
+//!   order. A track that comes back later in a block is listed once, at its
+//!   first place: Serato drops repeats.
 //! - Missing tracks are always excluded.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use overtone_library::Library;
-use overtone_model::{Track, TrackId, Vibe, VibeId, VibePath};
+use overtone_model::{Block, Track, TrackId, Vibe, VibeId, VibePath};
 
 use crate::CoreError;
 
@@ -25,6 +28,16 @@ pub struct VibeEntry {
     pub path: VibePath,
     pub tracks: Vec<TrackId>,
 }
+
+/// One block and its present tracks in the block's order, without repeats.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockEntry {
+    pub name: String,
+    pub tracks: Vec<TrackId>,
+}
+
+/// What the folder holding the blocks is called, unless a vibe has the name.
+const BLOCKS_FOLDER: &str = "Blocks";
 
 /// One node in the app-neutral playlist tree projected from vibes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,21 +129,23 @@ impl RawVibeNode {
     }
 }
 
-/// App-neutral projection of a library's vibes and present tracks.
+/// App-neutral projection of a library's vibes, blocks and present tracks.
 #[derive(Debug, Clone)]
 pub struct VibeTree {
     flat: Vec<VibeEntry>,
+    blocks: Vec<BlockEntry>,
     tracks: Vec<Track>,
     track_index: BTreeMap<TrackId, usize>,
     roots: Vec<RawVibeNode>,
 }
 
 impl VibeTree {
-    /// Projects all vibes in `library` together with their present tracks.
+    /// Projects all vibes and blocks in `library` with their present tracks.
     pub fn from_library(library: &Library) -> Result<Self, CoreError> {
         let vibes = library.vibes()?;
+        let blocks = library.blocks()?;
         let tracks = library.tracks()?;
-        Ok(Self::from_parts(vibes, tracks, 0))
+        Ok(Self::from_parts(vibes, blocks, tracks, 0))
     }
 
     /// Projects a single vibe (and optionally its descendants) rooted at
@@ -148,10 +163,15 @@ impl VibeTree {
             .filter(|v| v.id == root.id || (recursive && root.path.is_ancestor_of(&v.path)))
             .collect();
         let tracks = library.tracks()?;
-        Ok(Self::from_parts(vibes, tracks, strip_prefix))
+        Ok(Self::from_parts(vibes, Vec::new(), tracks, strip_prefix))
     }
 
-    fn from_parts(vibes: Vec<Vibe>, tracks: Vec<Track>, strip_prefix: usize) -> Self {
+    fn from_parts(
+        vibes: Vec<Vibe>,
+        blocks: Vec<Block>,
+        tracks: Vec<Track>,
+        strip_prefix: usize,
+    ) -> Self {
         let mut root = RawVibeNode::new("");
         let mut segments_by_vibe: BTreeMap<VibeId, Vec<String>> = BTreeMap::new();
         for vibe in &vibes {
@@ -161,11 +181,17 @@ impl VibeTree {
             segments_by_vibe.insert(vibe.id, rel.to_vec());
         }
 
+        let in_blocks: HashSet<TrackId> = blocks
+            .iter()
+            .flat_map(|block| &block.tracks)
+            .map(|entry| entry.track_id)
+            .collect();
+
         let mut by_vibe: BTreeMap<VibeId, Vec<TrackId>> = BTreeMap::new();
         let mut kept_tracks = Vec::new();
         let mut track_index = BTreeMap::new();
         for track in tracks.into_iter().filter(|t| t.missing_since.is_none()) {
-            let mut in_any = false;
+            let mut in_any = in_blocks.contains(&track.id);
             for &vibe_id in &track.vibes {
                 if let Some(rel) = segments_by_vibe.get(&vibe_id) {
                     root.descend(rel).track_ids.push(track.id);
@@ -192,18 +218,36 @@ impl VibeTree {
             })
             .collect();
 
+        let blocks = blocks
+            .into_iter()
+            .map(|block| {
+                let mut seen = HashSet::new();
+                let tracks = block
+                    .tracks
+                    .iter()
+                    .map(|entry| entry.track_id)
+                    .filter(|id| track_index.contains_key(id) && seen.insert(*id))
+                    .collect();
+                BlockEntry {
+                    name: block.name,
+                    tracks,
+                }
+            })
+            .collect();
+
         Self {
             flat,
+            blocks,
             tracks: kept_tracks,
             track_index,
             roots: root.children,
         }
     }
 
-    /// Whether there are any vibes in this projection.
+    /// Whether there are no vibes and no blocks in this projection.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.roots.is_empty()
+        self.roots.is_empty() && self.blocks.is_empty()
     }
 
     /// Flat list of vibes in library order, each with its present direct tracks.
@@ -212,10 +256,28 @@ impl VibeTree {
         &self.flat
     }
 
-    /// Every present track that belongs to at least one vibe in this tree,
+    /// Blocks sorted by name, each with its present tracks.
+    #[must_use]
+    pub fn blocks(&self) -> &[BlockEntry] {
+        &self.blocks
+    }
+
+    /// The top-level folder for the blocks. It avoids the vibes' names, so a
+    /// vibe called `Blocks` and the blocks never share a crate.
+    #[must_use]
+    pub fn blocks_folder(&self) -> String {
+        let free = |name: &String| !self.roots.iter().any(|root| root.slug == slug(name));
+        std::iter::once(BLOCKS_FOLDER.to_owned())
+            .chain(std::iter::once("Set Blocks".to_owned()))
+            .chain((2..).map(|n| format!("Set Blocks {n}")))
+            .find(free)
+            .unwrap_or_else(|| BLOCKS_FOLDER.to_owned())
+    }
+
+    /// Every present track that belongs to a vibe or block in this tree,
     /// in library path order, each appearing once.
     #[must_use]
-    pub fn tracks_in_vibes(&self) -> &[Track] {
+    pub fn tracks(&self) -> &[Track] {
         &self.tracks
     }
 
@@ -234,15 +296,30 @@ impl VibeTree {
     }
 
     /// Projects the hierarchy into [`VibeTreeNode<T>`] nodes using `map_tracks`
-    /// to resolve each vibe's direct track list.
+    /// to resolve the track list of each vibe and block (which has no path).
     pub fn project_playlists<T>(
         &self,
         mut map_tracks: impl FnMut(Option<&VibePath>, &[TrackId]) -> Vec<T>,
     ) -> Vec<VibeTreeNode<T>> {
-        self.roots
+        let mut nodes: Vec<_> = self
+            .roots
             .iter()
             .map(|node| node.project(&mut map_tracks))
-            .collect()
+            .collect();
+        if !self.blocks.is_empty() {
+            nodes.push(VibeTreeNode::Folder {
+                name: self.blocks_folder(),
+                children: self
+                    .blocks
+                    .iter()
+                    .map(|block| VibeTreeNode::Playlist {
+                        name: block.name.clone(),
+                        tracks: map_tracks(None, &block.tracks),
+                    })
+                    .collect(),
+            });
+        }
+        nodes
     }
 }
 
@@ -309,7 +386,7 @@ mod tests {
         let tree = VibeTree::from_library(&library).expect("tree");
 
         assert!(!tree.is_empty());
-        let present_ids: Vec<TrackId> = tree.tracks_in_vibes().iter().map(|t| t.id).collect();
+        let present_ids: Vec<TrackId> = tree.tracks().iter().map(|t| t.id).collect();
         assert_eq!(present_ids, vec![ids[0], ids[2]]);
         assert!(tree.track(ids[0]).is_some());
         assert!(tree.track(ids[1]).is_none(), "missing track excluded");
@@ -475,7 +552,7 @@ mod tests {
         let tree = VibeTree::from_library(&library).expect("tree");
         assert!(tree.is_empty());
         assert!(tree.flat_vibes().is_empty());
-        assert!(tree.tracks_in_vibes().is_empty());
+        assert!(tree.tracks().is_empty());
         assert!(tree.playlists().is_empty());
     }
 
@@ -489,5 +566,50 @@ mod tests {
         let names: Vec<_> = root.children.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["deep-cuts"]);
         assert_eq!(root.children[0].children[0].name, "Late");
+    }
+
+    #[test]
+    fn blocks_follow_the_vibes_in_their_own_order() {
+        let (library, ids, _) = seeded_library();
+        let missing = library
+            .tracks()
+            .expect("tracks")
+            .into_iter()
+            .find(|track| track.missing_since.is_some())
+            .expect("a missing track")
+            .id;
+        let in_a_vibe = VibeTree::from_library(&library)
+            .expect("tree")
+            .tracks()
+            .len();
+        let (extra, _) = library
+            .upsert_scanned(&ScannedTrack {
+                path: "/m/z.flac".into(),
+                ..ScannedTrack::default()
+            })
+            .expect("track");
+        library
+            .create_block("Peak", &[extra, ids[0], missing, extra])
+            .expect("block");
+
+        let tree = VibeTree::from_library(&library).expect("tree");
+        assert_eq!(tree.tracks().len(), in_a_vibe + 1, "only in a block");
+        assert_eq!(tree.blocks()[0].tracks, [extra, ids[0]]);
+        assert_eq!(
+            tree.playlists().last(),
+            Some(&VibeTreeNode::Folder {
+                name: "Blocks".into(),
+                children: vec![VibeTreeNode::Playlist {
+                    name: "Peak".into(),
+                    tracks: vec![extra, ids[0]],
+                }],
+            })
+        );
+
+        library
+            .create_vibe(&"blocks/Late".parse().expect("vibe"))
+            .expect("vibe");
+        let tree = VibeTree::from_library(&library).expect("tree");
+        assert_eq!(tree.blocks_folder(), "Set Blocks");
     }
 }

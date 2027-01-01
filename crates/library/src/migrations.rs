@@ -42,6 +42,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0032_organization_history.sql"),
     include_str!("../migrations/0033_companion_outbox_track_id.sql"),
     include_str!("../migrations/0034_bit_depth_padded.sql"),
+    include_str!("../migrations/0035_blocks.sql"),
 ];
 
 /// Schema version this build creates and understands.

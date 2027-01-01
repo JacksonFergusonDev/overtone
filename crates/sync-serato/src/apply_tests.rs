@@ -10,6 +10,7 @@ fn want(fx: &Fixture, segments: &[&str], tracks: &[&str]) -> DesiredCrate {
     DesiredCrate {
         segments: segments.iter().map(|s| (*s).to_owned()).collect(),
         tracks: tracks.iter().map(|t| fx.track(t)).collect(),
+        ordered: false,
     }
 }
 

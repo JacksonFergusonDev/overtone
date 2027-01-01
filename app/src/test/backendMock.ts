@@ -5,6 +5,7 @@
  */
 import { vi } from "vitest";
 import type { CommandError } from "../api";
+import { mockBlocks } from "../dev/mockBlocks";
 import type { Backend } from "../lib/backend";
 import { defaultTransitionConfig } from "../lib/quickDouble";
 import type {
@@ -19,6 +20,7 @@ import { emptyHistory } from "./playHistory";
 type Mocked<T> = { [K in keyof T]: T[K] & ReturnType<typeof vi.fn> };
 
 function createBackend(): Mocked<Backend> {
+  const blocks = mockBlocks();
   let player: PlaybackState = {
     playing: false,
     position_sec: 0,
@@ -43,6 +45,16 @@ function createBackend(): Mocked<Backend> {
   };
 
   return {
+    listBlocks: vi.fn(blocks.listBlocks),
+    createBlock: vi.fn(blocks.createBlock),
+    renameBlock: vi.fn(blocks.renameBlock),
+    setBlockNotes: vi.fn(blocks.setBlockNotes),
+    setBlockTracks: vi.fn(blocks.setBlockTracks),
+    deleteBlock: vi.fn(blocks.deleteBlock),
+    listTransitions: vi.fn(blocks.listTransitions),
+    saveTransition: vi.fn(blocks.saveTransition),
+    annotateTransition: vi.fn(blocks.annotateTransition),
+    deleteTransition: vi.fn(blocks.deleteTransition),
     discoverCollection: vi.fn().mockResolvedValue([]),
     collectionStats: vi.fn().mockResolvedValue({
       tracks: 11,

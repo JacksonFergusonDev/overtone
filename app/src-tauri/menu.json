@@ -63,6 +63,7 @@
       { "id": "view.vibes", "title": "Vibes", "check": true },
       { "id": "view.library", "title": "All Tracks", "check": true, "key": "Cmd+1" },
       { "id": "view.sets", "title": "Sets", "check": true, "key": "Cmd+6" },
+      { "id": "view.blocks", "title": "Blocks", "check": true },
       { "id": "view.history", "title": "History", "check": true },
       { "id": "view.review", "title": "Needs Review", "check": true, "key": "Cmd+2" },
       { "id": "view.check", "title": "Check", "check": true, "key": "Cmd+7" },

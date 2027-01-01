@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use overtone_model::{MetadataField, VibePathError};
+use overtone_model::{BlockNameError, MetadataField, VibePathError};
 use thiserror::Error;
 
 /// Errors produced by library storage operations.
@@ -26,6 +26,10 @@ pub enum LibraryError {
     InvalidVibe(#[from] VibePathError),
     #[error("a vibe named {0:?} already exists")]
     VibeExists(String),
+    #[error(transparent)]
+    InvalidBlockName(#[from] BlockNameError),
+    #[error("a block named {0:?} already exists")]
+    BlockExists(String),
     #[error("{kind} {id} not found")]
     NotFound { kind: &'static str, id: i64 },
     #[error("no {kind} named {name:?}")]

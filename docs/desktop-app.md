@@ -62,7 +62,7 @@ To map your library, choose **Settings > Track maps > Map new tracks**, or run `
 
 On a Mac with macOS 27, the beat grid comes from two analyses: Overtone's own beat finder and Music Understanding. Mapping compares them for every track. Where they agree you get the more precise grid and BPM. Where they don't, the library highlights the BPM and the **Check grid** filter lists the track: open it in the Visualizer and listen with the beat pulses on to see whether the grid is right.
 
-For long recordings, open **Sets** and [listen to your DJ sets](dj-sets.md). To see what you've played in Serato, open [**History**](play-history.md).
+To chain tracks that mix well, open **Blocks** and [plan with blocks](blocks.md). For long recordings, open **Sets** and [listen to your DJ sets](dj-sets.md). To see what you've played in Serato, open [**History**](play-history.md).
 
 ## Tag vibes
 
@@ -143,6 +143,8 @@ Overtone lines up both tracks' drops on a shared bar grid (16 bars of buildup pl
 Toggle **Vocal Duck** alongside any preset to duck the non-vocal deck's mids automatically when only one track sings, and press `T` (or click **Tune**) to adjust anchor placement, transition duration (`Cut` to `32` bars), curve shape, filter sweep and resonance, echo division/wet/feedback, and reverb wet/decay live while the dual waveforms preview the volume curve, bass handoff, filter sweep, and FX tail.
 
 Each deck's anchor menu lists every detected drop alongside any Serato hot cues saved in the file. Below the two drop-locked waveforms, the candidate list ranks playable tracks by tempo closeness, Camelot key compatibility, and vocal overlap; press `J` and `K` (or click any row) to cycle candidate Track Bs while Deck A stays cached in memory, drag any candidate onto Deck A or Deck B (or click its **A** / **B** buttons) to replace either deck, drag 1 or 2 tracks from the track table onto **Quick Double** in the sidebar, or right-click tracks anywhere in the table or candidate list. A library track that is playing carries on when you open Quick Double, and the decks you pick load paused; press `Space` or **Play** to stop the track and start the double. A playing double likewise carries on when you leave, until you play a track. Overtone never writes anything to your audio files or DJ crates from Quick Double.
+
+Choose **Save transition** to keep a setup, or **Add to block…** to save it and chain the two tracks in a [block](blocks.md).
 
 ## Check metadata, sound, and files
 

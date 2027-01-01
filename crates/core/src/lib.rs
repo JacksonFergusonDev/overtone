@@ -163,6 +163,8 @@ impl CoreError {
             }
             Self::Library(LibraryError::InvalidVibe(_)) => ErrorCode::InvalidVibe,
             Self::Library(LibraryError::VibeExists(_)) => ErrorCode::VibeExists,
+            Self::Library(LibraryError::InvalidBlockName(_)) => ErrorCode::InvalidBlock,
+            Self::Library(LibraryError::BlockExists(_)) => ErrorCode::BlockExists,
             Self::Library(LibraryError::SchemaTooNew { .. }) => ErrorCode::SchemaTooNew,
             Self::Library(LibraryError::FieldNotAllowed { .. }) => ErrorCode::FieldNotAllowed,
             Self::Library(LibraryError::WouldReplace { .. }) => ErrorCode::WouldReplace,

@@ -1,3 +1,4 @@
+import { blockCommands } from "./api/blocks";
 import { checkCommands } from "./api/check";
 import { companionCommands } from "./api/companion";
 import { doubleCommands } from "./api/double";
@@ -145,6 +146,7 @@ export const commands = {
   ...libraryCommands,
   ...playerCommands,
   ...doubleCommands,
+  ...blockCommands,
   ...syncCommands,
   ...metadataCommands,
   ...filesCommands,

@@ -1,0 +1,238 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  addToBlock,
+  newBlock,
+  openTransition,
+  saveDouble,
+  useBlocks,
+} from "../store/blocks";
+import { loadDoublePair, useQuickDouble } from "../store/quickDouble";
+import { setView, useUi } from "../store/ui";
+import { backend, resetBackend } from "../test/backendMock";
+import { renderApp, resetStores } from "../test/render";
+
+vi.mock("../lib/backend", () => import("../test/backendMock"));
+
+beforeEach(() => {
+  resetBackend();
+  resetStores();
+});
+
+const order = () =>
+  useBlocks.getState().blocks[0].tracks.map(({ track_id }) => track_id);
+
+/** Opens the app on a block of these tracks. */
+async function openWith(...tracks: number[]) {
+  const app = await renderApp();
+  await act(() => newBlock(tracks));
+  return app;
+}
+
+/** Saves the transition from Alpha into Bravo that Quick Double opens with. */
+async function saveAlphaIntoBravo(user: {
+  click: (element: Element) => Promise<void>;
+}) {
+  await act(async () => {
+    setView("double");
+    await loadDoublePair(1, 2, { autoplay: false });
+  });
+  await user.click(screen.getByRole("button", { name: "Save transition" }));
+  await waitFor(() => expect(useBlocks.getState().transitions).toHaveLength(1));
+}
+
+describe("BlocksView", () => {
+  it("makes a block, names it and adds tracks to it", async () => {
+    const { user } = await renderApp();
+    await user.click(screen.getByRole("button", { name: "Blocks" }));
+    await user.click(screen.getByRole("button", { name: "New block" }));
+    const name = await screen.findByRole("textbox", { name: "Block name" });
+    expect(name).toHaveFocus();
+    await user.keyboard("Peak time{Enter}");
+    expect(
+      await screen.findByRole("button", { name: /Peak time 0 tracks/ }),
+    ).toBeInTheDocument();
+
+    await user.type(
+      screen.getByRole("searchbox", { name: "Find a track to add" }),
+      "brav",
+    );
+    await user.click(screen.getByRole("button", { name: "Add Bravo" }));
+    await waitFor(() => expect(order()).toEqual([2]));
+  });
+
+  it("keeps a refused name in its field and says why", async () => {
+    const { user } = await openWith(1);
+    const name = screen.getByRole("textbox", { name: "Block name" });
+    await user.clear(name);
+    await user.type(name, "a/b{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent("can't contain");
+    expect(name).toHaveValue("a/b");
+    expect(useBlocks.getState().blocks[0].name).toBe("Block 1");
+  });
+
+  it("reorders and removes tracks, and undoes a removal", async () => {
+    const { user } = await openWith(1, 2, 3);
+    await user.click(screen.getByRole("button", { name: "Move Bravo up" }));
+    expect(order()).toEqual([2, 1, 3]);
+    await user.click(screen.getByRole("button", { name: "Remove Alpha" }));
+    expect(order()).toEqual([2, 3]);
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(order()).toEqual([2, 1, 3]);
+    await waitFor(() =>
+      expect(backend.setBlockTracks).toHaveBeenCalledTimes(3),
+    );
+    expect(await backend.listBlocks()).toMatchObject([
+      { tracks: [{ track_id: 2 }, { track_id: 1 }, { track_id: 3 }] },
+    ]);
+  });
+
+  it("shows the saved order again when a change fails", async () => {
+    const { user } = await openWith(1, 2);
+    backend.setBlockTracks.mockRejectedValueOnce({
+      code: "database",
+      message: "disk full",
+    });
+    await user.click(screen.getByRole("button", { name: "Move Bravo up" }));
+    expect(await screen.findByText(/disk full/)).toBeInTheDocument();
+    await waitFor(() => expect(order()).toEqual([1, 2]));
+  });
+
+  it("keeps quick edits that are made while another is being saved", async () => {
+    await openWith(1);
+    const { id } = useBlocks.getState().blocks[0];
+    await act(() =>
+      Promise.all([addToBlock(id, [2]), addToBlock(id, [3])]).then(() => {}),
+    );
+    expect(order()).toEqual([1, 2, 3]);
+    expect((await backend.listBlocks())[0].tracks).toHaveLength(3);
+  });
+
+  it("says that a repeated track is exported once", async () => {
+    await openWith(1, 2, 1);
+    expect(
+      screen.getAllByText(/Exported once, at its first place/),
+    ).toHaveLength(1);
+  });
+
+  it("shows a transition saved in Quick Double and opens it as saved", async () => {
+    const { user } = await openWith(1, 2);
+    await saveAlphaIntoBravo(user);
+    expect(
+      screen.getByRole("button", { name: "Update transition" }),
+    ).toBeInTheDocument();
+
+    act(() => setView("blocks"));
+    const join = screen.getByRole("group", { name: "Mix Alpha into Bravo" });
+    expect(within(join).getByText(/Double Drop · /)).toBeInTheDocument();
+    await user.click(within(join).getByRole("button", { name: "Practiced" }));
+    await user.type(
+      within(join).getByRole("textbox", { name: "Notes on Alpha into Bravo" }),
+      "Swap bass on the 1",
+    );
+    await user.tab();
+    await waitFor(() =>
+      expect(useBlocks.getState().transitions[0]).toMatchObject({
+        notes: "Swap bass on the 1",
+        practiced: true,
+      }),
+    );
+
+    const { settings } = useBlocks.getState().transitions[0];
+    backend.doublePrepare.mockClear();
+    await user.click(
+      within(join).getByRole("button", { name: "Quick Double" }),
+    );
+    await waitFor(() => expect(backend.doublePrepare).toHaveBeenCalledTimes(1));
+    expect(backend.doublePrepare.mock.calls[0][0]).toMatchObject({
+      track_a: 1,
+      track_b: 2,
+      anchor_a_id: settings.point_a.anchor_id,
+      anchor_b_id: settings.point_b.anchor_id,
+      autoplay: false,
+    });
+    expect(useUi.getState().view).toBe("double");
+  });
+
+  it("says so when a saved drop is no longer there", async () => {
+    const { user } = await openWith(1, 2);
+    await saveAlphaIntoBravo(user);
+    const { settings } = useBlocks.getState().transitions[0];
+    act(() =>
+      useBlocks.setState(({ transitions }) => ({
+        transitions: transitions.map((saved) => ({
+          ...saved,
+          settings: {
+            ...settings,
+            point_a: { ...settings.point_a, position_sec: 999 },
+          },
+        })),
+      })),
+    );
+    act(() => setView("blocks"));
+    await user.click(
+      screen.getByRole("button", {
+        name: "Quick Double",
+        description: /as you saved it/,
+      }),
+    );
+    expect(
+      await screen.findByText(/isn't where it was when you saved/),
+    ).toBeInTheDocument();
+  });
+
+  it("finds a saved drop by its time once a new analysis renumbers it", async () => {
+    await openWith(1, 2);
+    await act(() => loadDoublePair(1, 2, { autoplay: false }));
+    const [drop] = useQuickDouble.getState().plan!.deck_a.anchors;
+    const saved = (await act(() => saveDouble()))!;
+    backend.doublePrepare.mockClear();
+    await act(() =>
+      openTransition({
+        ...saved,
+        settings: {
+          ...saved.settings,
+          point_a: { ...saved.settings.point_a, anchor_id: "drop-9" },
+        },
+      }),
+    );
+    expect(backend.doublePrepare.mock.lastCall?.[0]).toMatchObject({
+      anchor_a_id: drop.id,
+    });
+    expect(screen.queryByText(/isn't where it was/)).not.toBeInTheDocument();
+  });
+
+  it("continues a block that ends with Deck A's track", async () => {
+    const { user } = await openWith(3, 1);
+    await saveAlphaIntoBravo(user);
+    await user.click(screen.getByRole("button", { name: "Add to block…" }));
+    await user.click(screen.getByRole("menuitem", { name: "Block 1" }));
+    await waitFor(() => expect(order()).toEqual([3, 1, 2]));
+    const saved = useBlocks.getState().transitions[0];
+    expect(useBlocks.getState().blocks[0].tracks[1].transition_id).toBe(
+      saved.id,
+    );
+    expect(useQuickDouble.getState().plan).not.toBeNull();
+  });
+
+  it("adds tracks to a block from a track list", async () => {
+    const { user } = await openWith(1);
+    act(() => setView("library"));
+    await user.pointer({
+      keys: "[MouseRight]",
+      target: screen.getByRole("row", { name: /Bravo/ }),
+    });
+    await user.click(screen.getByRole("menuitem", { name: "Add to Block…" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Block 1" }));
+    await waitFor(() => expect(order()).toEqual([1, 2]));
+  });
+
+  it("deletes a block only once confirmed", async () => {
+    const { user } = await openWith(1);
+    await user.click(screen.getByRole("button", { name: "Delete…" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Delete block" }),
+    );
+    await waitFor(() => expect(useBlocks.getState().blocks).toEqual([]));
+  });
+});

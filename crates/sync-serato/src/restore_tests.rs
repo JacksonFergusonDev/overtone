@@ -14,6 +14,7 @@ fn sync(fx: &Fixture, desired: &[(&[&str], &[&str])]) -> PathBuf {
         .map(|(segments, tracks)| DesiredCrate {
             segments: segments.iter().map(|s| (*s).to_owned()).collect(),
             tracks: tracks.iter().map(|t| fx.track(t)).collect(),
+            ordered: false,
         })
         .collect();
     let plan = plan_sync(&fx.serato, &fx.home, DEFAULT_ROOT_CRATE, &desired).unwrap();
@@ -335,6 +336,7 @@ fn syncing_again_repairs_a_sync_that_stopped_partway_without_a_journal() {
             .map(|(segments, tracks)| DesiredCrate {
                 segments: segments.iter().map(|s| (*s).to_owned()).collect(),
                 tracks: tracks.iter().map(|t| fx.track(t)).collect(),
+                ordered: false,
             })
             .collect();
         let plan = plan_sync(&fx.serato, &fx.home, DEFAULT_ROOT_CRATE, &plan).unwrap();

@@ -17,6 +17,7 @@ named_enum! {
         AppleHelper => "apple_helper",
         Audio => "audio",
         BackupDamaged => "backup_damaged",
+        BlockExists => "block_exists",
         /// Another job of the same kind is already running.
         Busy => "busy",
         /// Another program changed the fields since Overtone wrote them, so none
@@ -31,6 +32,7 @@ named_enum! {
         FfmpegMissing => "ffmpeg_missing",
         FieldNotAllowed => "field_not_allowed",
         Internal => "internal",
+        InvalidBlock => "invalid_block",
         /// The two decks of a Quick Double hold the same track.
         InvalidPair => "invalid_pair",
         InvalidRoot => "invalid_root",
@@ -91,6 +93,7 @@ mod tests {
                 "apple_helper",
                 "audio",
                 "backup_damaged",
+                "block_exists",
                 "busy",
                 "changed_since",
                 "collection_changed",
@@ -101,6 +104,7 @@ mod tests {
                 "ffmpeg_missing",
                 "field_not_allowed",
                 "internal",
+                "invalid_block",
                 "invalid_pair",
                 "invalid_root",
                 "invalid_vibe",

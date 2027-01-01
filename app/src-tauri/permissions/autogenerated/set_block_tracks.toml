@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-block-tracks"
+description = "Enables the set_block_tracks command without any pre-configured scope."
+commands.allow = ["set_block_tracks"]
+
+[[permission]]
+identifier = "deny-set-block-tracks"
+description = "Denies the set_block_tracks command without any pre-configured scope."
+commands.deny = ["set_block_tracks"]
