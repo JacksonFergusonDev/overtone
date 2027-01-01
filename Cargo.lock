@@ -5035,6 +5035,7 @@ dependencies = [
  "overtone-testkit",
  "proptest",
  "rayon",
+ "rusqlite",
  "serde",
  "serde_json",
  "sevenz-rust2",

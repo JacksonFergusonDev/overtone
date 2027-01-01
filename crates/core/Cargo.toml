@@ -65,6 +65,7 @@ overtone-sync-rekordbox = { workspace = true, features = ["fixture"] }
 overtone-sync-serato = { workspace = true, features = ["fixture"] }
 overtone-testkit.workspace = true
 proptest.workspace = true
+rusqlite.workspace = true
 sevenz-rust2 = { workspace = true, features = ["compress"] }
 tempfile.workspace = true
 
