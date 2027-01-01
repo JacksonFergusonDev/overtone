@@ -496,11 +496,7 @@ impl Conductor {
     /// once per frame that advances the music, however many visualizers
     /// there are.
     pub fn step(&mut self, dt: f32, frame: &Frame) -> BeatState {
-        let dt = if dt.is_finite() {
-            dt.clamp(0.0, 0.1)
-        } else {
-            0.0
-        };
+        let dt = crate::frame_step(dt);
         let mut beat = self.beat_at(frame.position);
         let playing = frame.playing;
         if !playing {
