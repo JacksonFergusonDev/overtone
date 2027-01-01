@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-block-notes"
+description = "Enables the set_block_notes command without any pre-configured scope."
+commands.allow = ["set_block_notes"]
+
+[[permission]]
+identifier = "deny-set-block-notes"
+description = "Denies the set_block_notes command without any pre-configured scope."
+commands.deny = ["set_block_notes"]

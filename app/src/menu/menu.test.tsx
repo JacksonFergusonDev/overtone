@@ -491,11 +491,11 @@ describe("running items", () => {
   });
 
   it("exports the play history from the page's own table choice", async () => {
-    await renderApp();
     backend.playHistoryReport.mockImplementation(async (query) => {
       const report = emptyHistory(query);
       return { ...report, record: { ...report.record, entries: 3 } };
     });
+    await renderApp();
     vi.mocked(plugin.save).mockResolvedValue("/tmp/history");
     run("file.exportHistoryCsv");
     await waitFor(() =>

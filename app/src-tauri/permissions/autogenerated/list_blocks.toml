@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-blocks"
+description = "Enables the list_blocks command without any pre-configured scope."
+commands.allow = ["list_blocks"]
+
+[[permission]]
+identifier = "deny-list-blocks"
+description = "Denies the list_blocks command without any pre-configured scope."
+commands.deny = ["list_blocks"]

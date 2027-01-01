@@ -13,6 +13,7 @@ use crate::error::CommandError;
 
 pub mod apple;
 pub mod backups;
+pub mod blocks;
 pub mod check;
 pub mod collection;
 pub mod companion;
@@ -27,6 +28,7 @@ pub mod metadata;
 pub mod mirror;
 pub mod player;
 pub mod quality;
+pub mod set_plans;
 pub mod sets;
 pub mod stage;
 pub mod sync;

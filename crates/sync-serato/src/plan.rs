@@ -39,6 +39,9 @@ pub struct DesiredCrate {
     pub segments: Vec<String>,
     /// Absolute paths of the tracks, in the order they should be added.
     pub tracks: Vec<PathBuf>,
+    /// Whether the crate has to hold the tracks in exactly this order. If
+    /// not, an existing crate keeps its order and new tracks go at the end.
+    pub ordered: bool,
 }
 
 /// What a plan does to one crate file.
@@ -49,7 +52,12 @@ pub enum FileAction {
     /// The file doesn't exist yet.
     Create { tracks: usize },
     /// Existing file whose track list changes.
-    Update { added: usize, removed: usize },
+    Update {
+        added: usize,
+        removed: usize,
+        /// Whether tracks that stay change places.
+        reordered: bool,
+    },
     /// Nothing to do.
     Unchanged,
     /// A managed crate that no vibe asks for any more.
@@ -139,6 +147,7 @@ struct Wanted {
     segments: Vec<String>,
     /// `None` for a parent that only has to exist.
     tracks: Option<Vec<String>>,
+    ordered: bool,
 }
 
 pub(crate) struct Existing {
@@ -213,17 +222,20 @@ pub fn plan_sync(
                 wanted.push(Wanted {
                     segments: full[..depth].to_vec(),
                     tracks: None,
+                    ordered: false,
                 });
                 wanted.len() - 1
             });
         }
         if let Some(at) = index.get(&name_key(&name)).copied() {
             wanted[at].tracks.get_or_insert_with(Vec::new).extend(ptrks);
+            wanted[at].ordered |= crate_spec.ordered;
         } else {
             index.insert(name_key(&name), wanted.len());
             wanted.push(Wanted {
                 segments: full,
                 tracks: Some(ptrks),
+                ordered: crate_spec.ordered,
             });
         }
     }
@@ -278,7 +290,12 @@ pub fn plan_sync(
                 .unwrap_or(&filename)
                 .to_owned(),
         );
-        files.push(plan_file(filename, slot.tracks.as_deref(), on_disk)?);
+        files.push(plan_file(
+            filename,
+            slot.tracks.as_deref(),
+            slot.ordered,
+            on_disk,
+        )?);
     }
 
     let mut deletes: Vec<(&String, &Existing)> = existing
@@ -379,6 +396,7 @@ pub(crate) fn list_existing(dir: &Path) -> Result<HashMap<String, Existing>, Ser
 fn plan_file(
     filename: String,
     tracks: Option<&[String]>,
+    ordered: bool,
     on_disk: Option<Vec<u8>>,
 ) -> Result<SeratoFilePlan, SeratoError> {
     let wrap = |err: SeratoError| match err {
@@ -386,7 +404,11 @@ fn plan_file(
         other => other,
     };
     let Some(original) = on_disk else {
-        let mut file = CrateFile::new();
+        let mut file = if ordered {
+            CrateFile::new_ordered()
+        } else {
+            CrateFile::new()
+        };
         let paths = tracks.unwrap_or_default();
         file.set_track_paths(paths);
         return Ok(SeratoFilePlan {
@@ -436,6 +458,7 @@ fn plan_file(
         }
     }
     let removed = existing_records - kept_count;
+    let reordered = ordered && put_in_order(&mut kept, kept_count, tracks).map_err(wrap)?;
     let total = kept.len();
     file.set_track_records(kept);
     let bytes = file.to_bytes()?;
@@ -450,11 +473,42 @@ fn plan_file(
     }
     Ok(SeratoFilePlan {
         filename,
-        action: FileAction::Update { added, removed },
+        action: FileAction::Update {
+            added,
+            removed,
+            reordered,
+        },
         track_count: total,
         original: Some(original),
         new_bytes: Some(bytes),
     })
+}
+
+/// Sorts `records` into the order of `tracks`, with records that name no
+/// track first. Returns whether any of the first `kept`, which were in the
+/// crate already, changed places among themselves.
+fn put_in_order(
+    records: &mut Vec<Record>,
+    kept: usize,
+    tracks: &[String],
+) -> Result<bool, SeratoError> {
+    let places: HashMap<String, usize> = tracks
+        .iter()
+        .enumerate()
+        .map(|(at, ptrk)| (path_key(ptrk), at + 1))
+        .collect();
+    let mut placed = Vec::with_capacity(records.len());
+    for record in records.drain(..) {
+        let place = record
+            .track_path()?
+            .and_then(|path| places.get(&path_key(&path)).copied())
+            .unwrap_or(0);
+        placed.push((place, record));
+    }
+    let moved = !placed[..kept].is_sorted_by_key(|(place, _)| *place);
+    placed.sort_by_key(|(place, _)| *place);
+    records.extend(placed.into_iter().map(|(_, record)| record));
+    Ok(moved)
 }
 
 fn plan_neworder(

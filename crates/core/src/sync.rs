@@ -1,6 +1,6 @@
 //! Syncing vibes out to DJ software.
 //!
-//! Every vibe becomes a crate (Serato) or playlist (Rekordbox, Traktor)
+//! Every vibe and block becomes a crate (Serato) or playlist (Rekordbox, Traktor)
 //! under a top-level folder Overtone owns, so crates you made yourself are
 //! never touched. See `engineering/decisions/vibe-tags.md`.
 
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use overtone_fs::journal::{FileRole, NewContent, WriteFile, WriteSet};
 use overtone_fs::{Digest, FsError, ProtectedRoots};
 use overtone_library::Library;
-use overtone_model::{DjApp, Track};
+use overtone_model::{DjApp, Track, TrackId};
 use overtone_sync_rekordbox::{self as rekordbox, PlaylistNode, RekordboxXml, XmlTrack};
 use overtone_sync_serato as serato;
 pub use overtone_sync_serato::{FileAction, SeratoSyncPlan, SeratoTags, SmartCrateSummary};
@@ -68,21 +68,30 @@ pub fn read_serato_tags(path: &Path) -> Result<SeratoTags, CoreError> {
 }
 
 /// One desired crate per vibe, with the vibe's present (not missing) tracks
-/// in library path order.
+/// in library path order, then one per block and planned set in its own order.
 pub fn desired_crates(library: &Library) -> Result<Vec<serato::DesiredCrate>, CoreError> {
     let tree = VibeTree::from_library(library)?;
-    Ok(tree
-        .flat_vibes()
-        .iter()
-        .map(|entry| serato::DesiredCrate {
-            segments: entry.path.segments().to_vec(),
-            tracks: entry
-                .tracks
-                .iter()
-                .filter_map(|id| tree.track(*id).map(|track| PathBuf::from(&track.path)))
-                .collect(),
-        })
-        .collect())
+    let paths = |ids: &[TrackId]| {
+        ids.iter()
+            .filter_map(|id| tree.track(*id).map(|track| PathBuf::from(&track.path)))
+            .collect()
+    };
+    let vibes = tree.flat_vibes().iter().map(|entry| serato::DesiredCrate {
+        segments: entry.path.segments().to_vec(),
+        tracks: paths(&entry.tracks),
+        ordered: false,
+    });
+    let ordered = tree
+        .ordered_folders()
+        .into_iter()
+        .flat_map(|(folder, entries)| {
+            entries.iter().map(move |entry| serato::DesiredCrate {
+                segments: vec![folder.clone(), entry.name.clone()],
+                tracks: paths(&entry.tracks),
+                ordered: true,
+            })
+        });
+    Ok(vibes.chain(ordered).collect())
 }
 
 /// `path`, or the file it leads to when it is a link, as an absolute path.
@@ -150,6 +159,7 @@ fn plan_serato_volumes(
                     .filter(|t| &serato::serato_dir_for(t, home).0 == dir)
                     .cloned()
                     .collect(),
+                ordered: c.ordered,
             })
             .collect();
         let volume = dir.parent().unwrap_or(dir);
@@ -338,7 +348,8 @@ fn xml_track(track: &Track, id: u32) -> XmlTrack {
 }
 
 /// Builds the Rekordbox document: every present track that is in at least
-/// one vibe, and one top-level `Overtone` folder holding the vibe tree.
+/// one vibe or block, and one top-level `Overtone` folder holding the vibe
+/// tree, the blocks and the planned sets.
 ///
 /// TrackIDs are Overtone's own track ids, so they stay the same between
 /// exports (an id beyond `u32`, which never happens in practice, leaves the
@@ -348,7 +359,7 @@ fn xml_track(track: &Track, id: u32) -> XmlTrack {
 pub fn rekordbox_document(library: &Library) -> Result<RekordboxXml, CoreError> {
     let tree = VibeTree::from_library(library)?;
     let tracks = tree
-        .tracks_in_vibes()
+        .tracks()
         .iter()
         .filter_map(|track| Some(xml_track(track, u32::try_from(track.id.0).ok()?)))
         .collect();
@@ -899,5 +910,73 @@ mod tests {
         .expect_err("Serato started");
         assert_eq!(err.code(), ErrorCode::DjAppRunning);
         assert!(!folders[0].exists());
+    }
+
+    #[test]
+    fn blocks_export_in_their_own_order() {
+        let dir = TempDir::new().expect("tempdir");
+        let library = rekordbox_library(&dir);
+        let id = |name: &str| {
+            library
+                .tracks()
+                .expect("tracks")
+                .into_iter()
+                .find(|track| track.path.ends_with(name))
+                .expect("track")
+                .id
+        };
+        let (a, c) = (id("a.flac"), id("c.flac"));
+        let block = library.create_block("Peak", &[c, a]).expect("block");
+
+        let doc = rekordbox_document(&library).expect("document");
+        let Some(PlaylistNode::Folder { children, .. }) = doc.playlists.first() else {
+            panic!("no Overtone folder");
+        };
+        let number = |id: TrackId| u32::try_from(id.0).expect("id");
+        assert_eq!(
+            children.last(),
+            Some(&PlaylistNode::Folder {
+                name: "Blocks".into(),
+                children: vec![PlaylistNode::Playlist {
+                    name: "Peak".into(),
+                    track_ids: vec![number(c), number(a)],
+                }],
+            })
+        );
+        assert!(
+            doc.tracks.iter().any(|track| track.track_id == number(c)),
+            "a track that is only in a block is exported too"
+        );
+
+        let serato_dir = dir.path().join("_Serato_");
+        std::fs::create_dir_all(serato_dir.join("Subcrates")).expect("mkdir");
+        let apply = || {
+            let plans = plan_serato(&library, Some(&serato_dir)).expect("plan");
+            apply_serato_with(
+                &library,
+                &plans,
+                &SyncFolders::under(dir.path()),
+                &ProtectedRoots::none(),
+                &|_| Ok(()),
+            )
+            .expect("apply");
+            let bytes = std::fs::read(serato_dir.join("Subcrates/Overtone%%Blocks%%Peak.crate"))
+                .expect("crate");
+            let file = serato::CrateFile::parse(&bytes).expect("parse");
+            assert_eq!(
+                file.sort_order().expect("sort").expect("sort").column,
+                serato::codec::ORDER_COLUMN
+            );
+            file.track_paths()
+                .expect("paths")
+                .iter()
+                .map(|path| path.rsplit('/').next().unwrap_or_default().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(apply(), ["c.flac", "a.flac"]);
+        let mut tracks = block.tracks;
+        tracks.reverse();
+        library.set_block_tracks(block.id, &tracks).expect("turn");
+        assert_eq!(apply(), ["a.flac", "c.flac"]);
     }
 }

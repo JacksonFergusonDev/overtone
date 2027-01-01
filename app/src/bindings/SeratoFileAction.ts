@@ -3,4 +3,8 @@
 /**
  * What a plan does to one crate file.
  */
-export type SeratoFileAction = { "action": "create", tracks: number, } | { "action": "update", added: number, removed: number, } | { "action": "unchanged" } | { "action": "delete", tracks: number, };
+export type SeratoFileAction = { "action": "create", tracks: number, } | { "action": "update", added: number, removed: number, 
+/**
+ * Whether tracks that stay change places.
+ */
+reordered: boolean, } | { "action": "unchanged" } | { "action": "delete", tracks: number, };

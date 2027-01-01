@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { HotkeysProvider } from "react-hotkeys-hook";
+import { BlocksView } from "./components/BlocksView";
 import { CheckView } from "./components/CheckView";
 import { CollectionImportView } from "./components/CollectionImportView";
 import { ContextMenu } from "./components/ContextMenu";
@@ -38,7 +39,8 @@ import {
 } from "./hooks/useAppHotkeys";
 import { connectMenuBar, hasMenuBar } from "./menu/bridge";
 import { loadAppleFeatures } from "./store/apple";
-import { subscribePlayedOnSelection } from "./store/history";
+import { loadBlocks } from "./store/blocks";
+import { preloadHistory, subscribePlayedOnSelection } from "./store/history";
 import { loadLibrary, useLibrary } from "./store/library";
 import { restoreVolume, subscribeMediaCommands } from "./store/player";
 import { refreshSets, subscribeSetsPolling } from "./store/sets";
@@ -61,6 +63,7 @@ function VibesHome() {
 const VIEWS: { view: View; content: React.ReactNode }[] = [
   { view: "vibes", content: <VibesHome /> },
   { view: "sets", content: <SetsView /> },
+  { view: "blocks", content: <BlocksView /> },
   { view: "history", content: <HistoryView /> },
   { view: "tools", content: <ToolsView /> },
   { view: "library", content: <LibraryView tableKey="library" /> },
@@ -101,6 +104,7 @@ function Shell() {
   useGlobalHotkeys();
   useEffect(() => (hasMenuBar() ? connectMenuBar() : undefined), []);
   useEffect(() => subscribePlayedOnSelection(), []);
+  useEffect(() => (isAndroid() ? undefined : preloadHistory()), []);
   useEffect(() => openStageAfterLaunch(), []);
   const view = useUi((s) => s.view);
   const phone = useMediaQuery(PHONE_LAYOUT);
@@ -169,6 +173,7 @@ export default function App() {
   useEffect(() => {
     void loadLibrary();
     void loadAppleFeatures();
+    void loadBlocks();
     if (!isAndroid()) void recoverSyncsAtStart();
     const unsubscribeMedia = subscribeMediaCommands();
     restoreVolume();

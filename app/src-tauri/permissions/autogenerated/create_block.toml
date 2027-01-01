@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-create-block"
+description = "Enables the create_block command without any pre-configured scope."
+commands.allow = ["create_block"]
+
+[[permission]]
+identifier = "deny-create-block"
+description = "Denies the create_block command without any pre-configured scope."
+commands.deny = ["create_block"]

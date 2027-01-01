@@ -72,6 +72,7 @@ export const navigationDomain: MenuDomain = {
     "view.vibes": view("vibes", () => setView("vibes")),
     "view.library": view("library", () => openTable("library")),
     "view.sets": view("sets"),
+    "view.blocks": { ...view("blocks"), enabled: () => !isAndroid() },
     "view.history": view("history"),
     "view.review": view("review", () => openTable("review")),
     "view.check": view("check"),

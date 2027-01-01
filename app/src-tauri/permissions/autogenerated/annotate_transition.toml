@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-annotate-transition"
+description = "Enables the annotate_transition command without any pre-configured scope."
+commands.allow = ["annotate_transition"]
+
+[[permission]]
+identifier = "deny-annotate-transition"
+description = "Denies the annotate_transition command without any pre-configured scope."
+commands.deny = ["annotate_transition"]

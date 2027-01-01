@@ -8,6 +8,7 @@
 #[macro_use]
 mod known;
 
+mod block;
 mod companion;
 mod conversion;
 mod dj_set;
@@ -28,6 +29,10 @@ mod track;
 mod vibe;
 mod visualizer;
 
+pub use block::{
+    Block, BlockId, BlockNameError, BlockTrack, MixPoint, SavedTransition, SetPlan, SetPlanId,
+    TransitionId, TransitionSettings, block_name,
+};
 pub use companion::{CompanionOpKind, DeviceId, HostId, OpId, RemoteTrackId, RemoteVibeId};
 pub use conversion::{Conversion, ConversionStatus};
 pub use dj_set::{SetAnalysis, SetChapter, SetStereo};

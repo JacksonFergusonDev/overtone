@@ -12,6 +12,7 @@ fn want(fx: &Fixture, segments: &[&str], tracks: &[&str]) -> DesiredCrate {
     DesiredCrate {
         segments: segments.iter().map(|s| (*s).to_owned()).collect(),
         tracks: tracks.iter().map(|t| fx.track(t)).collect(),
+        ordered: false,
     }
 }
 
@@ -104,7 +105,8 @@ fn existing_managed_crates_are_kept_when_a_smart_crate_shares_the_name() {
         dubs.action,
         FileAction::Update {
             added: 1,
-            removed: 0
+            removed: 0,
+            reordered: false
         }
     ));
     assert!(smart_warning(&plan).is_none());

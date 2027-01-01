@@ -65,7 +65,65 @@ pub struct AppState {
     mirror_job: JobSlot,
     identify_job: JobSlot,
     #[cfg(desktop)]
+    history_cache: Arc<Mutex<HistoryCache>>,
+    #[cfg(desktop)]
     companion_server: Mutex<Option<overtone_companion::CompanionServerHandle>>,
+}
+
+/// Cached [`History`] snapshot validated against SQLite's `PRAGMA data_version`
+/// on a dedicated read-only connection so any write from another connection
+/// invalidates it automatically.
+#[cfg(desktop)]
+#[derive(Default)]
+pub struct HistoryCache {
+    observer: Option<Library>,
+    cached: Option<(i64, Arc<overtone_core::play_history::History>)>,
+}
+
+#[cfg(desktop)]
+impl HistoryCache {
+    pub fn load(
+        cache: &Mutex<Self>,
+        library_path: &Path,
+    ) -> Result<Arc<overtone_core::play_history::History>, CoreError> {
+        let version = {
+            let mut guard = cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if guard.observer.is_none() {
+                guard.observer = Some(Library::open_read_only(library_path)?);
+            }
+            let version = guard
+                .observer
+                .as_ref()
+                .expect("initialized above")
+                .data_version()?;
+            if let Some((cached_version, history)) = &guard.cached
+                && *cached_version == version
+            {
+                return Ok(Arc::clone(history));
+            }
+            version
+        };
+
+        let library = Library::open_read_only(library_path)?;
+        let history = Arc::new(overtone_core::play_history::History::load(
+            &library,
+            overtone_core::play_history::TimeZone::system(),
+        )?);
+        let mut guard = cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard
+            .observer
+            .as_ref()
+            .and_then(|observer| observer.data_version().ok())
+            == Some(version)
+        {
+            guard.cached = Some((version, Arc::clone(&history)));
+        }
+        Ok(history)
+    }
 }
 
 struct ActiveJob {
@@ -220,6 +278,8 @@ impl AppState {
             mirror_job: JobSlot::default(),
             identify_job: JobSlot::default(),
             #[cfg(desktop)]
+            history_cache: Arc::default(),
+            #[cfg(desktop)]
             companion_server: Mutex::default(),
         }
     }
@@ -259,6 +319,11 @@ impl AppState {
     #[cfg(desktop)]
     pub fn companion_transcode_dir(&self) -> &Path {
         &self.companion_transcode_dir
+    }
+
+    #[cfg(desktop)]
+    pub fn history_cache(&self) -> &Arc<Mutex<HistoryCache>> {
+        &self.history_cache
     }
 
     #[cfg(desktop)]
@@ -544,6 +609,32 @@ pub mod tests {
         assert!(
             !state_b.is_companion_host_paused(&HostId::new("host-1"), pause),
             "separate AppState instances must not share unreachable host state"
+        );
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn history_cache_reuses_snapshot_until_library_changes() {
+        let dir = TempDir::new().expect("tempdir");
+        let state = state_in(&dir);
+        let first = HistoryCache::load(state.history_cache(), state.library_path()).expect("first");
+        let second =
+            HistoryCache::load(state.history_cache(), state.library_path()).expect("second");
+        assert!(
+            Arc::ptr_eq(&first, &second),
+            "unchanged library reuses cached History"
+        );
+
+        state
+            .with_library(|lib| {
+                lib.create_vibe(&"Warmup".parse().expect("vibe"))?;
+                Ok(())
+            })
+            .expect("write");
+        let third = HistoryCache::load(state.history_cache(), state.library_path()).expect("third");
+        assert!(
+            !Arc::ptr_eq(&first, &third),
+            "library write invalidates cached History"
         );
     }
 }

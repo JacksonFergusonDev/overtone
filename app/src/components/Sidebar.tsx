@@ -5,6 +5,7 @@ import {
   HeartPulse,
   FolderInput,
   History,
+  Link2,
   MoreHorizontal,
   Plus,
   Wrench,
@@ -746,6 +747,13 @@ export function Sidebar() {
             icon={<Headphones size={16} aria-hidden="true" />}
             label="Sets"
           />
+          {!isAndroid() && (
+            <NavItem
+              view="blocks"
+              icon={<Link2 size={16} aria-hidden="true" />}
+              label="Blocks"
+            />
+          )}
           {!isAndroid() && (
             <NavItem
               view="history"

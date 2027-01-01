@@ -50,6 +50,31 @@ function ready(): boolean {
   return useApple.getState().features !== null;
 }
 
+function appleMusicUnderstandingReady(): boolean {
+  return useApple.getState().features?.music_understanding.state === "ready";
+}
+
+useApple.subscribe((state, prev) => {
+  const wasReady = prev.features?.music_understanding.state === "ready";
+  const isReady = state.features?.music_understanding.state === "ready";
+  if (!wasReady && isReady) {
+    // Drop cached "no map" entries from before Music Understanding became
+    // ready so playing those tracks tries Music Understanding. Existing
+    // Overtone maps stay on screen until ensureMusicMap replaces them.
+    useMusicMaps.setState((cur) => {
+      let changed = false;
+      const maps = new Map(cur.maps);
+      for (const [id, map] of maps) {
+        if (map === null) {
+          maps.delete(id);
+          changed = true;
+        }
+      }
+      return changed ? { maps } : cur;
+    });
+  }
+});
+
 /** Whether track music maps are ready to load (Apple Music Understanding on
  * macOS 27+, or Overtone's cross-platform on-device models elsewhere). */
 export function useMusicMapsReady(): boolean {
@@ -58,10 +83,17 @@ export function useMusicMapsReady(): boolean {
 
 /**
  * Loads `trackId`'s map once, analyzing the track when there is no stored
- * map. Waits for the capability check to finish.
+ * map or upgrading an Overtone map when Apple Music Understanding is ready.
+ * Waits for the capability check to finish.
  */
 export function ensureMusicMap(trackId: TrackId): Promise<void> {
-  if (useMusicMaps.getState().maps.has(trackId) || !ready()) {
+  if (!ready()) {
+    return Promise.resolve();
+  }
+  const state = useMusicMaps.getState();
+  const needsUpgrade =
+    appleMusicUnderstandingReady() && state.sources.get(trackId) === "overtone";
+  if (state.maps.has(trackId) && !needsUpgrade) {
     return Promise.resolve();
   }
   const pending = inFlight.get(trackId);
@@ -81,9 +113,19 @@ export function ensureMusicMap(trackId: TrackId): Promise<void> {
       });
     })
     .then((found) => {
+      const prevSource = useMusicMaps.getState().sources.get(trackId);
       const map = storeMap(trackId, found);
-      // A first analysis also stored the track's summary for the library.
-      if (map && !useLibrary.getState().music.has(trackId)) {
+      // Reload library summaries when a track gains, loses, or upgrades its
+      // map, without reloading on normal cache hits for already-mapped tracks.
+      const prevSummary = useLibrary.getState().music.get(trackId);
+      const summaryChanged =
+        map === null
+          ? prevSummary !== undefined
+          : prevSummary === undefined ||
+            prevSummary.sections !== map.sections.length ||
+            prevSummary.bpm !== map.bpm ||
+            (prevSource !== undefined && prevSource !== found?.source);
+      if (summaryChanged) {
         void loadMusicSummaries();
       }
     })
@@ -136,6 +178,7 @@ export async function refreshChangedMusicMaps(): Promise<void> {
   } catch {
     return;
   }
+  if (changed.length > 0) void loadMusicSummaries();
   await Promise.all(
     changed
       .filter((id) => useMusicMaps.getState().maps.has(id) && !inFlight.has(id))

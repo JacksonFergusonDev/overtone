@@ -37,6 +37,7 @@ import {
   openTracksInQuickDouble,
   queueTracks,
 } from "../store/actions";
+import { openBlockMenu } from "../store/blocks";
 import { openContextMenu, type ContextMenuItem } from "../store/contextMenu";
 import { useLibrary } from "../store/library";
 import {
@@ -530,6 +531,13 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
             onSelect: () => openPalette(),
           },
         );
+      }
+
+      if (!isAndroid()) {
+        items.push({
+          label: "Add to Block…",
+          onSelect: () => openBlockMenu(targetIds, x, y),
+        });
       }
 
       if (isAndroid() && useUi.getState().selecting !== tableKey) {

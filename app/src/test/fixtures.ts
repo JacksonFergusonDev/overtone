@@ -143,7 +143,7 @@ export const SERATO_PLAN: SeratoSyncPlan = {
     },
     {
       filename: "Overtone%%Warmup.crate",
-      action: { action: "update", added: 1, removed: 2 },
+      action: { action: "update", added: 1, removed: 2, reordered: false },
       track_count: 5,
     },
     {

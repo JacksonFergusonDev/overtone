@@ -1,0 +1,2 @@
+- **Blocks** are short runs of tracks that mix well, which you can use as building blocks in a set. Each block shows how the tempo and key move between its tracks, and syncs to Serato, Rekordbox XML, and Traktor in order. `overtone-cli block` manages them in the terminal. Notes and a **Practiced** mark go with each pair of tracks. See [Plan with blocks](../docs/blocks.md).
+- **Quick Double** can save a transition with its drops, preset, and adjustments, and add it to a block. Open it again from the block as you saved it, add notes, and mark it as practiced.

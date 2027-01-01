@@ -148,14 +148,17 @@ fn end_to_end_sync_into_a_copy() {
         DesiredCrate {
             segments: vec!["Dubs".into(), "Deep".into()],
             tracks: pools[0].clone(),
+            ordered: false,
         },
         DesiredCrate {
             segments: vec!["Dubs".into(), "Light".into()],
             tracks: pools[1][..3].to_vec(),
+            ordered: false,
         },
         DesiredCrate {
             segments: vec!["Warmup".into()],
             tracks: pools[2].clone(),
+            ordered: false,
         },
     ];
 
