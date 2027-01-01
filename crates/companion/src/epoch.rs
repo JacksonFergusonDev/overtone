@@ -192,7 +192,7 @@ mod tests {
             read(&marker),
             Some(Marker {
                 epoch: epoch1.clone(),
-                highest_rev: lib.companion_server_rev().expect("rev"),
+                highest_rev: lib.companion_server().companion_server_rev().expect("rev"),
             })
         );
 
@@ -225,7 +225,7 @@ mod tests {
             read(&marker),
             Some(Marker {
                 epoch: epoch2,
-                highest_rev: lib.companion_server_rev().expect("rev"),
+                highest_rev: lib.companion_server().companion_server_rev().expect("rev"),
             })
         );
     }

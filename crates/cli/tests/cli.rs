@@ -1091,6 +1091,7 @@ fn cli_edits_on_a_mirrored_library_enqueue_companion_outbox_ops() {
     let (mirrored_id, local_id, suggestion_id) = {
         let library = Library::open(&library_path).expect("open");
         library
+            .companion_client()
             .upsert_companion_host(
                 &HostId::new("home"),
                 "Home Server",
@@ -1191,6 +1192,7 @@ fn cli_edits_on_a_mirrored_library_enqueue_companion_outbox_ops() {
             .expect("query")
             .expect("dubs");
         library
+            .companion_client()
             .replace_companion_vibe_map(
                 &HostId::new("home"),
                 &HashMap::from([(RemoteVibeId(7), dubs.id)]),
@@ -1215,6 +1217,7 @@ fn cli_edits_on_a_mirrored_library_enqueue_companion_outbox_ops() {
 
     let library = Library::open(&library_path).expect("open");
     let entries = library
+        .companion_client()
         .list_companion_outbox(&HostId::new("home"))
         .expect("outbox");
     let ops: Vec<CompanionOp> = entries
@@ -1273,6 +1276,7 @@ fn cli_edits_on_a_mirrored_library_enqueue_companion_outbox_ops() {
     );
     assert_eq!(
         library
+            .companion_client()
             .companion_pending_track_ids(&HostId::new("home"))
             .expect("pending"),
         HashSet::from([RemoteTrackId(42)])

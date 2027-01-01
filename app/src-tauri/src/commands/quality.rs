@@ -45,10 +45,13 @@ pub fn waveform_peaks(
 
     // If this is a companion track without a cached waveform yet, fetch it on demand.
     let remote = state.with_library(|library| {
-        let Some(ct) = library.companion_track_by_local_id(track_id)? else {
+        let Some(ct) = library
+            .companion_client()
+            .companion_track_by_local_id(track_id)?
+        else {
             return Ok(None);
         };
-        let Some(host) = library.companion_host(&ct.host_id)? else {
+        let Some(host) = library.companion_client().companion_host(&ct.host_id)? else {
             return Ok(None);
         };
         Ok(Some((host, ct.remote_track_id)))

@@ -28,12 +28,14 @@ pub(crate) fn resolve_playable_path(
 ) -> Result<std::path::PathBuf, CommandError> {
     let library = Library::open(library_path).map_err(CoreError::from)?;
     let Some(ct) = library
+        .companion_client()
         .companion_track_by_local_id(track_id)
         .map_err(CoreError::from)?
     else {
         return Ok(fallback_path);
     };
     let Some(host) = library
+        .companion_client()
         .companion_host(&ct.host_id)
         .map_err(CoreError::from)?
     else {
@@ -53,6 +55,7 @@ pub(crate) fn original_audio(
 ) -> Result<Option<std::path::PathBuf>, CommandError> {
     let library = Library::open(library_path).map_err(CoreError::from)?;
     let Some(ct) = library
+        .companion_client()
         .companion_track_by_local_id(track.id)
         .map_err(CoreError::from)?
     else {
@@ -64,6 +67,7 @@ pub(crate) fn original_audio(
         ));
     }
     let host = library
+        .companion_client()
         .companion_host(&ct.host_id)
         .map_err(CoreError::from)?
         .ok_or_else(|| CommandError::internal("the track's paired desktop is gone"))?;
@@ -229,7 +233,7 @@ pub(crate) mod tests {
     #[cfg(desktop)]
     fn catalog_epoch(state: &AppState) -> String {
         state
-            .with_library(|library| Ok(library.companion_catalog_epoch()?))
+            .with_library(|library| Ok(library.companion_server().companion_catalog_epoch()?))
             .expect("epoch")
     }
 
@@ -432,7 +436,7 @@ pub(crate) mod tests {
         for host_id in ["..", ".", "", absolute.as_str()].map(HostId::new) {
             phone
                 .with_library(|library| {
-                    Ok(library.upsert_companion_host(
+                    Ok(library.companion_client().upsert_companion_host(
                         &host_id,
                         "Mac",
                         "http://127.0.0.1:9",
@@ -452,7 +456,7 @@ pub(crate) mod tests {
 
         phone
             .with_library(|library| {
-                Ok(library.upsert_companion_host(
+                Ok(library.companion_client().upsert_companion_host(
                     &HostId::new("other-mac"),
                     "Mac",
                     "http://127.0.0.1:9",
@@ -475,7 +479,9 @@ pub(crate) mod tests {
         assert!(peaks().expect("the desktop has none").is_none());
         phone
             .with_library(|library| {
-                Ok(library.update_companion_host_address(&host_id, "http://127.0.0.1:1")?)
+                Ok(library
+                    .companion_client()
+                    .update_companion_host_address(&host_id, "http://127.0.0.1:1")?)
             })
             .expect("address");
         assert_eq!(peaks().expect_err("unreachable").code, ErrorCode::Io);
@@ -492,7 +498,11 @@ pub(crate) mod tests {
             dir.path().join("phone").join("companion-cache")
         );
         phone
-            .with_library(|library| Ok(library.pin_companion_vibe(&host_id, "peak")?))
+            .with_library(|library| {
+                Ok(library
+                    .companion_client()
+                    .pin_companion_vibe(&host_id, "peak")?)
+            })
             .expect("pin");
         let download = || {
             client::download_pinned(phone.library_path(), phone.companion_cache_dir(), &host_id)
@@ -598,7 +608,11 @@ pub(crate) mod tests {
         );
         assert!(phone.take_changed_music_maps().is_empty());
         let fetched = phone
-            .with_library(|library| Ok(library.companion_track_by_local_id(track.id)?))
+            .with_library(|library| {
+                Ok(library
+                    .companion_client()
+                    .companion_track_by_local_id(track.id)?)
+            })
             .expect("track")
             .expect("companion");
         assert_eq!(fetched.music_map_fetched_at, fetched.remote_music_map_at);
@@ -612,7 +626,11 @@ pub(crate) mod tests {
         save_map(&desktop, music_map::MAP_VERSION, 174.0);
         let (phone, host_id) = paired_phone(&dir, &desktop);
         phone
-            .with_library(|library| Ok(library.pin_companion_vibe(&host_id, "peak")?))
+            .with_library(|library| {
+                Ok(library
+                    .companion_client()
+                    .pin_companion_vibe(&host_id, "peak")?)
+            })
             .expect("pin");
         let (summary, maps) =
             client::download_pinned(phone.library_path(), phone.companion_cache_dir(), &host_id)
@@ -658,7 +676,7 @@ pub(crate) mod tests {
 
         phone
             .with_library(|library| {
-                Ok(library.update_companion_host_prefs(
+                Ok(library.companion_client().update_companion_host_prefs(
                     &host_id,
                     CompanionAudioQuality::Aac256,
                     4096,

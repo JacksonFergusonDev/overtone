@@ -74,7 +74,8 @@ impl World {
         let token = CompanionClient::pair(&url, &code, "Mac")
             .expect("pair")
             .token;
-        mac.upsert_companion_host(&HOST, "Pi", &url, &token)
+        mac.companion_client()
+            .upsert_companion_host(&HOST, "Pi", &url, &token)
             .expect("host");
         let mirror_root = base.join("Mirror");
         std::fs::create_dir(&mirror_root).expect("mirror folder");
@@ -816,7 +817,11 @@ fn the_servers_ids_for_its_vibes_are_kept_for_later_edits() {
     let config = w.config(true, &[]);
     w.run(&config);
     let mine = w.mac.vibes().expect("vibes")[0].id;
-    let map = w.mac.companion_vibe_map(&HOST).expect("map");
+    let map = w
+        .mac
+        .companion_client()
+        .companion_vibe_map(&HOST)
+        .expect("map");
     assert_eq!(map.get(&RemoteVibeId(dubs.0)), Some(&mine));
 
     // A rename on the server does not lose the match.
@@ -824,7 +829,11 @@ fn the_servers_ids_for_its_vibes_are_kept_for_later_edits() {
         .rename_vibe(dubs, &"Rollers".parse().expect("path"))
         .expect("rename");
     w.run(&config);
-    let map = w.mac.companion_vibe_map(&HOST).expect("map");
+    let map = w
+        .mac
+        .companion_client()
+        .companion_vibe_map(&HOST)
+        .expect("map");
     assert_eq!(map.get(&RemoteVibeId(dubs.0)), Some(&mine));
 }
 
@@ -985,13 +994,19 @@ fn a_vibe_renamed_on_this_mac_is_followed_because_the_edit_goes_first() {
     fetch_and_plan(&w.mac, &w.client, &config).expect("remember the ID");
 
     // The rename is made here and waits in the queue, as the app queues it.
-    let host = w.mac.companion_host(&HOST).expect("get").expect("host");
+    let host = w
+        .mac
+        .companion_client()
+        .companion_host(&HOST)
+        .expect("get")
+        .expect("host");
     let rename = CompanionOp::VibeRename {
         old_slug: "dubs".to_owned(),
         new_path: "Rollers".to_owned(),
         vibe_id: Some(RemoteVibeId(dubs.id.0)),
     };
     w.mac
+        .companion_client()
         .enqueue_companion_op(
             &OpId::new("rename-1"),
             &HOST,
@@ -1048,8 +1063,14 @@ fn a_revoked_token_ends_the_pass_with_a_reason() {
     w.server_track("a.flac", 1);
     w.server_track("b.flac", 2);
     let config = w.config(true, &[]);
-    for device in w.server_lib.list_companion_devices().expect("devices") {
+    for device in w
+        .server_lib
+        .companion_server()
+        .list_companion_devices()
+        .expect("devices")
+    {
         w.server_lib
+            .companion_server()
             .revoke_companion_device(&device.device_id)
             .expect("revoke");
     }
@@ -1123,10 +1144,18 @@ fn a_finished_pass_tells_the_server_which_catalog_it_saw() {
     w.server_track("a.flac", 1);
     let config = w.config(true, &[]);
     let stored = |w: &World| {
-        let host = w.mac.companion_host(&HOST).expect("get").expect("host");
+        let host = w
+            .mac
+            .companion_client()
+            .companion_host(&HOST)
+            .expect("get")
+            .expect("host");
         (
             host.last_rev,
-            w.mac.companion_host_epoch(&HOST).expect("epoch"),
+            w.mac
+                .companion_client()
+                .companion_host_epoch(&HOST)
+                .expect("epoch"),
         )
     };
     assert_eq!(stored(&w), (0, None));
@@ -1205,7 +1234,18 @@ fn a_pass_that_stopped_because_the_folder_went_stores_no_catalog() {
         let _ = std::fs::remove_dir_all(&w.mirror_root);
     });
     assert!(report.stopped.is_some(), "{report:?}");
-    let host = w.mac.companion_host(&HOST).expect("get").expect("host");
+    let host = w
+        .mac
+        .companion_client()
+        .companion_host(&HOST)
+        .expect("get")
+        .expect("host");
     assert_eq!(host.last_rev, 0);
-    assert_eq!(w.mac.companion_host_epoch(&HOST).expect("epoch"), None);
+    assert_eq!(
+        w.mac
+            .companion_client()
+            .companion_host_epoch(&HOST)
+            .expect("epoch"),
+        None
+    );
 }

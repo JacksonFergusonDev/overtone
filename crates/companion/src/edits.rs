@@ -297,6 +297,7 @@ mod tests {
         let library = Library::open_in_memory().expect("library");
         for host in [DESKTOP, SERVER] {
             library
+                .companion_client()
                 .upsert_companion_host(
                     &HostId::new(host),
                     "Host",
@@ -340,6 +341,7 @@ mod tests {
         let mirrored = track("/m/b.flac");
         let local = track("/local/c.flac");
         library
+            .companion_client()
             .upsert_companion_track(from_desktop, &HostId::new(DESKTOP), ON_DESKTOP, None)
             .expect("companion track");
         library
@@ -371,6 +373,7 @@ mod tests {
             let vibe = self.library.create_vibe(&path(name)).expect("vibe").id;
             if let Some(id) = id {
                 self.library
+                    .companion_client()
                     .replace_companion_vibe_map(
                         &HostId::new(DESKTOP),
                         &HashMap::from([(RemoteVibeId(id), vibe)]),
@@ -609,6 +612,7 @@ mod tests {
             .upsert_scanned(&scanned("companion://desktop/78/d.flac"))
             .expect("track");
         f.library
+            .companion_client()
             .upsert_companion_track(unanalyzed, &HostId::new(DESKTOP), RemoteTrackId(78), None)
             .expect("companion track");
 

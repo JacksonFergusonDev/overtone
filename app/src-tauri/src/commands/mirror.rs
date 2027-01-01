@@ -100,6 +100,7 @@ fn host_and_config(
     host_id: &HostId,
 ) -> Result<(CompanionHost, MirrorConfig), CommandError> {
     let host = library
+        .companion_client()
         .companion_host(host_id)
         .map_err(CoreError::from)?
         .ok_or_else(|| CommandError::io(format!("server '{host_id}' is not paired")))?;
@@ -112,6 +113,7 @@ fn host_and_config(
 
 fn status_for(library: &Library, config: MirrorConfig) -> Result<MirrorStatus, CommandError> {
     let host = library
+        .companion_client()
         .companion_host(&config.host_id)
         .map_err(CoreError::from)?
         .ok_or_else(|| CommandError::io("the server is no longer paired"))?;
@@ -140,9 +142,11 @@ fn status_for(library: &Library, config: MirrorConfig) -> Result<MirrorStatus, C
         superseded: refs(MirrorState::Superseded)?,
         gone: refs(MirrorState::Gone)?,
         pending_ops: library
+            .companion_client()
             .companion_outbox_count(&config.host_id)
             .map_err(CoreError::from)?,
         rejected_ops: library
+            .companion_client()
             .list_rejected_companion_ops()
             .map_err(CoreError::from)?
             .into_iter()
@@ -201,6 +205,7 @@ pub(crate) async fn pair(
         )
         .map_err(|err| CommandError::io(err.to_string()))?;
         library
+            .companion_client()
             .upsert_companion_host(&paired.host_id, &paired.host_name, &base_url, &paired.token)
             .map_err(CoreError::from)?;
         let config = MirrorConfig {
@@ -431,6 +436,7 @@ fn reconnect_to(
         None => {
             let address = address_of_server(&addresses, &host)?;
             library
+                .companion_client()
                 .update_companion_host_address(host_id, &address)
                 .map_err(CoreError::from)?;
         }
@@ -447,6 +453,7 @@ fn reconnect_to(
             )
             .map_err(|err| CommandError::io(err.to_string()))?;
             library
+                .companion_client()
                 .upsert_companion_host(&paired.host_id, &paired.host_name, &base_url, &paired.token)
                 .map_err(CoreError::from)?;
         }
@@ -492,6 +499,7 @@ pub(crate) fn unlink(state: &AppState, host_id: &HostId) -> Result<(), CommandEr
         .remove_mirror_config(host_id)
         .map_err(CoreError::from)?;
     library
+        .companion_client()
         .delete_companion_host(host_id)
         .map_err(CoreError::from)?;
     Ok(())
@@ -557,7 +565,7 @@ mod tests {
         let mac = app(&dir, "mac");
         let track = mac
             .with_library(|library| {
-                library.upsert_companion_host(
+                library.companion_client().upsert_companion_host(
                     &HostId::new("pi"),
                     "Pi",
                     "http://pi:4242",
@@ -594,7 +602,11 @@ mod tests {
         vibes::assign(&mac, &[track], vibe).expect("assign");
         vibes::delete(&mac, vibe).expect("delete");
         let queued: Vec<_> = mac
-            .with_library(|library| Ok(library.list_companion_outbox(&HostId::new("pi"))?))
+            .with_library(|library| {
+                Ok(library
+                    .companion_client()
+                    .list_companion_outbox(&HostId::new("pi"))?)
+            })
             .expect("outbox")
             .into_iter()
             .map(|entry| entry.kind)
@@ -609,6 +621,7 @@ mod tests {
     fn an_edit_to_a_mirrored_track_is_queued_for_its_server() {
         let library = Library::open_in_memory().expect("library");
         library
+            .companion_client()
             .upsert_companion_host(
                 &HostId::new("pi"),
                 "Pi",
@@ -650,6 +663,7 @@ mod tests {
             .expect("nothing to queue");
 
         let queued = library
+            .companion_client()
             .list_companion_outbox(&HostId::new("pi"))
             .expect("outbox");
         assert_eq!(queued.len(), 1, "only the mirrored track's edit is sent");
@@ -666,6 +680,7 @@ mod tests {
                 library.mirror_config(host_id)?.expect("config"),
                 library.mirror_links(host_id)?,
                 library
+                    .companion_client()
                     .list_companion_outbox(host_id)?
                     .into_iter()
                     .map(|entry| entry.op_id)
@@ -723,7 +738,7 @@ mod tests {
                 Some("a"),
                 MirrorState::Linked,
             )?;
-            library.enqueue_companion_op(
+            library.companion_client().enqueue_companion_op(
                 &OpId::new("op-1"),
                 &host_id,
                 CompanionOpKind::SetReview,
@@ -758,8 +773,13 @@ mod tests {
         let (mac, host_id) = mirroring(&dir, &server);
         let before = kept(&mac, &host_id);
         let token = |mac: &AppState| {
-            mac.with_library(|library| Ok(library.companion_host(&host_id)?.expect("host")))
-                .expect("host")
+            mac.with_library(|library| {
+                Ok(library
+                    .companion_client()
+                    .companion_host(&host_id)?
+                    .expect("host"))
+            })
+            .expect("host")
         };
         let old = token(&mac);
 
@@ -781,13 +801,20 @@ mod tests {
         let (mac, host_id) = mirroring(&dir, &server);
         let before = kept(&mac, &host_id);
         let old = mac
-            .with_library(|library| Ok(library.companion_host(&host_id)?.expect("host")))
+            .with_library(|library| {
+                Ok(library
+                    .companion_client()
+                    .companion_host(&host_id)?
+                    .expect("host"))
+            })
             .expect("host");
         // The server's operator revokes this Mac.
         server
             .with_library(|library| {
-                for device in library.list_companion_devices()? {
-                    library.revoke_companion_device(&device.device_id)?;
+                for device in library.companion_server().list_companion_devices()? {
+                    library
+                        .companion_server()
+                        .revoke_companion_device(&device.device_id)?;
                 }
                 Ok(())
             })
@@ -816,7 +843,9 @@ mod tests {
         assert_eq!(kept(&mac, &host_id), before);
         let placeholders = mac
             .with_library(|library| {
-                Ok(library.companion_track_by_remote_id(&host_id, RemoteTrackId(1))?)
+                Ok(library
+                    .companion_client()
+                    .companion_track_by_remote_id(&host_id, RemoteTrackId(1))?)
             })
             .expect("query");
         assert!(placeholders.is_none(), "no placeholder track was made");
@@ -829,7 +858,12 @@ mod tests {
         let (mac, host_id) = mirroring(&dir, &server);
         let before = kept(&mac, &host_id);
         let host_before = mac
-            .with_library(|library| Ok(library.companion_host(&host_id)?.expect("host")))
+            .with_library(|library| {
+                Ok(library
+                    .companion_client()
+                    .companion_host(&host_id)?
+                    .expect("host"))
+            })
             .expect("host");
 
         // Another server, with its own code, that must not receive this one's.
@@ -851,7 +885,12 @@ mod tests {
             assert!(refused.message.contains("another"), "{}", refused.message);
         }
         let unchanged = mac
-            .with_library(|library| Ok(library.companion_host(&host_id)?.expect("host")))
+            .with_library(|library| {
+                Ok(library
+                    .companion_client()
+                    .companion_host(&host_id)?
+                    .expect("host"))
+            })
             .expect("host");
         assert_eq!(unchanged, host_before);
         assert_eq!(kept(&mac, &host_id), before);

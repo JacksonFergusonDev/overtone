@@ -200,6 +200,7 @@ mod tests {
     fn track_ops_record_remote_track_id_for_mirrored_and_companion_tracks_only() {
         let library = Library::open_in_memory().expect("library");
         library
+            .companion_client()
             .upsert_companion_host(
                 &HostId::new("pi"),
                 "Pi",
@@ -226,6 +227,7 @@ mod tests {
             )
             .expect("mirror link");
         library
+            .companion_client()
             .upsert_companion_track(companion, &HostId::new("pi"), RemoteTrackId(77), Some("b"))
             .expect("companion track");
 
@@ -239,12 +241,14 @@ mod tests {
 
         assert_eq!(
             library
+                .companion_client()
                 .companion_outbox_count(&HostId::new("pi"))
                 .expect("count"),
             2
         );
         assert_eq!(
             library
+                .companion_client()
                 .companion_pending_track_ids(&HostId::new("pi"))
                 .expect("pending"),
             HashSet::from([RemoteTrackId(42), RemoteTrackId(77)])
@@ -255,6 +259,7 @@ mod tests {
     fn vibe_delete_skips_mirrored_hosts_but_queues_for_companion_hosts() {
         let library = Library::open_in_memory().expect("library");
         library
+            .companion_client()
             .upsert_companion_host(
                 &HostId::new("mirror-host"),
                 "Home",
@@ -263,6 +268,7 @@ mod tests {
             )
             .expect("mirror host");
         library
+            .companion_client()
             .upsert_companion_host(
                 &HostId::new("phone-host"),
                 "Desktop",
@@ -284,6 +290,7 @@ mod tests {
             .create_vibe(&VibePath::parse("Dubs").expect("path"))
             .expect("vibe");
         library
+            .companion_client()
             .replace_companion_vibe_map(
                 &HostId::new("phone-host"),
                 &HashMap::from([(RemoteVibeId(9), vibe.id)]),
@@ -303,12 +310,14 @@ mod tests {
 
         assert_eq!(
             library
+                .companion_client()
                 .companion_outbox_count(&HostId::new("mirror-host"))
                 .expect("mirror count"),
             0,
             "deleting a vibe on a mirror must not delete it on the server"
         );
         let phone_ops = library
+            .companion_client()
             .list_companion_outbox(&HostId::new("phone-host"))
             .expect("phone outbox");
         assert_eq!(phone_ops.len(), 1);
