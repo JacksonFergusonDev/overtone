@@ -20,8 +20,8 @@ export function SaveDoubleButtons({ disabled }: { disabled: boolean }) {
       plan.deck_b.track_id,
     ).some(
       ({ settings }) =>
-        settings.point_a.anchor_id === plan.deck_a.selected_anchor_id &&
-        settings.point_b.anchor_id === plan.deck_b.selected_anchor_id,
+        settings?.point_a.anchor_id === plan.deck_a.selected_anchor_id &&
+        settings?.point_b.anchor_id === plan.deck_b.selected_anchor_id,
     );
   return (
     <>

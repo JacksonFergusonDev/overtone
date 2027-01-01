@@ -178,9 +178,56 @@
 }
 
 .block-candidate {
-  grid-template-columns: 16px minmax(0, 1.6fr) minmax(0, 1fr) 52px 44px;
+  grid-template-columns: 16px 22px minmax(0, 1.6fr) minmax(0, 1fr) 52px 44px;
   width: 100%;
   padding: 6px 10px;
+}
+
+.block-picker-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.blocks-view .block-candidates {
+  max-height: max(220px, 45vh);
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.block-candidate.plan-candidate {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+}
+
+/* The two lists share the column, and each scrolls once it is full. */
+.blocks-list > ul {
+  flex: 0 1 auto;
+  min-height: 72px;
+  overflow-y: auto;
+}
+
+.blocks-list > :not(ul) {
+  flex-shrink: 0;
+}
+
+.blocks-plans-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+/* A block in a planned set has no tempo or key of its own. */
+.block-title.wide {
+  grid-column: span 3;
+}
+
+.plan-tracks {
+  overflow-wrap: anywhere;
 }
 
 /* Room for the titles comes first in a small window. */
@@ -194,12 +241,16 @@
     display: none;
   }
 
+  .blocks-view .block-track > .block-title.wide {
+    grid-column: span 3;
+  }
+
   .block-track-actions {
     gap: 0;
   }
 
   .block-candidate {
-    grid-template-columns: 16px minmax(0, 1.6fr) minmax(0, 1fr) 28px 26px;
+    grid-template-columns: 16px 20px minmax(0, 1.6fr) minmax(0, 1fr) 28px 26px;
   }
 }
 

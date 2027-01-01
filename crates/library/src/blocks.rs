@@ -15,7 +15,7 @@ const TRANSITION_COLUMNS: &str =
 
 fn transition_from_row(row: &Row<'_>) -> rusqlite::Result<Result<SavedTransition, LibraryError>> {
     let settings: String = row.get(3)?;
-    let Ok(parsed) = serde_json::from_str::<TransitionSettings>(&settings) else {
+    let Ok(parsed) = serde_json::from_str::<Option<TransitionSettings>>(&settings) else {
         return Ok(Err(LibraryError::Corrupt {
             column: "transitions.settings",
             value: settings,
@@ -68,7 +68,7 @@ impl Library {
 
     /// Saves the setup for `track_a` into `track_b`. One saved before for the
     /// same two drops or cues is updated, keeping its notes and whether it was
-    /// practiced.
+    /// practiced. Failing that, notes made without a setup get this one.
     pub fn save_transition(
         &self,
         track_a: TrackId,
@@ -87,8 +87,9 @@ impl Library {
         let existing: Option<i64> = tx
             .query_row(
                 "SELECT id FROM transitions WHERE track_a = ?1 AND track_b = ?2 \
-                 AND settings ->> '$.point_a.anchor_id' = ?3 \
-                 AND settings ->> '$.point_b.anchor_id' = ?4 ORDER BY id DESC LIMIT 1",
+                 AND (settings = 'null' OR (settings ->> '$.point_a.anchor_id' = ?3 \
+                 AND settings ->> '$.point_b.anchor_id' = ?4)) \
+                 ORDER BY settings = 'null', id DESC LIMIT 1",
                 params![
                     track_a.0,
                     track_b.0,
@@ -114,6 +115,42 @@ impl Library {
         };
         tx.commit()?;
         self.transition(TransitionId(id))
+    }
+
+    /// Keeps notes on `track_a` into `track_b` before there is a Quick Double
+    /// setup. Stored as a transition whose settings are JSON `null`.
+    pub fn note_transition(
+        &self,
+        track_a: TrackId,
+        track_b: TrackId,
+        notes: &str,
+        practiced: bool,
+    ) -> Result<SavedTransition, LibraryError> {
+        let tx = self.write_tx()?;
+        for track in [track_a, track_b] {
+            self.require_track(track)?;
+        }
+        let existing: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM transitions \
+                 WHERE track_a = ?1 AND track_b = ?2 AND settings = 'null'",
+                params![track_a.0, track_b.0],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let id = if let Some(id) = existing {
+            id
+        } else {
+            tx.execute(
+                "INSERT INTO transitions (track_a, track_b, settings, created_at, updated_at) \
+                 VALUES (?1, ?2, 'null', ?3, ?3)",
+                params![track_a.0, track_b.0, now_millis()],
+            )?;
+            tx.last_insert_rowid()
+        };
+        let saved = self.annotate_transition(TransitionId(id), notes, practiced)?;
+        tx.commit()?;
+        Ok(saved)
     }
 
     /// Changes the DJ's own notes on a transition.
@@ -345,7 +382,7 @@ mod tests {
         let first = library
             .save_transition(ids[0], ids[1], &settings("drop-1", "drop-1"))
             .expect("save");
-        assert_eq!(first.settings, settings("drop-1", "drop-1"));
+        assert_eq!(first.settings, Some(settings("drop-1", "drop-1")));
         library
             .annotate_transition(first.id, " swap bass late ", true)
             .expect("notes");
@@ -356,7 +393,7 @@ mod tests {
             .save_transition(ids[0], ids[1], &changed)
             .expect("again");
         assert_eq!(again.id, first.id);
-        assert_eq!(again.settings.bar_offset_b, 8);
+        assert_eq!(again.settings, Some(changed));
         assert_eq!(again.notes, "swap bass late");
         assert!(again.practiced);
 
@@ -373,6 +410,37 @@ mod tests {
             .map(|t| t.id)
             .collect();
         assert_eq!(all, [back.id, other.id, first.id]);
+    }
+
+    #[test]
+    fn notes_come_before_a_setup_and_stay_with_it() {
+        let (library, ids) = library(2);
+        let noted = library
+            .note_transition(ids[0], ids[1], " long blend ", false)
+            .expect("note");
+        assert_eq!((noted.settings, noted.notes.as_str()), (None, "long blend"));
+        let practiced = library
+            .note_transition(ids[0], ids[1], "long blend", true)
+            .expect("again");
+        assert_eq!(practiced.id, noted.id);
+
+        let saved = library
+            .save_transition(ids[0], ids[1], &settings("drop-1", "drop-1"))
+            .expect("save");
+        assert_eq!(saved.id, noted.id);
+        assert_eq!(
+            (saved.notes.as_str(), saved.practiced),
+            ("long blend", true)
+        );
+        let other = library
+            .save_transition(ids[0], ids[1], &settings("drop-2", "drop-1"))
+            .expect("other drop");
+        assert_ne!(other.id, noted.id, "the notes belong to the first setup");
+        assert!(
+            library
+                .note_transition(ids[0], TrackId(99), "", true)
+                .is_err()
+        );
     }
 
     #[test]

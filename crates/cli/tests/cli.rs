@@ -1404,3 +1404,20 @@ fn block_names_and_missing_blocks_have_their_own_errors() {
         assert_eq!(err["error"]["code"], code, "{args:?}: {err}");
     }
 }
+
+#[test]
+fn planned_sets_hold_blocks_by_name() {
+    let dir = TempDir::new().expect("tempdir");
+    let (ok, plans) = run_json(&dir, &["plan", "ls"]);
+    assert!(ok, "{plans}");
+    assert_eq!(plans, serde_json::json!([]));
+    for (args, code) in [
+        (&["plan", "create", "Friday", "Nope"][..], "not_found"),
+        (&["plan", "delete", "Friday"][..], "not_found"),
+        (&["plan", "delete", "a/b"][..], "invalid_block"),
+    ] {
+        let (ok, err) = run_json(&dir, args);
+        assert!(!ok);
+        assert_eq!(err["error"]["code"], code, "{args:?}: {err}");
+    }
+}

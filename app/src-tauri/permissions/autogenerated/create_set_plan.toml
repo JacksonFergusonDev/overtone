@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-create-set-plan"
+description = "Enables the create_set_plan command without any pre-configured scope."
+commands.allow = ["create_set_plan"]
+
+[[permission]]
+identifier = "deny-create-set-plan"
+description = "Denies the create_set_plan command without any pre-configured scope."
+commands.deny = ["create_set_plan"]

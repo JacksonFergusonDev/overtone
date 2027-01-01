@@ -4,6 +4,8 @@ import type {
   BlockId,
   BlockTrack,
   SavedTransition,
+  SetPlan,
+  SetPlanId,
   TransitionId,
 } from "../lib/types";
 
@@ -19,12 +21,20 @@ type BlockCommands = Pick<
   | "saveTransition"
   | "annotateTransition"
   | "deleteTransition"
+  | "noteTransition"
+  | "listSetPlans"
+  | "createSetPlan"
+  | "renameSetPlan"
+  | "updateSetPlanNotes"
+  | "updateSetPlanBlocks"
+  | "deleteSetPlan"
 >;
 
 /** Blocks and saved transitions kept in memory, by the library's rules. */
 export function mockBlocks(): BlockCommands {
   let blocks: Block[] = [];
   let transitions: SavedTransition[] = [];
+  let plans: SetPlan[] = [];
   let nextId = 1;
 
   const blockOf = (id: BlockId): Block => {
@@ -32,22 +42,26 @@ export function mockBlocks(): BlockCommands {
     if (!block) throw { code: "not_found", message: "No such block." };
     return block;
   };
-  const checkName = (name: string, id?: BlockId): string => {
+  const checkName = (
+    name: string,
+    id?: number,
+    taken: readonly { id: number; name: string }[] = blocks,
+  ): string => {
     const text = name.trim();
     if (!text || text.includes("/"))
       throw {
         code: "invalid_block",
-        message: text ? `block names can't contain "/"` : "block name is empty",
+        message: text ? `names can't contain "/"` : "the name is empty",
       };
     if (
-      blocks.some(
+      taken.some(
         (other) =>
           other.id !== id && other.name.toLowerCase() === text.toLowerCase(),
       )
     )
       throw {
         code: "block_exists",
-        message: `there is already a block named “${text}”`,
+        message: `“${text}” already exists`,
       };
     return text;
   };
@@ -69,6 +83,13 @@ export function mockBlocks(): BlockCommands {
     const block = { ...blockOf(id), ...patch, updated_at: Date.now() };
     blocks = blocks.map((other) => (other.id === id ? block : other));
     return structuredClone(block);
+  };
+  const changePlan = (id: SetPlanId, patch: Partial<SetPlan>): SetPlan => {
+    const old = plans.find((plan) => plan.id === id);
+    if (!old) throw { code: "not_found", message: "No such set." };
+    const plan = { ...old, ...patch, updated_at: Date.now() };
+    plans = plans.map((other) => (other.id === id ? plan : other));
+    return structuredClone(plan);
   };
 
   return {
@@ -92,6 +113,10 @@ export function mockBlocks(): BlockCommands {
     deleteBlock: async (id) => {
       blockOf(id);
       blocks = blocks.filter((block) => block.id !== id);
+      plans = plans.map((plan) => ({
+        ...plan,
+        blocks: plan.blocks.filter((other) => other !== id),
+      }));
       return null;
     },
     listTransitions: async () => structuredClone(transitions),
@@ -100,8 +125,9 @@ export function mockBlocks(): BlockCommands {
         (saved) =>
           saved.track_a === track_a &&
           saved.track_b === track_b &&
-          saved.settings.point_a.anchor_id === settings.point_a.anchor_id &&
-          saved.settings.point_b.anchor_id === settings.point_b.anchor_id,
+          (!saved.settings ||
+            (saved.settings.point_a.anchor_id === settings.point_a.anchor_id &&
+              saved.settings.point_b.anchor_id === settings.point_b.anchor_id)),
       );
       const saved: SavedTransition = {
         id: old?.id ?? nextId++,
@@ -122,6 +148,45 @@ export function mockBlocks(): BlockCommands {
       const saved = { ...old, notes: notes.trim(), practiced };
       transitions = transitions.map((t) => (t.id === id ? saved : t));
       return structuredClone(saved);
+    },
+    noteTransition: async (track_a, track_b, notes, practiced) => {
+      const saved: SavedTransition = {
+        id: nextId++,
+        track_a,
+        track_b,
+        settings: null,
+        notes: notes.trim(),
+        practiced,
+        created_at: Date.now(),
+        updated_at: Date.now(),
+      };
+      transitions = [saved, ...transitions];
+      return structuredClone(saved);
+    },
+    listSetPlans: async () => structuredClone(plans),
+    createSetPlan: async (name, blockIds) => {
+      const plan: SetPlan = {
+        id: nextId++,
+        name: checkName(name, undefined, plans),
+        notes: "",
+        blocks: [...blockIds],
+        created_at: Date.now(),
+        updated_at: Date.now(),
+      };
+      plans = [...plans, plan];
+      return structuredClone(plan);
+    },
+    renameSetPlan: async (id, name) =>
+      changePlan(id, { name: checkName(name, id, plans) }),
+    updateSetPlanNotes: async (id, notes) =>
+      changePlan(id, { notes: notes.trim() }),
+    updateSetPlanBlocks: async (id, blockIds) => {
+      blockIds.forEach(blockOf);
+      return changePlan(id, { blocks: [...blockIds] });
+    },
+    deleteSetPlan: async (id) => {
+      plans = plans.filter((plan) => plan.id !== id);
+      return null;
     },
     deleteTransition: async (id) => {
       transitions = transitions.filter((saved) => saved.id !== id);

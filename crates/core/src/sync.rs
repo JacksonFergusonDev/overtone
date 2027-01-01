@@ -68,7 +68,7 @@ pub fn read_serato_tags(path: &Path) -> Result<SeratoTags, CoreError> {
 }
 
 /// One desired crate per vibe, with the vibe's present (not missing) tracks
-/// in library path order, then one per block in the block's own order.
+/// in library path order, then one per block and planned set in its own order.
 pub fn desired_crates(library: &Library) -> Result<Vec<serato::DesiredCrate>, CoreError> {
     let tree = VibeTree::from_library(library)?;
     let paths = |ids: &[TrackId]| {
@@ -81,13 +81,17 @@ pub fn desired_crates(library: &Library) -> Result<Vec<serato::DesiredCrate>, Co
         tracks: paths(&entry.tracks),
         ordered: false,
     });
-    let folder = tree.blocks_folder();
-    let blocks = tree.blocks().iter().map(|block| serato::DesiredCrate {
-        segments: vec![folder.clone(), block.name.clone()],
-        tracks: paths(&block.tracks),
-        ordered: true,
-    });
-    Ok(vibes.chain(blocks).collect())
+    let ordered = tree
+        .ordered_folders()
+        .into_iter()
+        .flat_map(|(folder, entries)| {
+            entries.iter().map(move |entry| serato::DesiredCrate {
+                segments: vec![folder.clone(), entry.name.clone()],
+                tracks: paths(&entry.tracks),
+                ordered: true,
+            })
+        });
+    Ok(vibes.chain(ordered).collect())
 }
 
 /// `path`, or the file it leads to when it is a link, as an absolute path.
@@ -345,7 +349,7 @@ fn xml_track(track: &Track, id: u32) -> XmlTrack {
 
 /// Builds the Rekordbox document: every present track that is in at least
 /// one vibe or block, and one top-level `Overtone` folder holding the vibe
-/// tree and the blocks.
+/// tree, the blocks and the planned sets.
 ///
 /// TrackIDs are Overtone's own track ids, so they stay the same between
 /// exports (an id beyond `u32`, which never happens in practice, leaves the

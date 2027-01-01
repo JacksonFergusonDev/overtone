@@ -55,6 +55,7 @@ named_enum! {
         RestoreIncomplete => "restore_incomplete",
         SchemaTooNew => "schema_too_new",
         Serato => "serato",
+        SetPlanExists => "set_plan_exists",
         Sets => "sets",
         /// The file changed or moved after the tag preview.
         StalePreview => "stale_preview",
@@ -123,6 +124,7 @@ mod tests {
                 "restore_incomplete",
                 "schema_too_new",
                 "serato",
+                "set_plan_exists",
                 "sets",
                 "stale_preview",
                 "superseded",

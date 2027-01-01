@@ -17,7 +17,7 @@ use overtone_core::CoreError;
 
 use crate::commands::{
     apple, audit, backup, blocks, check, convert, duplicates, export, health, history, key_bpm,
-    meta, repair, roots, scan, sync, tag, tracks, usb, vibes,
+    meta, plans, repair, roots, scan, sync, tag, tracks, usb, vibes,
 };
 use crate::output::Output;
 
@@ -76,6 +76,9 @@ enum Command {
     /// Create and edit blocks: short ordered chains of tracks that mix well.
     #[command(subcommand)]
     Block(blocks::BlockCommand),
+    /// Plan sets: blocks in the order you mean to play them.
+    #[command(subcommand)]
+    Plan(plans::PlanCommand),
     /// See where each metadata value came from, set your own values, and
     /// review lookup suggestions.
     #[command(subcommand)]
@@ -167,6 +170,7 @@ fn run(cli: &Cli, out: &Output) -> Result<(), CoreError> {
         Command::Show(args) => tracks::show(&library, args, out),
         Command::Vibe(command) => vibes::run(&mut library, command, out),
         Command::Block(command) => blocks::run(&library, command, out),
+        Command::Plan(command) => plans::run(&library, command, out),
         Command::Convert(args) => convert::run(&library, args, out),
         Command::Export(args) => export::run(&library, args, out),
         Command::Usb(command) => usb::run(&library, command, out),

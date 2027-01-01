@@ -55,6 +55,13 @@ function createBackend(): Mocked<Backend> {
     saveTransition: vi.fn(blocks.saveTransition),
     annotateTransition: vi.fn(blocks.annotateTransition),
     deleteTransition: vi.fn(blocks.deleteTransition),
+    noteTransition: vi.fn(blocks.noteTransition),
+    listSetPlans: vi.fn(blocks.listSetPlans),
+    createSetPlan: vi.fn(blocks.createSetPlan),
+    renameSetPlan: vi.fn(blocks.renameSetPlan),
+    updateSetPlanNotes: vi.fn(blocks.updateSetPlanNotes),
+    updateSetPlanBlocks: vi.fn(blocks.updateSetPlanBlocks),
+    deleteSetPlan: vi.fn(blocks.deleteSetPlan),
     discoverCollection: vi.fn().mockResolvedValue([]),
     collectionStats: vi.fn().mockResolvedValue({
       tracks: 11,

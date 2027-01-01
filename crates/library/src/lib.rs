@@ -23,6 +23,7 @@ mod play_history;
 mod quality;
 mod recovery;
 mod roots;
+mod set_plans;
 mod settings;
 mod snapshots;
 mod steady_clock;

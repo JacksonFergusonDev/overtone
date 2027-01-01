@@ -50,6 +50,8 @@ export type { BlockId } from "../bindings/BlockId";
 export type { BlockTrack } from "../bindings/BlockTrack";
 export type { MixPoint } from "../bindings/MixPoint";
 export type { SavedTransition } from "../bindings/SavedTransition";
+export type { SetPlan } from "../bindings/SetPlan";
+export type { SetPlanId } from "../bindings/SetPlanId";
 export type { TransitionId } from "../bindings/TransitionId";
 export type { TransitionSettings } from "../bindings/TransitionSettings";
 export type { TrackId } from "../bindings/TrackId";

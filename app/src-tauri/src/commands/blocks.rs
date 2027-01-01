@@ -82,6 +82,17 @@ pub fn annotate_transition(
 }
 
 #[tauri::command(async)]
+pub fn note_transition(
+    state: State<'_, AppState>,
+    track_a: TrackId,
+    track_b: TrackId,
+    notes: String,
+    practiced: bool,
+) -> Result<SavedTransition, CommandError> {
+    state.with_library(|library| Ok(library.note_transition(track_a, track_b, &notes, practiced)?))
+}
+
+#[tauri::command(async)]
 pub fn delete_transition(
     state: State<'_, AppState>,
     transition_id: TransitionId,

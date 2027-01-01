@@ -30,6 +30,8 @@ pub enum LibraryError {
     InvalidBlockName(#[from] BlockNameError),
     #[error("a block named {0:?} already exists")]
     BlockExists(String),
+    #[error("a planned set named {0:?} already exists")]
+    SetPlanExists(String),
     #[error("{kind} {id} not found")]
     NotFound { kind: &'static str, id: i64 },
     #[error("no {kind} named {name:?}")]

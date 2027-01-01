@@ -29,7 +29,7 @@ pub enum BlockCommand {
 }
 
 /// Finds a block by name, ignoring case as block names do.
-fn find(library: &Library, name: &str) -> Result<Block, CoreError> {
+pub(super) fn find(library: &Library, name: &str) -> Result<Block, CoreError> {
     let wanted = overtone_core::model::block_name(name).map_err(LibraryError::from)?;
     library
         .blocks()?

@@ -27,6 +27,7 @@ pub mod metadata;
 pub mod mirror;
 pub mod player;
 pub mod quality;
+pub mod set_plans;
 pub mod sets;
 pub mod stage;
 pub mod sync;

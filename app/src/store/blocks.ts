@@ -9,6 +9,8 @@ import type {
   DoubleAnchor,
   MixPoint,
   SavedTransition,
+  SetPlan,
+  SetPlanId,
   TrackId,
   TransitionId,
   TransitionSettings,
@@ -27,9 +29,14 @@ interface BlocksState {
   blocks: readonly Block[];
   /** Newest first. */
   transitions: readonly SavedTransition[];
+  /** The block that is shown, or else `selectedPlan`. */
   selected: BlockId | null;
   /** A block that was just made, whose name is ready to be typed over. */
   naming: BlockId | null;
+  /** Planned sets, sorted by name. */
+  plans: readonly SetPlan[];
+  selectedPlan: SetPlanId | null;
+  namingPlan: SetPlanId | null;
 }
 
 const initialState: BlocksState = {
@@ -39,6 +46,9 @@ const initialState: BlocksState = {
   transitions: [],
   selected: null,
   naming: null,
+  plans: [],
+  selectedPlan: null,
+  namingPlan: null,
 };
 
 export const useBlocks = create<BlocksState>(() => initialState);
@@ -58,18 +68,25 @@ export async function loadBlocks(): Promise<void> {
   if (isAndroid()) return;
   const before = edits;
   try {
-    const [blocks, transitions] = await Promise.all([
+    const [blocks, transitions, plans] = await Promise.all([
       backend.listBlocks(),
       backend.listTransitions(),
+      backend.listSetPlans(),
     ]);
     if (edits !== before) return;
-    useBlocks.setState({ loaded: true, error: null, blocks, transitions });
+    useBlocks.setState({
+      loaded: true,
+      error: null,
+      blocks,
+      transitions,
+      plans,
+    });
   } catch (error) {
     useBlocks.setState({ error: errorMessage(error) });
   }
 }
 
-const byName = (a: Block, b: Block) =>
+export const byName = (a: { name: string }, b: { name: string }) =>
   a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
 
 function putBlock(block: Block): void {
@@ -87,7 +104,7 @@ function putTransition(saved: SavedTransition): void {
 }
 
 /** Runs an edit after the ones before it. */
-function edit<T>(run: () => Promise<T>): Promise<T> {
+export function edit<T>(run: () => Promise<T>): Promise<T> {
   edits += 1;
   const result = queue.then(run);
   queue = result.catch(() => {});
@@ -98,7 +115,7 @@ const blockOf = (id: BlockId): Block | undefined =>
   useBlocks.getState().blocks.find((block) => block.id === id);
 
 export function selectBlock(id: BlockId | null): void {
-  useBlocks.setState({ selected: id });
+  useBlocks.setState({ selected: id, selectedPlan: null });
 }
 
 export function openBlock(id: BlockId): void {
@@ -106,12 +123,15 @@ export function openBlock(id: BlockId): void {
   setView("blocks");
 }
 
-/** "Block 1", or the first number that isn't taken. */
-function freeName(blocks: readonly Block[]): string {
-  const taken = new Set(blocks.map(({ name }) => name.toLowerCase()));
+/** `word` with the first number that isn't taken, such as "Block 1". */
+export function freeName(
+  word: string,
+  items: readonly { name: string }[],
+): string {
+  const taken = new Set(items.map(({ name }) => name.toLowerCase()));
   let n = 1;
-  while (taken.has(`block ${n}`)) n += 1;
-  return `Block ${n}`;
+  while (taken.has(`${word} ${n}`.toLowerCase())) n += 1;
+  return `${word} ${n}`;
 }
 
 /** Makes a block and shows it, ready to be named. */
@@ -120,7 +140,9 @@ export async function newBlock(
 ): Promise<BlockId | null> {
   try {
     const block = await edit(() =>
-      backend.createBlock(freeName(useBlocks.getState().blocks), [...trackIds]),
+      backend.createBlock(freeName("Block", useBlocks.getState().blocks), [
+        ...trackIds,
+      ]),
     );
     putBlock(block);
     useBlocks.setState({ naming: block.id });
@@ -266,14 +288,18 @@ export async function deleteBlockWithConfirm(id: BlockId): Promise<void> {
   if (!block) return;
   const ok = await confirmAction({
     title: `Delete “${block.name}”?`,
-    body: "Its tracks and the transitions between them stay. The next sync removes its crate or playlist from your DJ software.",
+    body: "Its tracks and the transitions between them stay. It's also taken out of your planned sets. The next sync removes its crate or playlist from your DJ software.",
     confirmLabel: "Delete block",
     danger: true,
   });
   if (!ok) return;
   try {
     await edit(() => backend.deleteBlock(id));
-    useBlocks.setState(({ blocks, selected }) => ({
+    useBlocks.setState(({ blocks, plans, selected }) => ({
+      plans: plans.map((plan) => ({
+        ...plan,
+        blocks: plan.blocks.filter((other) => other !== id),
+      })),
       blocks: blocks.filter((other) => other.id !== id),
       selected: selected === id ? null : selected,
     }));
@@ -407,27 +433,32 @@ export function openDoubleBlockMenu(x: number, y: number): void {
   ]);
 }
 
-export async function annotateTransition(
-  id: TransitionId,
+/**
+ * Changes the notes on one track into another: on the transition `id`, or on
+ * the pair itself while nothing is saved for it yet.
+ */
+export async function annotatePair(
+  a: TrackId,
+  b: TrackId,
+  id: TransitionId | undefined,
   patch: Partial<Pick<SavedTransition, "notes" | "practiced">>,
 ): Promise<boolean> {
   try {
-    putTransition(
-      await edit(() => {
-        // Read here, so that two edits in a row don't undo each other.
-        const saved = useBlocks
-          .getState()
-          .transitions.find((transition) => transition.id === id);
-        return backend.annotateTransition(
-          id,
-          patch.notes ?? saved?.notes ?? "",
-          patch.practiced ?? saved?.practiced ?? false,
-        );
-      }),
-    );
+    await edit(async () => {
+      // Read and stored here, so that two edits in a row don't undo each other.
+      const saved = transitionsBetween(useBlocks.getState().transitions, a, b);
+      const old = saved.find((other) => other.id === id) ?? saved.at(0);
+      const notes = patch.notes ?? old?.notes ?? "";
+      const practiced = patch.practiced ?? old?.practiced ?? false;
+      putTransition(
+        old
+          ? await backend.annotateTransition(old.id, notes, practiced)
+          : await backend.noteTransition(a, b, notes, practiced),
+      );
+    });
     return true;
   } catch (error) {
-    notifyError(`Couldn't save the transition: ${errorMessage(error)}`);
+    notifyError(`Couldn't save your notes: ${errorMessage(error)}`);
     return false;
   }
 }
@@ -480,6 +511,7 @@ function anchorAt(
 /** Opens a saved transition in Quick Double as it was saved. */
 export async function openTransition(saved: SavedTransition): Promise<void> {
   const { settings } = saved;
+  if (!settings) return;
   const load = (anchorAId: string, anchorBId: string) =>
     loadDoublePair(saved.track_a, saved.track_b, {
       anchorAId,

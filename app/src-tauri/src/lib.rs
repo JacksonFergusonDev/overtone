@@ -25,7 +25,7 @@ use commands::history;
 use commands::mirror;
 use commands::{
     apple, backups, blocks, check, collection, companion, double, files, library, metadata, player,
-    quality, sets, stage as native, sync, tags, update, vibes,
+    quality, set_plans, sets, stage as native, sync, tags, update, vibes,
 };
 pub use error::CommandError;
 pub use state::AppState;
@@ -107,7 +107,14 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         blocks::list_transitions,
         blocks::save_transition,
         blocks::annotate_transition,
+        blocks::note_transition,
         blocks::delete_transition,
+        set_plans::list_set_plans,
+        set_plans::create_set_plan,
+        set_plans::rename_set_plan,
+        set_plans::update_set_plan_notes,
+        set_plans::update_set_plan_blocks,
+        set_plans::delete_set_plan,
         sync::dj_apps_running,
         sync::plan_serato_sync,
         sync::apply_serato_sync,
@@ -493,6 +500,7 @@ mod tests {
             ("double_state", serde_json::json!({})),
             ("list_blocks", serde_json::json!({})),
             ("list_transitions", serde_json::json!({})),
+            ("list_set_plans", serde_json::json!({})),
             ("double_stop", serde_json::json!({})),
             ("play_history_report", serde_json::json!({ "query": {} })),
             ("play_history_log", serde_json::json!({ "query": {} })),

@@ -10,6 +10,7 @@ pub mod health;
 pub mod history;
 pub mod key_bpm;
 pub mod meta;
+pub mod plans;
 pub mod repair;
 pub mod roots;
 pub mod scan;

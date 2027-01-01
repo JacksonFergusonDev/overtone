@@ -47,14 +47,16 @@ pub struct TransitionSettings {
     pub post_drop_bars: u32,
 }
 
-/// A transition from one track into another, worked out in Quick Double.
+/// A transition from one track into another: a setup worked out in Quick
+/// Double, the DJ's notes, or both.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct SavedTransition {
     pub id: TransitionId,
     pub track_a: TrackId,
     pub track_b: TrackId,
-    pub settings: TransitionSettings,
+    /// `None` while only notes were made.
+    pub settings: Option<TransitionSettings>,
     pub notes: String,
     /// The DJ marked it as practiced.
     pub practiced: bool,
@@ -84,7 +86,25 @@ pub struct Block {
     pub updated_at: UnixMillis,
 }
 
-/// Checks a block's name, which becomes a crate and playlist name. It follows
+/// Stable database identifier for a planned set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, TS, Deserialize)]
+#[ts(export)]
+#[serde(transparent)]
+pub struct SetPlanId(pub i64);
+
+/// Blocks in the order they are meant to be played.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SetPlan {
+    pub id: SetPlanId,
+    pub name: String,
+    pub notes: String,
+    pub blocks: Vec<BlockId>,
+    pub created_at: UnixMillis,
+    pub updated_at: UnixMillis,
+}
+
+/// Checks a block's or planned set's name, which becomes a crate and playlist name. It follows
 /// the rules for one level of a vibe; a `/` is not allowed.
 pub fn block_name(input: &str) -> Result<VibePath, BlockNameError> {
     let path = VibePath::parse(input).map_err(|err| match err {
@@ -102,11 +122,11 @@ pub fn block_name(input: &str) -> Result<VibePath, BlockNameError> {
 /// Why a block's name was rejected.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BlockNameError {
-    #[error("block name is empty")]
+    #[error("the name is empty")]
     Empty,
-    #[error("block name is too long")]
+    #[error("the name is too long")]
     TooLong,
-    #[error("block names can't contain {0:?}")]
+    #[error("names can't contain {0:?}")]
     Forbidden(String),
 }
 
