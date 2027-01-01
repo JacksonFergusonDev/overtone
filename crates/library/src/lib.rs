@@ -162,6 +162,26 @@ impl Library {
         }
     }
 
+    /// Opens an existing library read-only without migrating it or running
+    /// automatic backups.
+    pub fn open_read_only(path: &Path) -> Result<Self, LibraryError> {
+        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let path = std::fs::canonicalize(path).map_err(|source| LibraryError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        Ok(Self::from_connection(conn, Some(path)))
+    }
+
+    /// SQLite's `PRAGMA data_version` for this connection, which increments
+    /// whenever another connection commits a write to the database.
+    pub fn data_version(&self) -> Result<i64, LibraryError> {
+        Ok(self
+            .conn
+            .pragma_query_value(None, "data_version", |row| row.get(0))?)
+    }
+
     /// The schema version of the database at `path`, read without changing it:
     /// `None` if the file does not exist. A server compares it with
     /// [`SCHEMA_VERSION`] before opening, to back up a database an upgrade is
@@ -280,5 +300,25 @@ mod tests {
         lib.backup_to(&dest).expect("backup");
         let copy = Library::open(&dest).expect("open copy");
         assert_eq!(copy.summary().expect("summary").vibe_count, 1);
+    }
+
+    #[test]
+    fn read_only_data_version_changes_when_another_connection_writes() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("lib.sqlite");
+        let writer = Library::open(&path).expect("open writer");
+        let observer = Library::open_read_only(&path).expect("open observer");
+        let before = observer.data_version().expect("version before");
+        assert_eq!(
+            observer.data_version().expect("unchanged"),
+            before,
+            "data_version stays stable without writes"
+        );
+        writer.set_setting("k", &"v").expect("write");
+        let after = observer.data_version().expect("version after");
+        assert_ne!(
+            after, before,
+            "data_version increments after another connection commits"
+        );
     }
 }

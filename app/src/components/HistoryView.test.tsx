@@ -444,3 +444,21 @@ it("links a reviewed candidate and refreshes the history", async () => {
     ),
   );
 });
+
+it("preloads the default report in the background without reading Serato", async () => {
+  serve();
+  const { user } = await renderApp();
+  await waitFor(() => expect(useHistory.getState().report).not.toBeNull());
+  expect(backend.playHistoryReport).toHaveBeenCalledTimes(1);
+  expect(backend.importPlayHistory).not.toHaveBeenCalled();
+
+  await user.click(screen.getByRole("button", { name: "History" }));
+  // Cached data renders immediately without the first-load placeholder.
+  expect(
+    screen.getByRole("heading", { name: "Your most played" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("Reading your history…")).toBeNull();
+  await waitFor(() =>
+    expect(backend.importPlayHistory).toHaveBeenCalledWith(true),
+  );
+});
