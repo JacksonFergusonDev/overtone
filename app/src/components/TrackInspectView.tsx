@@ -4,7 +4,6 @@ import {
   ChevronRight,
   Pause,
   Play,
-  RotateCcw,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
@@ -22,7 +21,6 @@ import {
   REVIEW_LABEL,
   trackTitle,
 } from "../lib/format";
-import { highEndViewport, isFreqZoomed } from "../lib/inspectViewport";
 import type { ReviewStatus, Track } from "../lib/types";
 import { openPalette, reviewTrack, stepInspectedTrack } from "../store/actions";
 import { useDetails } from "../store/details";
@@ -65,7 +63,7 @@ import { REVIEW_ACTIONS, SecondOpinionFacts } from "./Inspector";
 import { InteractiveSpectrogram } from "./InteractiveSpectrogram";
 import { TrackDetailsPanel } from "./TrackDetailsPanel";
 import { InfoButton } from "./InfoButton";
-import { SpectrogramZoomButtons } from "./SpectrogramZoomButtons";
+import { SpectrogramControls } from "./SpectrogramControls";
 import { VibeIcon } from "./icons";
 
 interface InspectPrefs {
@@ -148,20 +146,10 @@ function TrackInspectBody({
     },
   });
   const {
-    setLogScale,
     showEvidence,
-    toggleEvidence,
     showProfile,
-    toggleProfile,
     viewport,
     setViewport,
-    resetViewport,
-    zoomBy,
-    zoomed,
-    tZoom,
-    fZoom,
-    highEndActive,
-    highEndLabel,
     hoverSec,
     setHoverSec,
   } = inspection;
@@ -453,110 +441,11 @@ function TrackInspectBody({
               )}
             </div>
 
-            <div
-              className="inspect-toolbar-group"
-              role="group"
-              aria-label="Spectrogram controls"
-            >
-              <button
-                type="button"
-                className="chip"
-                aria-pressed={!prefs.log}
-                onClick={() => setLogScale(false)}
-              >
-                Linear
-              </button>
-              <button
-                type="button"
-                className="chip"
-                aria-pressed={prefs.log}
-                onClick={() => setLogScale(true)}
-              >
-                Log
-              </button>
-              <span className="toolbar-sep" aria-hidden="true" />
-              <button
-                type="button"
-                className="chip"
-                aria-pressed={!isFreqZoomed(viewport)}
-                onClick={() =>
-                  setViewport((prev) => ({ ...prev, freqStart: 0, freqEnd: 1 }))
-                }
-              >
-                Full band
-              </button>
-              <button
-                type="button"
-                className="chip"
-                aria-pressed={highEndActive}
-                title="Focus frequency axis on 14 kHz to Nyquist to inspect transcode shelves"
-                onClick={() =>
-                  setViewport((prev) =>
-                    highEndViewport(prev, sampleRate, prefs.log, 14_000),
-                  )
-                }
-              >
-                {highEndLabel}
-              </button>
-              {track.quality?.cutoff_hz != null && (
-                <button
-                  type="button"
-                  className="chip"
-                  aria-pressed={prefs.showCutoff}
-                  onClick={onToggleCutoff}
-                >
-                  Cutoff
-                </button>
-              )}
-              <button
-                type="button"
-                className="chip"
-                aria-pressed={showEvidence}
-                title="Highlight forensic cues on the spectrogram (missing band, shelves, Opus wash, model windows, frame grid)"
-                onClick={toggleEvidence}
-              >
-                Evidence
-              </button>
-              <button
-                type="button"
-                className="chip"
-                aria-pressed={showProfile}
-                title="Show aligned Mean and 99th-percentile Peak-Hold spectrum profile beside the spectrogram"
-                onClick={toggleProfile}
-              >
-                Profile
-              </button>
-              <button
-                type="button"
-                className="chip"
-                aria-pressed={prefs.showGuides}
-                title="Show 16, 18, and 20 kHz reference lines"
-                onClick={onToggleGuides}
-              >
-                Guides
-              </button>
-              <span className="toolbar-sep" aria-hidden="true" />
-              <SpectrogramZoomButtons
-                className="icon-button small"
-                zoomed={zoomed}
-                zoomBy={zoomBy}
-              />
-              <button
-                type="button"
-                className="btn btn-small"
-                disabled={!zoomed}
-                title="Reset zoom (0)"
-                onClick={resetViewport}
-              >
-                <RotateCcw size={12} aria-hidden="true" />
-                Reset
-              </button>
-              {zoomed && (
-                <span className="zoom-readout num dim small">
-                  {tZoom.toFixed(1)}× T · {fZoom.toFixed(1)}× F
-                </span>
-              )}
-            </div>
+            <SpectrogramControls
+              inspection={inspection}
+              sampleRate={sampleRate}
+              hasCutoff={track.quality?.cutoff_hz != null}
+            />
           </div>
 
           {anyAnalyzing && (

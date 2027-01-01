@@ -117,6 +117,25 @@ describe.each(PAGES)(
       expect(isOpen()).toBe(false);
     });
 
+    it.each([
+      { press: "Shift and =", key: "+", code: "Equal", shiftKey: true },
+      { press: "numpad +", key: "+", code: "NumpadAdd", shiftKey: false },
+      { press: "=", key: "=", code: "Equal", shiftKey: false },
+    ])("zooms in one step with $press", async ({ key, code, shiftKey }) => {
+      await renderApp();
+      open();
+      const shift = { key: "Shift", code: "ShiftLeft" };
+      if (shiftKey)
+        fireEvent.keyDown(document.body, { ...shift, shiftKey: true });
+      // False means the browser doesn't get the key as well.
+      expect(fireEvent.keyDown(document.body, { key, code, shiftKey })).toBe(
+        false,
+      );
+      fireEvent.keyUp(document.body, { key, code, shiftKey });
+      if (shiftKey) fireEvent.keyUp(document.body, shift);
+      expect(page(name).zoom()).toBe("1.5× T · 1.5× F");
+    });
+
     it("keeps only the zoom keys from the browser", async () => {
       await renderApp();
       open();
