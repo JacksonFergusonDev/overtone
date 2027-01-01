@@ -152,7 +152,7 @@ impl VibeTree {
         let blocks = library.blocks()?;
         let set_plans = library.set_plans()?;
         let tracks = library.tracks()?;
-        Ok(Self::from_parts(vibes, blocks, &set_plans, tracks, 0))
+        Ok(Self::from_parts(vibes, &blocks, &set_plans, tracks, 0))
     }
 
     /// Projects a single vibe (and optionally its descendants) rooted at
@@ -170,18 +170,12 @@ impl VibeTree {
             .filter(|v| v.id == root.id || (recursive && root.path.is_ancestor_of(&v.path)))
             .collect();
         let tracks = library.tracks()?;
-        Ok(Self::from_parts(
-            vibes,
-            Vec::new(),
-            &[],
-            tracks,
-            strip_prefix,
-        ))
+        Ok(Self::from_parts(vibes, &[], &[], tracks, strip_prefix))
     }
 
     fn from_parts(
         vibes: Vec<Vibe>,
-        blocks: Vec<Block>,
+        blocks: &[Block],
         set_plans: &[SetPlan],
         tracks: Vec<Track>,
         strip_prefix: usize,
