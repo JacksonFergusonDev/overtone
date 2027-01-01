@@ -30,9 +30,11 @@ export function useSpectrogramHotkeys({
     scopes: "inspector",
     enabled: isActive,
   });
-  useHotkeys(["+", "="], () => zoomBy(1.5), {
+  // Typing + usually takes Shift, and the default splitKey is + itself.
+  useHotkeys(["+", "shift|+", "="], () => zoomBy(1.5), {
     scopes: "inspector",
     enabled: isActive,
+    splitKey: "|",
     useKey: true,
     preventDefault: true,
   });

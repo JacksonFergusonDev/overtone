@@ -1,0 +1,2 @@
+- The page that opens when you inspect a file in **Check** now scrolls, so you can reach the quality analysis and file details in any window size. The spectrum profile lines up beside the spectrogram, and the buttons show which options are on. They are now the same controls as in the track inspector, including **Full band**.
+- A long title or file name no longer cuts off the verdict at the top of the track inspector and the page for a file in **Check**.
