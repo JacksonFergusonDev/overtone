@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+use overtone_fs::{Digest, ProtectedRoots};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
@@ -185,15 +186,6 @@ fn sync_parent(dest: &Path) -> Result<(), LibraryError> {
     Ok(())
 }
 
-fn file_digest(path: &Path) -> Result<blake3::Hash, LibraryError> {
-    let file = File::open(path).map_err(|error| io_at(path, error))?;
-    let mut hasher = blake3::Hasher::new();
-    hasher
-        .update_reader(file)
-        .map_err(|error| io_at(path, error))?;
-    Ok(hasher.finalize())
-}
-
 fn new_temp(dir: &Path) -> Result<NamedTempFile, LibraryError> {
     NamedTempFile::new_in(dir).map_err(|error| io_at(dir, error))
 }
@@ -351,10 +343,12 @@ impl BackupStore {
         if candidates.peek().is_none() {
             return Ok(None);
         }
-        let digest = file_digest(candidate)?;
+        let Some(digest) = Digest::of_file(candidate)? else {
+            return Ok(None);
+        };
         for snapshot in candidates {
             let path = self.snapshot_path(&snapshot.id)?;
-            if let Ok(previous) = file_digest(&path)
+            if let Ok(Some(previous)) = Digest::of_file(&path)
                 && previous == digest
             {
                 return Ok(Some(snapshot));
@@ -413,7 +407,7 @@ impl PendingBackup {
         self.store.dir.join(format!("{}.sqlite", self.info.id))
     }
 
-    pub(super) fn keep(mut self) {
+    fn keep(mut self) {
         self.committed = true;
         if let Err(error) = self.store.prune(self.policy, Some(&self.info.id)) {
             log::warn!("Couldn't prune library snapshots: {error}");
@@ -431,7 +425,245 @@ impl Drop for PendingBackup {
     }
 }
 
+/// Borrowed repository view for managed SQLite snapshots and portable archives.
+#[derive(Clone, Copy)]
+pub struct BackupsRepo<'a> {
+    library: &'a Library,
+}
+
+impl<'a> BackupsRepo<'a> {
+    pub(crate) fn new(library: &'a Library) -> Self {
+        Self { library }
+    }
+
+    pub fn backup_policy(&self) -> Result<BackupPolicy, LibraryError> {
+        read_policy(&self.library.conn)
+    }
+
+    pub fn update_backup_policy(&self, policy: BackupPolicy) -> Result<BackupStatus, LibraryError> {
+        if policy.max_snapshots == 0 || policy.max_bytes == 0 {
+            return Err(backup_error(
+                "Keep at least one snapshot and use a positive storage limit",
+            ));
+        }
+        let tx = self.library.write_tx()?;
+        let store = self.library.backup_store()?;
+        self.library.set_setting(POLICY_KEY, &policy)?;
+        tx.commit()?;
+        store.prune(policy, None)?;
+        status(&store, policy)
+    }
+
+    pub fn backup_status(&self) -> Result<BackupStatus, LibraryError> {
+        let store = self.library.backup_store()?;
+        status(&store, self.backup_policy()?)
+    }
+
+    pub fn create_backup(&self) -> Result<BackupInfo, LibraryError> {
+        if !self.library.conn.is_autocommit() {
+            return Err(backup_error(
+                "Finish the library edit before creating a snapshot",
+            ));
+        }
+        let backup = self.library.stage_backup(BackupReason::Manual)?;
+        let info = backup.info.clone();
+        backup.keep();
+        Ok(info)
+    }
+
+    /// Requires the pending write transaction. Nested changes share its
+    /// pre-edit snapshot, and only the outer commit consumes retention.
+    pub fn backup_before_bulk_edit(&self) -> Result<Option<BulkBackup>, LibraryError> {
+        self.library
+            .path
+            .as_ref()
+            .map(|_| {
+                self.library
+                    .backup_for_transaction(BackupReason::BeforeBulkEdit)
+            })
+            .transpose()
+    }
+
+    pub fn discard_unchanged_bulk_backup(&self, backup: &BulkBackup) {
+        let mut pending = self.library.pending_backup.borrow_mut();
+        if backup.started
+            && pending
+                .as_ref()
+                .is_some_and(|copy| copy.info.id == backup.info.id)
+        {
+            pending.take();
+        }
+    }
+
+    pub fn backup_directory(&self) -> Option<PathBuf> {
+        self.library.path.as_deref().map(BackupStore::directory)
+    }
+
+    pub fn backup_path(&self, id: &str) -> Result<PathBuf, LibraryError> {
+        self.library.backup_store()?.snapshot_path(id)
+    }
+
+    pub fn verify_backup(&self, id: &str) -> Result<BackupVerification, LibraryError> {
+        let store = self.library.backup_store()?;
+        Self::verify_archive(&store.snapshot_path(id)?)
+    }
+
+    /// Verify a normal restore by copying and migrating a scratch database.
+    pub fn verify_archive(path: &Path) -> Result<BackupVerification, LibraryError> {
+        let dir = tempfile::tempdir().map_err(|error| io_at(&std::env::temp_dir(), error))?;
+        let scratch = dir.path().join("library.sqlite");
+        let schema_version = prepare_archive(path, &scratch)?;
+        Ok(BackupVerification { schema_version })
+    }
+
+    pub fn export_archive(&self, destination: &Path) -> Result<BackupVerification, LibraryError> {
+        self.export_archive_guarded(ProtectedRoots::global(), destination)
+    }
+
+    pub fn export_archive_guarded(
+        &self,
+        roots: &ProtectedRoots,
+        destination: &Path,
+    ) -> Result<BackupVerification, LibraryError> {
+        roots.check(destination)?;
+        export_archive_from(&self.library.conn, destination)
+    }
+
+    pub fn export_backup(
+        &self,
+        id: &str,
+        destination: &Path,
+    ) -> Result<BackupVerification, LibraryError> {
+        self.export_backup_guarded(ProtectedRoots::global(), id, destination)
+    }
+
+    pub fn export_backup_guarded(
+        &self,
+        roots: &ProtectedRoots,
+        id: &str,
+        destination: &Path,
+    ) -> Result<BackupVerification, LibraryError> {
+        roots.check(destination)?;
+        let store = self.library.backup_store()?;
+        let source = read_only(&store.snapshot_path(id)?)?;
+        export_archive_from(&source, destination)
+    }
+
+    /// Restores an archive as a new file. The validated, migrated copy is
+    /// published only after it is ready, and never over an existing path.
+    pub fn restore_archive_to(
+        from: &Path,
+        destination: &Path,
+    ) -> Result<BackupVerification, LibraryError> {
+        Self::restore_archive_to_guarded(ProtectedRoots::global(), from, destination)
+    }
+
+    pub fn restore_archive_to_guarded(
+        roots: &ProtectedRoots,
+        from: &Path,
+        destination: &Path,
+    ) -> Result<BackupVerification, LibraryError> {
+        roots.check(destination)?;
+        let dest = std::path::absolute(destination).map_err(|error| io_at(destination, error))?;
+        let parent = dest
+            .parent()
+            .ok_or_else(|| backup_error("Choose a file for the restored library"))?;
+        fs::create_dir_all(parent).map_err(|error| io_at(parent, error))?;
+        if dest.try_exists().map_err(|error| io_at(&dest, error))? {
+            return Err(backup_error("The destination library already exists"));
+        }
+        // Stale WAL sidecars must not be mistaken for part of the restored file.
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let mut sidecar = dest.as_os_str().to_owned();
+            sidecar.push(suffix);
+            let sidecar = PathBuf::from(sidecar);
+            match fs::symlink_metadata(&sidecar) {
+                Ok(_) => {
+                    return Err(backup_error(
+                        "The destination still has SQLite sidecar files",
+                    ));
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(io_at(&sidecar, error)),
+            }
+        }
+        let temp = new_temp(parent)?;
+        let schema_version = prepare_archive(from, temp.path())?;
+        prepare_restored_catalog(temp.path())?;
+        publish(temp, &dest)?;
+        Ok(BackupVerification { schema_version })
+    }
+
+    /// Imports a complete archive into a new, empty library. Copy data into
+    /// the existing database under one writer lock, so open desktop connections
+    /// see the new library as one commit and never see a replaced SQLite file.
+    pub fn import_archive(&self, from: &Path) -> Result<BackupVerification, LibraryError> {
+        self.import_archive_guarded(ProtectedRoots::global(), from)
+    }
+
+    pub fn import_archive_guarded(
+        &self,
+        roots: &ProtectedRoots,
+        from: &Path,
+    ) -> Result<BackupVerification, LibraryError> {
+        use rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER;
+
+        let db = self.library.disk_path()?;
+        roots.check(db)?;
+        let dir = tempfile::tempdir().map_err(|error| io_at(&std::env::temp_dir(), error))?;
+        let scratch = dir.path().join("archive.sqlite");
+        let schema_version = prepare_archive(from, &scratch)?;
+        prepare_restored_catalog(&scratch)?;
+        let scratch_path = scratch
+            .to_str()
+            .ok_or_else(|| backup_error("Cannot read the temporary archive path"))?;
+        // Use a private connection because only this import should suppress triggers.
+        let conn = Connection::open(db)?;
+        conn.busy_timeout(Duration::from_secs(5))?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.set_db_config(SQLITE_DBCONFIG_ENABLE_TRIGGER, false)?;
+        conn.execute("ATTACH DATABASE ?1 AS archive", [scratch_path])?;
+        let library = Library::from_connection(conn, Some(db.to_path_buf()));
+        library.transaction(|library| -> Result<(), LibraryError> {
+            let tables = schema_objects(&library.conn)?
+                .into_iter()
+                .filter_map(|(kind, name, _)| (kind == "table").then_some(name))
+                .collect::<Vec<_>>();
+            require_empty(&library.conn, &tables)?;
+            library.backup_for_transaction(BackupReason::BeforeRecovery)?;
+            library.conn.pragma_update(None, "defer_foreign_keys", "ON")?;
+            for table in &tables {
+                let quoted = format!("\"{}\"", table.replace('"', "\"\""));
+                library.conn.execute_batch(&format!(
+                    "DELETE FROM main.{quoted}; INSERT INTO main.{quoted} SELECT * FROM archive.{quoted};"
+                ))?;
+            }
+            check_integrity(&library.conn)?;
+            check_library_rows(&library.conn)?;
+            Ok(())
+        })?;
+        Ok(BackupVerification { schema_version })
+    }
+}
+
 impl Library {
+    /// Returns a borrowed repository view for snapshot and archive persistence.
+    pub fn backups(&self) -> BackupsRepo<'_> {
+        BackupsRepo::new(self)
+    }
+
+    pub(crate) fn has_pending_backup(&self) -> bool {
+        self.pending_backup.borrow().is_some()
+    }
+
+    pub(crate) fn finish_pending_backup(&self, committed: bool) {
+        if let Some(backup) = self.pending_backup.borrow_mut().take()
+            && committed
+        {
+            backup.keep();
+        }
+    }
+
     fn disk_path(&self) -> Result<&Path, LibraryError> {
         self.path
             .as_deref()
@@ -496,66 +728,37 @@ impl Library {
     }
 
     pub fn backup_policy(&self) -> Result<BackupPolicy, LibraryError> {
-        read_policy(&self.conn)
+        self.backups().backup_policy()
     }
 
     pub fn update_backup_policy(&self, policy: BackupPolicy) -> Result<BackupStatus, LibraryError> {
-        if policy.max_snapshots == 0 || policy.max_bytes == 0 {
-            return Err(backup_error(
-                "Keep at least one snapshot and use a positive storage limit",
-            ));
-        }
-        let tx = self.write_tx()?;
-        let store = self.backup_store()?;
-        self.set_setting(POLICY_KEY, &policy)?;
-        tx.commit()?;
-        store.prune(policy, None)?;
-        status(&store, policy)
+        self.backups().update_backup_policy(policy)
     }
 
     pub fn backup_status(&self) -> Result<BackupStatus, LibraryError> {
-        let store = self.backup_store()?;
-        status(&store, self.backup_policy()?)
+        self.backups().backup_status()
     }
 
     pub fn create_backup(&self) -> Result<BackupInfo, LibraryError> {
-        if !self.conn.is_autocommit() {
-            return Err(backup_error(
-                "Finish the library edit before creating a snapshot",
-            ));
-        }
-        let backup = self.stage_backup(BackupReason::Manual)?;
-        let info = backup.info.clone();
-        backup.keep();
-        Ok(info)
+        self.backups().create_backup()
     }
 
     /// Requires the pending write transaction. Nested changes share its
     /// pre-edit snapshot, and only the outer commit consumes retention.
     pub fn backup_before_bulk_edit(&self) -> Result<Option<BulkBackup>, LibraryError> {
-        self.path
-            .as_ref()
-            .map(|_| self.backup_for_transaction(BackupReason::BeforeBulkEdit))
-            .transpose()
+        self.backups().backup_before_bulk_edit()
     }
 
     pub fn discard_unchanged_bulk_backup(&self, backup: &BulkBackup) {
-        let mut pending = self.pending_backup.borrow_mut();
-        if backup.started
-            && pending
-                .as_ref()
-                .is_some_and(|copy| copy.info.id == backup.info.id)
-        {
-            pending.take();
-        }
+        self.backups().discard_unchanged_bulk_backup(backup);
     }
 
     pub fn backup_directory(&self) -> Option<PathBuf> {
-        self.path.as_deref().map(BackupStore::directory)
+        self.backups().backup_directory()
     }
 
     pub fn backup_path(&self, id: &str) -> Result<PathBuf, LibraryError> {
-        self.backup_store()?.snapshot_path(id)
+        self.backups().backup_path(id)
     }
 
     pub(super) fn backup_for_transaction(
@@ -596,20 +799,24 @@ impl Library {
     }
 
     pub fn verify_backup(&self, id: &str) -> Result<BackupVerification, LibraryError> {
-        let store = self.backup_store()?;
-        Self::verify_archive(&store.snapshot_path(id)?)
+        self.backups().verify_backup(id)
     }
 
     /// Verify a normal restore by copying and migrating a scratch database.
     pub fn verify_archive(path: &Path) -> Result<BackupVerification, LibraryError> {
-        let dir = tempfile::tempdir().map_err(|error| io_at(&std::env::temp_dir(), error))?;
-        let scratch = dir.path().join("library.sqlite");
-        let schema_version = prepare_archive(path, &scratch)?;
-        Ok(BackupVerification { schema_version })
+        BackupsRepo::verify_archive(path)
     }
 
     pub fn export_archive(&self, destination: &Path) -> Result<BackupVerification, LibraryError> {
-        export_archive_from(&self.conn, destination)
+        self.backups().export_archive(destination)
+    }
+
+    pub fn export_archive_guarded(
+        &self,
+        roots: &ProtectedRoots,
+        destination: &Path,
+    ) -> Result<BackupVerification, LibraryError> {
+        self.backups().export_archive_guarded(roots, destination)
     }
 
     pub fn export_backup(
@@ -617,9 +824,48 @@ impl Library {
         id: &str,
         destination: &Path,
     ) -> Result<BackupVerification, LibraryError> {
-        let store = self.backup_store()?;
-        let source = read_only(&store.snapshot_path(id)?)?;
-        export_archive_from(&source, destination)
+        self.backups().export_backup(id, destination)
+    }
+
+    pub fn export_backup_guarded(
+        &self,
+        roots: &ProtectedRoots,
+        id: &str,
+        destination: &Path,
+    ) -> Result<BackupVerification, LibraryError> {
+        self.backups().export_backup_guarded(roots, id, destination)
+    }
+
+    /// Restores an archive as a new file. The validated, migrated copy is
+    /// published only after it is ready, and never over an existing path.
+    pub fn restore_archive_to(
+        from: &Path,
+        destination: &Path,
+    ) -> Result<BackupVerification, LibraryError> {
+        BackupsRepo::restore_archive_to(from, destination)
+    }
+
+    pub fn restore_archive_to_guarded(
+        roots: &ProtectedRoots,
+        from: &Path,
+        destination: &Path,
+    ) -> Result<BackupVerification, LibraryError> {
+        BackupsRepo::restore_archive_to_guarded(roots, from, destination)
+    }
+
+    /// Imports a complete archive into a new, empty library. Copy data into
+    /// the existing database under one writer lock, so open desktop connections
+    /// see the new library as one commit and never see a replaced SQLite file.
+    pub fn import_archive(&self, from: &Path) -> Result<BackupVerification, LibraryError> {
+        self.backups().import_archive(from)
+    }
+
+    pub fn import_archive_guarded(
+        &self,
+        roots: &ProtectedRoots,
+        from: &Path,
+    ) -> Result<BackupVerification, LibraryError> {
+        self.backups().import_archive_guarded(roots, from)
     }
 }
 
@@ -720,86 +966,6 @@ fn check_library_rows(conn: &Connection) -> Result<(), LibraryError> {
     Ok(())
 }
 
-impl Library {
-    /// Restores an archive as a new file. The validated, migrated copy is
-    /// published only after it is ready, and never over an existing path.
-    pub fn restore_archive_to(
-        from: &Path,
-        destination: &Path,
-    ) -> Result<BackupVerification, LibraryError> {
-        let dest = std::path::absolute(destination).map_err(|error| io_at(destination, error))?;
-        let parent = dest
-            .parent()
-            .ok_or_else(|| backup_error("Choose a file for the restored library"))?;
-        fs::create_dir_all(parent).map_err(|error| io_at(parent, error))?;
-        if dest.try_exists().map_err(|error| io_at(&dest, error))? {
-            return Err(backup_error("The destination library already exists"));
-        }
-        // Stale WAL sidecars must not be mistaken for part of the restored file.
-        for suffix in ["-wal", "-shm", "-journal"] {
-            let mut sidecar = dest.as_os_str().to_owned();
-            sidecar.push(suffix);
-            let sidecar = PathBuf::from(sidecar);
-            match fs::symlink_metadata(&sidecar) {
-                Ok(_) => {
-                    return Err(backup_error(
-                        "The destination still has SQLite sidecar files",
-                    ));
-                }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(io_at(&sidecar, error)),
-            }
-        }
-        let temp = new_temp(parent)?;
-        let schema_version = prepare_archive(from, temp.path())?;
-        prepare_restored_catalog(temp.path())?;
-        publish(temp, &dest)?;
-        Ok(BackupVerification { schema_version })
-    }
-
-    /// Imports a complete archive into a new, empty library. Copy data into
-    /// the existing database under one writer lock, so open desktop connections
-    /// see the new library as one commit and never see a replaced SQLite file.
-    pub fn import_archive(&self, from: &Path) -> Result<BackupVerification, LibraryError> {
-        use rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER;
-
-        let dir = tempfile::tempdir().map_err(|error| io_at(&std::env::temp_dir(), error))?;
-        let scratch = dir.path().join("archive.sqlite");
-        let schema_version = prepare_archive(from, &scratch)?;
-        prepare_restored_catalog(&scratch)?;
-        let scratch_path = scratch
-            .to_str()
-            .ok_or_else(|| backup_error("Cannot read the temporary archive path"))?;
-        let db = self.disk_path()?;
-        // Use a private connection because only this import should suppress triggers.
-        let conn = Connection::open(db)?;
-        conn.busy_timeout(Duration::from_secs(5))?;
-        conn.pragma_update(None, "foreign_keys", "ON")?;
-        conn.set_db_config(SQLITE_DBCONFIG_ENABLE_TRIGGER, false)?;
-        conn.execute("ATTACH DATABASE ?1 AS archive", [scratch_path])?;
-        let library = Self::from_connection(conn, Some(db.to_path_buf()));
-        library.transaction(|library| -> Result<(), LibraryError> {
-            let tables = schema_objects(&library.conn)?
-                .into_iter()
-                .filter_map(|(kind, name, _)| (kind == "table").then_some(name))
-                .collect::<Vec<_>>();
-            require_empty(&library.conn, &tables)?;
-            library.backup_for_transaction(BackupReason::BeforeRecovery)?;
-            library.conn.pragma_update(None, "defer_foreign_keys", "ON")?;
-            for table in &tables {
-                let quoted = format!("\"{}\"", table.replace('"', "\"\""));
-                library.conn.execute_batch(&format!(
-                    "DELETE FROM main.{quoted}; INSERT INTO main.{quoted} SELECT * FROM archive.{quoted};"
-                ))?;
-            }
-            check_integrity(&library.conn)?;
-            check_library_rows(&library.conn)?;
-            Ok(())
-        })?;
-        Ok(BackupVerification { schema_version })
-    }
-}
-
 fn require_empty(conn: &Connection, tables: &[String]) -> Result<(), LibraryError> {
     for table in tables {
         let quoted = format!("\"{}\"", table.replace('"', "\"\""));
@@ -832,8 +998,10 @@ fn prepare_restored_catalog(path: &Path) -> Result<(), LibraryError> {
     let mut conn = Connection::open(path)?;
     remove_companion_access(&mut conn)?;
     let library = Library::from_connection(conn, None);
-    library.rotate_companion_catalog_epoch()?;
-    library.skip_reused_ids()?;
+    library
+        .companion_server()
+        .rotate_companion_catalog_epoch()?;
+    library.companion_server().skip_reused_ids()?;
     check_integrity(&library.conn)
 }
 

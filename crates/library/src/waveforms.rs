@@ -131,8 +131,8 @@ impl Library {
     /// Saves quality reports and waveforms for many tracks in one
     /// transaction. Existing human reviews are kept, as with
     /// [`Library::save_quality_report`].
-    pub fn save_analysis_batch(&mut self, records: &[AnalysisRecord]) -> Result<(), LibraryError> {
-        let tx = self.conn.unchecked_transaction()?;
+    pub fn save_analysis_batch(&self, records: &[AnalysisRecord]) -> Result<(), LibraryError> {
+        let tx = self.write_tx()?;
         for record in records {
             self.save_quality_report(record.track, &record.report)?;
             if let Some(data) = &record.waveform {
@@ -181,12 +181,13 @@ mod tests {
             spectral_verdict: None,
             spectral_confidence: None,
             model: None,
+            bit_depth_padded: false,
         }
     }
 
     #[test]
     fn saves_replaces_and_cascades_waveforms() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (id, _) = lib.upsert_scanned(&scanned("/m/a.flac")).expect("track");
         assert_eq!(lib.waveform(id).expect("query"), None);
         lib.save_waveform(id, 1, &[1, 2, 3]).expect("save");
@@ -204,7 +205,7 @@ mod tests {
 
     #[test]
     fn batch_saves_reports_and_waveforms_together() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (a, _) = lib.upsert_scanned(&scanned("/m/a.flac")).expect("a");
         let (b, _) = lib.upsert_scanned(&scanned("/m/b.flac")).expect("b");
         lib.save_analysis_batch(&[

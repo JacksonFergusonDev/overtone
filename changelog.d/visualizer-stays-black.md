@@ -1,0 +1,1 @@
+- Fixed a rare case where choosing the visualizer already on screen left every visualizer except **Oscilloscope** black.

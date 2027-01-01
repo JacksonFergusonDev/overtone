@@ -1,6 +1,8 @@
 use tempfile::TempDir;
 
 use super::*;
+use crate::ProtectedRoots;
+use crate::backup::BackupManifest;
 use crate::faults::{Fault, Run, run, run_while, run_while_in_window};
 
 /// Files `a` to `e`, and a write that creates, replaces, deletes, replaces

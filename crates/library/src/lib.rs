@@ -41,11 +41,13 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub use backups::{
-    BackupInfo, BackupPolicy, BackupReason, BackupStatus, BackupVerification, BulkBackup,
+    BackupInfo, BackupPolicy, BackupReason, BackupStatus, BackupVerification, BackupsRepo,
+    BulkBackup,
 };
 pub use companion::{
-    CompanionAudioQuality, CompanionDevice, CompanionHost, CompanionOutboxEntry,
-    CompanionPinnedVibe, CompanionRejectedOp, CompanionTrack,
+    CompanionAudioQuality, CompanionClientRepo, CompanionDevice, CompanionHost,
+    CompanionOutboxEntry, CompanionPinnedVibe, CompanionRejectedOp, CompanionServerRepo,
+    CompanionTrack,
 };
 pub use error::LibraryError;
 pub use health::{
@@ -58,16 +60,18 @@ pub use migrations::SCHEMA_VERSION;
 pub use mirror::{MirrorConfig, MirrorLink, MirrorState};
 pub use music_maps::{MapVersion, StoredMusicMap};
 pub use overtone_model as model;
+pub(crate) use overtone_model::now_millis;
 pub use play_history::{
-    HistoryChanges, HistoryDecisions, HistorySource, NewEntry, NewSession, SetLabel, StoredEntry,
-    StoredSession, same_session,
+    HistoryChanges, HistoryDecisions, HistorySource, NewEntry, NewSession, PlayHistoryRepo,
+    SetLabel, StoredEntry, StoredSession, same_session,
 };
 pub use recovery::{OrganizationEvent, OrganizationKind, RecoveryChange, RecoveryResult};
 pub use roots::LibraryRoot;
-pub use snapshots::{COMMENT_FIELD, TagSnapshot};
+pub use snapshots::TagSnapshot;
 pub use steady_clock::{SteadyTime, on_todays_clock};
 pub use sync_runs::{SyncRun, SyncStatus};
-pub use tracks::{ScannedTrack, StoredFileState, UpsertOutcome};
+pub use tracks::{ScannedTrack, StoredFileState, TracksRepo, UpsertOutcome};
+pub use vibes::VibesRepo;
 pub use waveforms::{AnalysisRecord, StoredWaveform};
 
 /// File name of the library database inside the app data directory.
@@ -197,14 +201,6 @@ impl Library {
     pub fn backup_to(&self, dest: &Path) -> Result<(), LibraryError> {
         backups::copy_database(&self.conn, dest)
     }
-}
-
-/// Current time in Unix milliseconds.
-pub(crate) fn now_millis() -> i64 {
-    let since_epoch = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    i64::try_from(since_epoch.as_millis()).unwrap_or(i64::MAX)
 }
 
 #[cfg(test)]

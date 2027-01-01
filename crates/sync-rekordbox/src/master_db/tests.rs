@@ -106,6 +106,17 @@ fn refuses_wrong_files_and_never_creates_one() {
 }
 
 #[test]
+fn open_guarded_refuses_files_under_protected_roots() {
+    let dir = TempDir::new().expect("tempdir");
+    let (path, _) = fixture_db(&dir);
+    let roots = ProtectedRoots::new([dir.path().to_path_buf()]);
+    assert!(matches!(
+        MasterDb::open_guarded(&roots, &path),
+        Err(RekordboxError::Fs(overtone_fs::FsError::Protected { .. }))
+    ));
+}
+
+#[test]
 fn reads_contents_by_nfc_path() {
     let dir = TempDir::new().expect("tempdir");
     let (path, tracks) = fixture_db(&dir);

@@ -626,8 +626,8 @@ fn build_plan_with_layout(
             if one_off && estimated_bytes > v.available_bytes {
                 problems.push(format!(
                     "This export needs about {}, and the drive has {} free.",
-                    human_bytes(estimated_bytes),
-                    human_bytes(v.available_bytes)
+                    human_bytes(estimated_bytes, f64::ceil),
+                    human_bytes(v.available_bytes, f64::floor)
                 ));
             }
         }
@@ -657,14 +657,20 @@ fn build_plan_with_layout(
     }
 }
 
-fn human_bytes(bytes: u64) -> String {
-    const GB: f64 = 1_000_000_000.0;
-    const MB: f64 = 1_000_000.0;
+/// A size as the app's `formatBytes` shows it. Pass `f64::ceil` for space
+/// needed and `f64::floor` for space free, so a drive that is slightly too
+/// small never looks big enough.
+pub fn human_bytes(bytes: u64, round: fn(f64) -> f64) -> String {
     let b = bytes as f64;
-    if b >= GB {
-        format!("{:.1} GB", b / GB)
+    // Rounding comes first, so 999,999,999 bytes is 1.0 GB, not 1000.0 MB.
+    let kb = round(b / 1e3);
+    let mb = round(b / 1e5) / 10.0;
+    if mb >= 1000.0 {
+        format!("{:.1} GB", round(b / 1e8) / 10.0)
+    } else if kb >= 100.0 {
+        format!("{mb:.1} MB")
     } else {
-        format!("{:.0} MB", (b / MB).max(1.0))
+        format!("{kb:.0} KB")
     }
 }
 
@@ -920,7 +926,30 @@ mod tests {
             ..stick(FileSystem::Fat)
         };
         let p = plan(&tracks, &[Player::Cdj3000], small);
-        assert!(p.problems[0].contains("50 MB"), "{:?}", p.problems);
+        assert!(
+            p.problems[0].contains("50.0 MB") && p.problems[0].contains("has 1.0 MB free"),
+            "{:?}",
+            p.problems
+        );
+    }
+
+    #[test]
+    fn space_needed_rounds_up_and_space_free_rounds_down() {
+        assert_eq!(human_bytes(1_210_000_000, f64::ceil), "1.3 GB");
+        assert_eq!(human_bytes(1_290_000_000, f64::floor), "1.2 GB");
+        assert_eq!(human_bytes(52_000_000, f64::ceil), "52.0 MB");
+        assert_eq!(human_bytes(1_200, f64::ceil), "2 KB");
+        assert_eq!(human_bytes(0, f64::floor), "0 KB");
+    }
+
+    #[test]
+    fn a_size_that_rounds_up_to_the_next_unit_is_shown_in_it() {
+        assert_eq!(human_bytes(999_949_999, f64::round), "999.9 MB");
+        assert_eq!(human_bytes(999_950_000, f64::round), "1.0 GB");
+        assert_eq!(human_bytes(999_999_999, f64::floor), "999.9 MB");
+        assert_eq!(human_bytes(99_499, f64::round), "99 KB");
+        assert_eq!(human_bytes(99_500, f64::round), "0.1 MB");
+        assert_eq!(human_bytes(99_999, f64::floor), "99 KB");
     }
 
     #[test]

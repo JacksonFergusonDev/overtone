@@ -97,14 +97,15 @@ fn nested_vibes_preview_missing_sources_and_keep_unrelated_names() {
         vibe_id: Some(root.id),
         track_ids: Vec::new(),
     };
-    let direct = preview(lib, &profile, &selection).unwrap();
+    let roots = ProtectedRoots::none();
+    let direct = preview(lib, &profile, &selection, &roots).unwrap();
     assert_eq!(direct.entries.len(), 1);
     assert_eq!(
         direct.entries[0].path.as_deref(),
         Some("Parent/A Track (2).flac")
     );
     profile.recursive = true;
-    let plan = preview(lib, &profile, &selection).unwrap();
+    let plan = preview(lib, &profile, &selection, &roots).unwrap();
     assert_eq!(plan.entries.len(), 3);
     assert!(
         plan.entries
@@ -136,13 +137,15 @@ fn cancel_resumes_and_preserves_verified_copies_and_external_edits() {
     profile.players = vec![Player::Cdj2000Nxs];
     profile.playlist = true;
     let selection = direct(vec![alpha, beta]);
+    let roots = ProtectedRoots::none();
     let cancel = AtomicBool::new(false);
-    let first_plan = preview(lib, &profile, &selection).unwrap();
+    let first_plan = preview(lib, &profile, &selection, &roots).unwrap();
     let partial = export(
         lib,
         &profile,
         &selection,
         Some(&first_plan.token),
+        &roots,
         &cancel,
         &|_| {
             cancel.store(true, Ordering::Relaxed);
@@ -156,9 +159,20 @@ fn cancel_resumes_and_preserves_verified_copies_and_external_edits() {
     let initial_digest = digest(&first_copy).unwrap();
     let token = &first_plan.token;
     cancel.store(false, Ordering::Relaxed);
-    assert!(export(lib, &profile, &selection, Some(token), &cancel, &|_| {}).is_err());
+    assert!(
+        export(
+            lib,
+            &profile,
+            &selection,
+            Some(token),
+            &roots,
+            &cancel,
+            &|_| {}
+        )
+        .is_err()
+    );
 
-    let resumed = export(lib, &profile, &selection, None, &cancel, &|_| {}).unwrap();
+    let resumed = export(lib, &profile, &selection, None, &roots, &cancel, &|_| {}).unwrap();
     assert_eq!(resumed.unchanged, 1);
     assert_eq!(resumed.tracks.exported.len(), 1, "{resumed:?}");
     assert!(resumed.playlist_written);
@@ -167,7 +181,7 @@ fn cancel_resumes_and_preserves_verified_copies_and_external_edits() {
         fs::read_to_string(drive.path().join("Booth.m3u8")).unwrap(),
         "#EXTM3U\n./Alpha.aiff\n./Beta.aiff\n"
     );
-    let no_op = preview(lib, &profile, &selection).unwrap();
+    let no_op = preview(lib, &profile, &selection, &roots).unwrap();
     assert!(
         no_op
             .entries
@@ -180,7 +194,7 @@ fn cancel_resumes_and_preserves_verified_copies_and_external_edits() {
         .unwrap();
     let second_copy = drive.path().join("Beta.aiff");
     fs::write(&second_copy, b"external edit").unwrap();
-    let update = preview(lib, &profile, &selection).unwrap();
+    let update = preview(lib, &profile, &selection, &roots).unwrap();
     assert_eq!(update.entries[0].action, UsbAction::Update);
     assert_eq!(update.entries[1].action, UsbAction::Conflict);
     let applied = export(
@@ -188,6 +202,7 @@ fn cancel_resumes_and_preserves_verified_copies_and_external_edits() {
         &profile,
         &selection,
         Some(&update.token),
+        &roots,
         &cancel,
         &|_| {},
     )
@@ -208,7 +223,7 @@ fn cancel_resumes_and_preserves_verified_copies_and_external_edits() {
     );
 
     fs::remove_file(&second_copy).unwrap();
-    let restore = preview(lib, &profile, &selection).unwrap();
+    let restore = preview(lib, &profile, &selection, &roots).unwrap();
     assert_eq!(restore.entries[1].action, UsbAction::Update);
     assert!(restore.entries[1].message.contains("restored"));
 }
@@ -220,7 +235,8 @@ fn refuses_symlink_targets_and_writes_into_the_library() {
     let music = temp.music_dir().canonicalize().unwrap();
     temp.library.add_root(&music.to_string_lossy()).unwrap();
     let selection = direct(vec![track]);
-    assert!(preview(&temp.library, &profile(&music), &selection).is_err());
+    let roots = ProtectedRoots::none();
+    assert!(preview(&temp.library, &profile(&music), &selection, &roots).is_err());
     #[cfg(unix)]
     {
         let drive = tempfile::tempdir().unwrap();
@@ -236,7 +252,7 @@ fn refuses_symlink_targets_and_writes_into_the_library() {
             vibe_id: Some(vibe.id),
             track_ids: Vec::new(),
         };
-        assert!(preview(&temp.library, &profile, &selection).is_err());
+        assert!(preview(&temp.library, &profile, &selection, &roots).is_err());
     }
 }
 
@@ -264,7 +280,7 @@ fn reserves_vibe_directories_before_allocating_copy_names() {
         vibe_id: Some(root.id),
         track_ids: Vec::new(),
     };
-    let plan = preview(lib, &profile, &selection).unwrap();
+    let plan = preview(lib, &profile, &selection, &ProtectedRoots::none()).unwrap();
     assert!(
         plan.entries
             .iter()
@@ -299,19 +315,21 @@ fn playlist_ownership_uses_profile_and_vibe_path() {
         vibe_id: Some(first_vibe.id),
         track_ids: Vec::new(),
     };
+    let roots = ProtectedRoots::none();
     assert!(
         export(
             &first.library,
             &profile,
             &selection,
             None,
+            &roots,
             &AtomicBool::new(false),
             &|_| {}
         )
         .unwrap()
         .playlist_written
     );
-    let existing = preview(&first.library, &profile, &selection)
+    let existing = preview(&first.library, &profile, &selection, &roots)
         .unwrap()
         .playlist
         .unwrap();
@@ -321,7 +339,7 @@ fn playlist_ownership_uses_profile_and_vibe_path() {
         name: "Other booth".into(),
         ..profile.clone()
     };
-    let separate = preview(&first.library, &another, &selection)
+    let separate = preview(&first.library, &another, &selection, &roots)
         .unwrap()
         .playlist
         .unwrap();
@@ -332,7 +350,7 @@ fn playlist_ownership_uses_profile_and_vibe_path() {
         vibe_id: Some(second_vibe.id),
         track_ids: Vec::new(),
     };
-    let separate = preview(&second.library, &profile, &selection)
+    let separate = preview(&second.library, &profile, &selection, &roots)
         .unwrap()
         .playlist
         .unwrap();
@@ -361,10 +379,11 @@ fn portable_folder_collisions_refuse_to_merge_vibes() {
         vibe_id: Some(root.id),
         track_ids: Vec::new(),
     };
-    let err = preview(lib, &profile, &selection).unwrap_err();
+    let roots = ProtectedRoots::none();
+    let err = preview(lib, &profile, &selection, &roots).unwrap_err();
     assert!(err.to_string().contains("both use the portable folder"));
     profile.layout = UsbLayout::Flat;
-    assert!(preview(lib, &profile, &selection).is_ok());
+    assert!(preview(lib, &profile, &selection, &roots).is_ok());
 }
 
 #[test]
@@ -384,12 +403,14 @@ fn edited_manifest_cannot_adopt_an_unrelated_playlist() {
         vibe_id: Some(vibe.id),
         track_ids: Vec::new(),
     };
+    let roots = ProtectedRoots::none();
     assert!(
         export(
             &temp.library,
             &profile,
             &selection,
             None,
+            &roots,
             &AtomicBool::new(false),
             &|_| {}
         )
@@ -406,7 +427,7 @@ fn edited_manifest_cannot_adopt_an_unrelated_playlist() {
     fs::write(file, serde_json::to_vec(&manifest).unwrap()).unwrap();
 
     temp.library.assign_vibe(&[track], vibe.id).unwrap();
-    let plan = preview(&temp.library, &profile, &selection).unwrap();
+    let plan = preview(&temp.library, &profile, &selection, &roots).unwrap();
     assert_eq!(plan.playlist.unwrap().action, UsbAction::Conflict);
     assert_eq!(
         fs::read_to_string(unrelated).unwrap(),
@@ -467,7 +488,8 @@ fn device_library_export_writes_valid_pdb_and_anlz_and_tracks_updates_and_confli
         track_ids: Vec::new(),
     };
 
-    let plan = preview(lib, &prof, &selection).unwrap();
+    let roots = ProtectedRoots::none();
+    let plan = preview(lib, &prof, &selection, &roots).unwrap();
     let dl_entry = plan.device_library.as_ref().expect("device library entry");
     assert_eq!(dl_entry.action, UsbAction::Add);
     assert_eq!(plan.anlz_count, 4); // 2 tracks * (.DAT + .EXT)
@@ -478,6 +500,7 @@ fn device_library_export_writes_valid_pdb_and_anlz_and_tracks_updates_and_confli
         &prof,
         &selection,
         Some(&plan.token),
+        &roots,
         &AtomicBool::new(false),
         &|_| {},
     )
@@ -517,7 +540,7 @@ fn device_library_export_writes_valid_pdb_and_anlz_and_tracks_updates_and_confli
     }
 
     // Second preview should be a complete no-op.
-    let no_op = preview(lib, &prof, &selection).unwrap();
+    let no_op = preview(lib, &prof, &selection, &roots).unwrap();
     assert_eq!(no_op.device_library.unwrap().action, UsbAction::Unchanged);
     assert_eq!(no_op.anlz_count, 0);
     assert_eq!(no_op.estimated_bytes, 0);
@@ -525,7 +548,7 @@ fn device_library_export_writes_valid_pdb_and_anlz_and_tracks_updates_and_confli
     // Editing a track title updates export.pdb cleanly without rewriting ANLZ files.
     lib.set_user_field(alpha, MetadataField::Title, Some("Alpha VIP"))
         .unwrap();
-    let update_plan = preview(lib, &prof, &selection).unwrap();
+    let update_plan = preview(lib, &prof, &selection, &roots).unwrap();
     assert_eq!(
         update_plan.device_library.as_ref().unwrap().action,
         UsbAction::Update
@@ -535,6 +558,7 @@ fn device_library_export_writes_valid_pdb_and_anlz_and_tracks_updates_and_confli
         &prof,
         &selection,
         Some(&update_plan.token),
+        &roots,
         &AtomicBool::new(false),
         &|_| {},
     )
@@ -546,7 +570,7 @@ fn device_library_export_writes_valid_pdb_and_anlz_and_tracks_updates_and_confli
 
     // External modification of export.pdb is flagged as a conflict and preserved.
     fs::write(&pdb_path, b"external rekordbox db").unwrap();
-    let conflict_plan = preview(lib, &prof, &selection).unwrap();
+    let conflict_plan = preview(lib, &prof, &selection, &roots).unwrap();
     assert_eq!(
         conflict_plan.device_library.unwrap().action,
         UsbAction::Conflict
@@ -556,6 +580,7 @@ fn device_library_export_writes_valid_pdb_and_anlz_and_tracks_updates_and_confli
         &prof,
         &selection,
         None,
+        &roots,
         &AtomicBool::new(false),
         &|_| {},
     )
@@ -568,7 +593,7 @@ fn device_library_export_writes_valid_pdb_and_anlz_and_tracks_updates_and_confli
 #[cfg(feature = "dj-sync")]
 #[test]
 fn device_library_handles_oversized_unicode_comments_and_embedded_nuls() {
-    let mut temp = TempLibrary::new();
+    let temp = TempLibrary::new();
     let source = temp.add_fixture("LongMeta", &Signal::cd(3200.0), Fixture::Flac { bits: 16 });
     let huge_comment = format!("\0{}", "日本語🎵é".repeat(1000));
     let (track, _) = temp
@@ -608,6 +633,7 @@ fn device_library_handles_oversized_unicode_comments_and_embedded_nuls() {
         &prof,
         &selection,
         None,
+        &ProtectedRoots::none(),
         &AtomicBool::new(false),
         &|_| {},
     )
@@ -651,15 +677,24 @@ fn device_library_retained_excludes_pioneer_and_warns_on_multi_selection_and_tog
         track_ids: Vec::new(),
     };
 
+    let roots = ProtectedRoots::none();
     assert!(
-        export(lib, &prof, &sel_a, None, &AtomicBool::new(false), &|_| {})
-            .unwrap()
-            .device_library_written
+        export(
+            lib,
+            &prof,
+            &sel_a,
+            None,
+            &roots,
+            &AtomicBool::new(false),
+            &|_| {}
+        )
+        .unwrap()
+        .device_library_written
     );
 
     // Switching to VibeB: retained must be 1 (only Alpha, NOT Alpha + export.pdb + 2 ANLZ = 4)
     // and both notes and device_library.message must warn about single-selection export.pdb.
-    let plan_b = preview(lib, &prof, &sel_b).unwrap();
+    let plan_b = preview(lib, &prof, &sel_b, &roots).unwrap();
     assert_eq!(
         plan_b.retained, 1,
         "PIONEER/ records must not inflate retained"
@@ -686,7 +721,7 @@ fn device_library_retained_excludes_pioneer_and_warns_on_multi_selection_and_tog
     // and keeps retained == 0 (internal PIONEER/ files excluded).
     let mut plain_prof = prof.clone();
     plain_prof.device_library = false;
-    let plan_off = preview(lib, &plain_prof, &sel_a).unwrap();
+    let plan_off = preview(lib, &plain_prof, &sel_a, &roots).unwrap();
     assert_eq!(plan_off.retained, 0);
     assert!(plan_off.device_library.is_none());
     assert!(
@@ -710,12 +745,14 @@ fn install_pdb_with_backup_preserves_external_edits_and_token_detects_anlz_edits
     prof.device_library = true;
     let selection = direct(vec![alpha]);
 
+    let roots = ProtectedRoots::none();
     assert!(
         export(
             lib,
             &prof,
             &selection,
             None,
+            &roots,
             &AtomicBool::new(false),
             &|_| {}
         )
@@ -740,6 +777,7 @@ fn install_pdb_with_backup_preserves_external_edits_and_token_detects_anlz_edits
     let err = device_library::install_pdb_with_backup(
         drive.path(),
         &mut manifest,
+        &roots,
         &pdb_record,
         Some(&old_digest),
         b"new overtone bytes",
@@ -765,6 +803,7 @@ fn install_pdb_with_backup_preserves_external_edits_and_token_detects_anlz_edits
             &prof2,
             &selection,
             None,
+            &roots,
             &AtomicBool::new(false),
             &|_| {}
         )
@@ -773,7 +812,7 @@ fn install_pdb_with_backup_preserves_external_edits_and_token_detects_anlz_edits
     );
     lib.set_user_field(alpha, MetadataField::Title, Some("Updated"))
         .unwrap();
-    let plan = preview(lib, &prof2, &selection).unwrap();
+    let plan = preview(lib, &prof2, &selection, &roots).unwrap();
     let anlz_dat = overtone_sync_rekordbox::anlz::anlz_paths_for("/Alpha.flac").dat_relative;
     fs::write(drive2.path().join(&anlz_dat), b"tampered anlz").unwrap();
     let err = export(
@@ -781,6 +820,7 @@ fn install_pdb_with_backup_preserves_external_edits_and_token_detects_anlz_edits
         &prof2,
         &selection,
         Some(&plan.token),
+        &roots,
         &AtomicBool::new(false),
         &|_| {},
     )

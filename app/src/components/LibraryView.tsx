@@ -2,7 +2,7 @@ import { isAndroid } from "../lib/platform";
 import { Maximize2, Search, X } from "lucide-react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { LONG_INTRO_BARS, type MusicFilter } from "../lib/filter";
-import { VERDICT_LABEL } from "../lib/format";
+import { plural, VERDICT_LABEL } from "../lib/format";
 import type { QualityVerdict } from "../lib/types";
 import { useLibrary } from "../store/library";
 import {
@@ -13,6 +13,7 @@ import {
 } from "../store/actions";
 import {
   useGridReviewCount,
+  usePaddedCount,
   useVibeMap,
   useVisibleIds,
 } from "../store/selectors";
@@ -69,6 +70,7 @@ function FilterBar({ tableKey }: { tableKey: TableKey }) {
   const damagedCount = useLibrary((s) => s.damaged.size);
   const importCount = useLibrary((s) => s.importProblems.size);
   const gridCount = useGridReviewCount();
+  const paddedCount = usePaddedCount();
   const hasMusic = useLibrary((s) => s.music.size > 0);
   const active = useUi((s) => s.view === tableKey);
   const vibeFilter = useUi((s) => s.vibeFilter);
@@ -170,6 +172,17 @@ function FilterBar({ tableKey }: { tableKey: TableKey }) {
             onClick={() => toggleFilter(tableKey, "gridReview")}
           >
             Check grid <span className="chip-count">{gridCount}</span>
+          </button>
+        )}
+        {(paddedCount > 0 || table.padded) && (
+          <button
+            type="button"
+            className="chip"
+            aria-pressed={table.padded}
+            title="Files declaring more than 16 bits whose audio is zero-padded (the whole file or whole passages)"
+            onClick={() => toggleFilter(tableKey, "padded")}
+          >
+            Padded <span className="chip-count">{paddedCount}</span>
           </button>
         )}
         {(hasMusic || table.music !== "any") && (
@@ -302,7 +315,7 @@ export function LibraryView({ tableKey }: { tableKey: TableKey }) {
           {title}
         </h1>
         <span className="view-count num" aria-live="polite">
-          {ids.length.toLocaleString()} {ids.length === 1 ? "track" : "tracks"}
+          {plural(ids.length, "track")}
           {selectedCount > 0 && ` · ${selectedCount.toLocaleString()} selected`}
         </span>
         <div className="view-header-actions">

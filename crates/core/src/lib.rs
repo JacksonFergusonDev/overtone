@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use overtone_audio::AudioError;
 use overtone_fs::FsError;
 use overtone_library::{Library, LibraryError, LibrarySummary};
+use overtone_model::ErrorCode;
 #[cfg(feature = "dj-sync")]
 use overtone_sync_rekordbox::RekordboxError;
 #[cfg(feature = "dj-sync")]
@@ -15,31 +16,49 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use ts_rs::TS;
 
+#[cfg(feature = "desktop-workflows")]
 pub mod apple;
 pub mod audit;
+#[cfg(feature = "desktop-workflows")]
 pub mod backups;
+#[cfg(feature = "desktop-workflows")]
 pub mod beat_cache;
+#[cfg(feature = "desktop-workflows")]
 pub mod beat_fusion;
+#[cfg(feature = "desktop-workflows")]
 pub mod check;
+#[cfg(feature = "desktop-workflows")]
 pub mod collection_import;
+#[cfg(feature = "desktop-workflows")]
 pub mod convert;
+#[cfg(feature = "desktop-workflows")]
 pub mod dj_sets;
 #[cfg(feature = "dj-sync")]
 pub mod dj_write;
+#[cfg(feature = "desktop-workflows")]
 pub mod duplicates;
+#[cfg(feature = "desktop-workflows")]
 pub mod export;
+#[cfg(feature = "desktop-workflows")]
 mod genre;
+#[cfg(feature = "desktop-workflows")]
 pub mod health;
 pub mod import_check;
+#[cfg(feature = "desktop-workflows")]
 pub mod integrity;
 #[cfg(feature = "dj-sync")]
 pub mod key_bpm;
+#[cfg(feature = "desktop-workflows")]
 pub mod lookup;
+#[cfg(feature = "desktop-workflows")]
 pub mod music_map;
+#[cfg(feature = "desktop-workflows")]
 pub mod music_pass;
 #[cfg(feature = "dj-sync")]
 pub mod play_history;
+#[cfg(feature = "desktop-workflows")]
 pub mod players;
+#[cfg(feature = "desktop-workflows")]
 pub mod quick_double;
 #[cfg(feature = "dj-sync")]
 pub mod rekordbox_db;
@@ -50,10 +69,15 @@ pub mod restore;
 pub mod scan;
 #[cfg(feature = "dj-sync")]
 pub mod sync;
+#[cfg(feature = "desktop-workflows")]
 mod tag_restore;
+#[cfg(feature = "desktop-workflows")]
 pub mod tags;
 #[cfg(feature = "dj-sync")]
 pub mod traktor;
+#[cfg(any(feature = "dj-sync", feature = "desktop-workflows"))]
+pub mod vibe_tree;
+#[cfg(feature = "desktop-workflows")]
 pub mod writeback;
 
 pub use overtone_ffmpeg as ffmpeg;
@@ -81,6 +105,7 @@ pub enum CoreError {
     Traktor(#[from] TraktorError),
     #[error(transparent)]
     Ffmpeg(#[from] overtone_ffmpeg::FfmpegError),
+    #[cfg(feature = "desktop-workflows")]
     #[error(transparent)]
     Apple(#[from] overtone_apple_helper::HelperError),
     #[error("couldn't find a folder for Overtone's data; set OVERTONE_DATA_DIR")]
@@ -116,47 +141,44 @@ pub enum CoreError {
 impl CoreError {
     /// Stable, machine-readable error category for the CLI's JSON output and
     /// the desktop app.
-    pub fn code(&self) -> &'static str {
+    pub fn code(&self) -> ErrorCode {
         match self {
-            Self::Collection(_) => "collection_import",
-            Self::Sets(_) => "sets",
-            Self::PlayHistory(_) => "play_history",
-            Self::CollectionChanged => "collection_changed",
-            Self::Audio(_) => "audio",
-            Self::Fs(FsError::Protected { .. }) => "protected_path",
+            Self::Collection(_) => ErrorCode::CollectionImport,
+            Self::Sets(_) => ErrorCode::Sets,
+            Self::PlayHistory(_) => ErrorCode::PlayHistory,
+            Self::CollectionChanged => ErrorCode::CollectionChanged,
+            Self::Fs(err)
+            | Self::Library(LibraryError::Fs(err))
+            | Self::Audio(AudioError::Fs(err)) => fs_code(err),
             #[cfg(feature = "dj-sync")]
-            Self::Serato(SeratoError::Fs(FsError::Protected { .. }))
-            | Self::Rekordbox(RekordboxError::Fs(FsError::Protected { .. })) => "protected_path",
-            Self::Fs(FsError::Busy) => "sync_busy",
-            Self::Fs(FsError::Unfinished(_)) | Self::Interrupted(_) | Self::OpenedPartway(_) => {
-                "sync_interrupted"
+            Self::Serato(SeratoError::Fs(err)) | Self::Rekordbox(RekordboxError::Fs(err)) => {
+                fs_code(err)
             }
-            Self::Fs(FsError::Damaged { .. }) => "backup_damaged",
-            Self::Fs(FsError::InUse(_)) => "dj_app_running",
-            Self::Fs(_) => "io",
-            Self::Restore(_) => "restore",
-            Self::RestoreChanged => "restore_changed",
+            Self::Audio(_) => ErrorCode::Audio,
+            Self::Interrupted(_) | Self::OpenedPartway(_) => ErrorCode::SyncInterrupted,
+            Self::Restore(_) => ErrorCode::Restore,
+            Self::RestoreChanged => ErrorCode::RestoreChanged,
             Self::Library(LibraryError::NotFound { .. } | LibraryError::NotFoundByName { .. }) => {
-                "not_found"
+                ErrorCode::NotFound
             }
-            Self::Library(LibraryError::InvalidVibe(_)) => "invalid_vibe",
-            Self::Library(LibraryError::VibeExists(_)) => "vibe_exists",
-            Self::Library(LibraryError::SchemaTooNew { .. }) => "schema_too_new",
-            Self::Library(LibraryError::FieldNotAllowed { .. }) => "field_not_allowed",
-            Self::Library(LibraryError::WouldReplace { .. }) => "would_replace",
-            Self::Library(LibraryError::SuggestionDecided { .. }) => "already_decided",
-            Self::Library(LibraryError::Backup(_)) => "library_backup",
-            Self::Library(_) => "library",
+            Self::Library(LibraryError::InvalidVibe(_)) => ErrorCode::InvalidVibe,
+            Self::Library(LibraryError::VibeExists(_)) => ErrorCode::VibeExists,
+            Self::Library(LibraryError::SchemaTooNew { .. }) => ErrorCode::SchemaTooNew,
+            Self::Library(LibraryError::FieldNotAllowed { .. }) => ErrorCode::FieldNotAllowed,
+            Self::Library(LibraryError::WouldReplace { .. }) => ErrorCode::WouldReplace,
+            Self::Library(LibraryError::SuggestionDecided { .. }) => ErrorCode::AlreadyDecided,
+            Self::Library(LibraryError::Backup(_)) => ErrorCode::LibraryBackup,
+            Self::Library(_) => ErrorCode::Library,
             #[cfg(feature = "dj-sync")]
             Self::Serato(SeratoError::SeratoRunning)
             | Self::Rekordbox(RekordboxError::AppRunning | RekordboxError::AgentRunning)
-            | Self::Traktor(TraktorError::AppRunning) => "dj_app_running",
+            | Self::Traktor(TraktorError::AppRunning) => ErrorCode::DjAppRunning,
             #[cfg(feature = "dj-sync")]
             Self::Traktor(TraktorError::NoCollection(_) | TraktorError::SeveralCollections(_)) => {
-                "traktor_collection"
+                ErrorCode::TraktorCollection
             }
             #[cfg(feature = "dj-sync")]
-            Self::Rekordbox(RekordboxError::Stale(_)) => "rekordbox_db_changed",
+            Self::Rekordbox(RekordboxError::Stale(_)) => ErrorCode::RekordboxDbChanged,
             #[cfg(feature = "dj-sync")]
             Self::Rekordbox(
                 RekordboxError::Db(_)
@@ -164,24 +186,40 @@ impl CoreError {
                 | RekordboxError::AmbiguousCategory(_)
                 | RekordboxError::Unsupported(_)
                 | RekordboxError::VerifyFailed(_),
-            ) => "rekordbox_db",
+            ) => ErrorCode::RekordboxDb,
             #[cfg(feature = "dj-sync")]
-            Self::Serato(_) => "serato",
+            Self::Serato(_) => ErrorCode::Serato,
             #[cfg(feature = "dj-sync")]
-            Self::Rekordbox(_) => "rekordbox",
+            Self::Rekordbox(_) => ErrorCode::Rekordbox,
             #[cfg(feature = "dj-sync")]
-            Self::Traktor(_) => "traktor",
+            Self::Traktor(_) => ErrorCode::Traktor,
             Self::Ffmpeg(
                 overtone_ffmpeg::FfmpegError::NotFound | overtone_ffmpeg::FfmpegError::NotBundled,
-            ) => "ffmpeg_missing",
-            Self::Ffmpeg(_) => "ffmpeg",
-            Self::Apple(overtone_apple_helper::HelperError::Command { .. }) => "apple_analysis",
-            Self::Apple(_) => "apple_helper",
-            Self::NoDataDir => "no_data_dir",
-            Self::InvalidRoot { .. } => "invalid_root",
-            Self::Worker(_) => "worker",
-            Self::ExportRefused(_) => "export_refused",
+            ) => ErrorCode::FfmpegMissing,
+            Self::Ffmpeg(_) => ErrorCode::Ffmpeg,
+            #[cfg(feature = "desktop-workflows")]
+            Self::Apple(overtone_apple_helper::HelperError::Command { .. }) => {
+                ErrorCode::AppleAnalysis
+            }
+            #[cfg(feature = "desktop-workflows")]
+            Self::Apple(_) => ErrorCode::AppleHelper,
+            Self::NoDataDir => ErrorCode::NoDataDir,
+            Self::InvalidRoot { .. } => ErrorCode::InvalidRoot,
+            Self::Worker(_) => ErrorCode::Worker,
+            Self::ExportRefused(_) => ErrorCode::ExportRefused,
         }
+    }
+}
+
+/// The code for a guarded file operation that failed, whichever error wraps it.
+fn fs_code(err: &FsError) -> ErrorCode {
+    match err {
+        FsError::Protected { .. } => ErrorCode::ProtectedPath,
+        FsError::Busy => ErrorCode::SyncBusy,
+        FsError::InUse(_) => ErrorCode::DjAppRunning,
+        FsError::Unfinished(_) => ErrorCode::SyncInterrupted,
+        FsError::Damaged { .. } => ErrorCode::BackupDamaged,
+        FsError::Changed { .. } | FsError::Io { .. } => ErrorCode::Io,
     }
 }
 
@@ -219,6 +257,12 @@ pub fn status(library: &Library, library_path: &Path) -> Result<AppStatus, CoreE
     })
 }
 
+/// File modification time as stored in `tracks.modified_at`, or 0 when the
+/// file system doesn't report one.
+pub fn modified_millis(metadata: &std::fs::Metadata) -> overtone_model::UnixMillis {
+    metadata.modified().map_or(0, overtone_model::unix_millis)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,7 +281,7 @@ mod tests {
 
     #[test]
     fn status_counts_tracks_in_a_temp_library() {
-        let mut temp = overtone_testkit::TempLibrary::new();
+        let temp = overtone_testkit::TempLibrary::new();
         let path = temp.add_fixture(
             "tone",
             &overtone_testkit::Signal::cd(16_000.0),
@@ -255,35 +299,90 @@ mod tests {
     }
 
     #[test]
+    fn a_file_error_has_one_code_whatever_wraps_it() {
+        type Make = fn(PathBuf) -> FsError;
+        type Wrap = fn(FsError) -> CoreError;
+        let path = || PathBuf::from("/data/file");
+        let cases: [(Make, ErrorCode); 7] = [
+            (
+                |path| FsError::Protected {
+                    root: path.clone(),
+                    path,
+                },
+                ErrorCode::ProtectedPath,
+            ),
+            (|_| FsError::Busy, ErrorCode::SyncBusy),
+            (|_| FsError::InUse("open".into()), ErrorCode::DjAppRunning),
+            (
+                |_| FsError::Unfinished(Box::new(FsError::Busy)),
+                ErrorCode::SyncInterrupted,
+            ),
+            (|path| FsError::Damaged { path }, ErrorCode::BackupDamaged),
+            (|path| FsError::Changed { path }, ErrorCode::Io),
+            (
+                |path| FsError::io(path, std::io::Error::other("full")),
+                ErrorCode::Io,
+            ),
+        ];
+        let wrappers: &[(&str, Wrap)] = &[
+            ("none", CoreError::Fs),
+            ("library", |err| LibraryError::Fs(err).into()),
+            ("audio", |err| AudioError::Fs(err).into()),
+            #[cfg(feature = "dj-sync")]
+            ("serato", |err| SeratoError::Fs(err).into()),
+            #[cfg(feature = "dj-sync")]
+            ("rekordbox", |err| RekordboxError::Fs(err).into()),
+        ];
+        for (make, code) in cases {
+            for (name, wrap) in wrappers {
+                let err = wrap(make(path()));
+                assert_eq!(err.code(), code, "{name}: {err:?}");
+            }
+        }
+    }
+
+    #[test]
     fn error_codes_are_stable() {
         let err = CoreError::from(LibraryError::VibeExists("Dubs".into()));
-        assert_eq!(err.code(), "vibe_exists");
-        assert_eq!(CoreError::NoDataDir.code(), "no_data_dir");
+        assert_eq!(err.code(), ErrorCode::VibeExists);
+        assert_eq!(
+            CoreError::from(LibraryError::Fs(FsError::Protected {
+                path: PathBuf::from("/protected/lib.sqlite"),
+                root: PathBuf::from("/protected"),
+            }))
+            .code(),
+            ErrorCode::ProtectedPath
+        );
+        assert_eq!(CoreError::NoDataDir.code(), ErrorCode::NoDataDir);
         #[cfg(feature = "dj-sync")]
         {
             assert_eq!(
+                CoreError::from(SeratoError::StalePlan("plan again".into())).code(),
+                ErrorCode::Serato
+            );
+            assert_eq!(
                 CoreError::from(SeratoError::SeratoRunning).code(),
-                "dj_app_running"
+                ErrorCode::DjAppRunning
             );
             assert_eq!(
                 CoreError::from(TraktorError::AppRunning).code(),
-                "dj_app_running"
+                ErrorCode::DjAppRunning
             );
             assert_eq!(
                 CoreError::from(TraktorError::SeveralCollections(Vec::new())).code(),
-                "traktor_collection"
+                ErrorCode::TraktorCollection
             );
             assert_eq!(
                 CoreError::from(RekordboxError::AgentRunning).code(),
-                "dj_app_running"
+                ErrorCode::DjAppRunning
             );
             assert_eq!(
                 CoreError::from(RekordboxError::AmbiguousCategory(2)).code(),
-                "rekordbox_db"
+                ErrorCode::RekordboxDb
             );
             assert_eq!(
                 CoreError::from(RekordboxError::Stale(PathBuf::from("master.db"))).code(),
-                "rekordbox_db_changed"
+                ErrorCode::RekordboxDbChanged
             );
         }
     }

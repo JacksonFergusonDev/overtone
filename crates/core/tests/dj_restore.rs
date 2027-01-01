@@ -30,7 +30,7 @@ use overtone_fs::ProtectedRoots;
 use overtone_fs::backup::MANIFEST_NAME;
 use overtone_fs::faults::{Fault, Run, run, run_while, run_while_in_window};
 use overtone_library::{Library, ScannedTrack, SyncRun, SyncStatus};
-use overtone_model::DjApp;
+use overtone_model::{DjApp, ErrorCode};
 use overtone_sync_rekordbox::RekordboxError;
 use overtone_sync_rekordbox::master_db::fixture::AppSession;
 use overtone_sync_rekordbox::master_db::{self, MasterDb, fixture};
@@ -147,7 +147,7 @@ impl World {
         fixture::use_fast_keys();
         let data = dir.join("data");
         let fresh = !data.exists();
-        let mut library = Library::open(&dir.join("library.sqlite")).expect("library");
+        let library = Library::open(&dir.join("library.sqlite")).expect("library");
         // These don't exist, and syncing doesn't look.
         let music = Path::new("/Overtone test music");
         let (a, b) = (music.join("a.mp3"), music.join("b.mp3"));
@@ -549,7 +549,8 @@ fn a_write_error_at_any_step_puts_everything_back() {
                     panic!("no crash was asked for");
                 };
                 let name = format!("{target:?} {fault:?} at {at}");
-                let partway = matches!(&result, Err(err) if err.code() == "sync_interrupted");
+                let partway =
+                    matches!(&result, Err(err) if err.code() == ErrorCode::SyncInterrupted);
                 if result.is_err() && !partway {
                     assert_eq!(world.files(), before, "{name}");
                 }
@@ -772,7 +773,7 @@ fn rekordbox_opens_during(job: Job) {
                 let result = run_while(at, intrude, || job.run(&world, &closed)).0;
                 let what = format!("{what}: {result:?}");
                 if let Err(err) = &result
-                    && err.code() == "sync_interrupted"
+                    && err.code() == ErrorCode::SyncInterrupted
                 {
                     partway.fetch_add(1, Ordering::Relaxed);
                     assert_eq!(world.journals(), 1, "{what}");
@@ -840,7 +841,7 @@ fn rekordbox_opening_right_before_a_change_is_never_a_success() {
             let (result, _) = run_while_in_window(at, intrude, || job.run(&world, &open));
             let what = format!("{job:?} at {at}: {result:?}");
             let err = result.expect_err(&what);
-            assert_eq!(err.code(), "sync_interrupted", "{what}");
+            assert_eq!(err.code(), ErrorCode::SyncInterrupted, "{what}");
             assert_eq!(world.journals(), 1, "{what}");
             let listed = interrupted_writes_with(&world.library, &world.folders, None);
             let backup = listed.expect("list")[0]
@@ -883,7 +884,7 @@ fn a_database_damaged_in_the_window_is_called_that_and_can_be_restored() {
         };
         let (result, _) = run_while_in_window(at, intrude, || world.sync());
         let err = result.expect_err("never a success");
-        assert_eq!(err.code(), "sync_interrupted", "at {at}");
+        assert_eq!(err.code(), ErrorCode::SyncInterrupted, "at {at}");
         session.take().expect("it opened").leave();
         let whole = || {
             let dir = TempDir::new().expect("tempdir");
@@ -962,12 +963,12 @@ fn an_app_that_opens_partway_stops_every_job_until_it_quits() {
                 is_open.set(false);
                 match &result {
                     Ok(()) => {}
-                    Err(err) if err.code() == "sync_interrupted" => {
+                    Err(err) if err.code() == ErrorCode::SyncInterrupted => {
                         partway.fetch_add(1, Ordering::Relaxed);
                         let found = world.recover();
                         assert_eq!(found[0].state, InterruptedState::Finished, "{what}");
                     }
-                    Err(err) => assert_eq!(err.code(), "dj_app_running", "{what}"),
+                    Err(err) => assert_eq!(err.code(), ErrorCode::DjAppRunning, "{what}"),
                 }
                 assert_eq!(world.journals(), 0, "{what}");
                 assert_eq!(world.recover(), [], "{what}");
@@ -1101,7 +1102,7 @@ fn changes_made_after_the_crash_are_never_overwritten() {
         assert!(found[0].backup_path.is_some());
         assert_eq!(world.files(), used, "{target:?}: untouched");
         let err = world.sync().expect_err("blocked until it's decided");
-        assert_eq!(err.code(), "sync_interrupted", "{target:?}: {err}");
+        assert_eq!(err.code(), ErrorCode::SyncInterrupted, "{target:?}: {err}");
         assert_eq!(world.files(), used, "{target:?}: untouched");
 
         keep_current_with(
@@ -1145,7 +1146,11 @@ fn a_new_sync_finishes_the_interrupted_one_first() {
         let (world, _) = interrupted(target);
         // A Serato plan made before the recovery is out of date after it.
         if let Err(err) = world.sync() {
-            assert_eq!((target, err.code()), (Target::Serato, "serato"), "{err}");
+            assert_eq!(
+                (target, err.code()),
+                (Target::Serato, ErrorCode::Serato),
+                "{err}"
+            );
             world.sync().expect("a new plan");
         }
         assert!(world.is_synced(), "{target:?}");
@@ -1182,10 +1187,10 @@ fn a_preview_names_what_would_be_lost_and_goes_stale() {
         };
         let none = ProtectedRoots::none();
         let err = apply(&early.token, &open, &none).expect_err("stale");
-        assert_eq!(err.code(), "restore_changed");
+        assert_eq!(err.code(), ErrorCode::RestoreChanged);
         if target != Target::RekordboxXml {
             let err = apply(&plan.token, &running, &none).expect_err("running");
-            assert_eq!(err.code(), "dj_app_running");
+            assert_eq!(err.code(), ErrorCode::DjAppRunning);
             assert!(
                 plan_restore_with(&world.library, &backup, &running)
                     .expect("preview")
@@ -1194,7 +1199,7 @@ fn a_preview_names_what_would_be_lost_and_goes_stale() {
         }
         let roots = ProtectedRoots::new([world.data.clone()]);
         let err = apply(&plan.token, &open, &roots).expect_err("protected");
-        assert_eq!(err.code(), "protected_path");
+        assert_eq!(err.code(), ErrorCode::ProtectedPath);
         assert_eq!(world.files(), used, "{target:?}: untouched");
         assert!(apply(&plan.token, &open, &none).expect("restore").changed);
         // Undoing it brings back what was lost.
@@ -1238,8 +1243,12 @@ fn damaged_and_missing_backups_are_refused() {
         // The history names the file itself for a single one, so a missing
         // file is a missing backup.
         let single = matches!(target, Target::RekordboxXml | Target::Traktor);
-        let missing = if single { "restore" } else { "backup_damaged" };
-        let refused = |code: &str| {
+        let missing = if single {
+            ErrorCode::Restore
+        } else {
+            ErrorCode::BackupDamaged
+        };
+        let refused = |code: ErrorCode| {
             let err = plan_restore_with(&world.library, &backup, &open).expect_err("preview");
             assert_eq!(err.code(), code, "{target:?}: {err}");
             let err = world.restore(&backup).expect_err("restore");
@@ -1247,16 +1256,16 @@ fn damaged_and_missing_backups_are_refused() {
             assert_eq!(world.files(), synced, "{target:?}: untouched");
         };
         std::fs::write(&file, &good[..good.len() / 2]).expect("cut");
-        refused("backup_damaged");
+        refused(ErrorCode::BackupDamaged);
         std::fs::remove_file(&file).expect("remove");
         refused(missing);
         // Without the manifest there is no hash, so the contents must parse.
         std::fs::remove_file(folder.join(MANIFEST_NAME)).expect("remove");
         refused(missing);
         std::fs::write(&file, &good[..good.len() / 2]).expect("cut");
-        refused("restore");
+        refused(ErrorCode::Restore);
         std::fs::remove_dir_all(&folder).expect("remove");
-        refused("restore");
+        refused(ErrorCode::Restore);
         assert_eq!(
             sync_backups(&world.library, 1).expect("backups")[0].size_bytes,
             None
@@ -1264,11 +1273,11 @@ fn damaged_and_missing_backups_are_refused() {
         let err = world
             .restore(&BackupRef::Run(999))
             .expect_err("no such run");
-        assert_eq!(err.code(), "restore");
+        assert_eq!(err.code(), ErrorCode::Restore);
         let err = world
             .restore(&BackupRef::Path(world.data.clone()))
             .expect_err("not a backup");
-        assert_eq!(err.code(), "restore");
+        assert_eq!(err.code(), ErrorCode::Restore);
     }
 }
 
@@ -1338,7 +1347,7 @@ fn repairs_a_wal_an_older_version_moved_aside() {
             assert_eq!(world.files(), state, "untouched");
             assert_eq!(
                 world.sync().expect_err("blocked").code(),
-                "sync_interrupted"
+                ErrorCode::SyncInterrupted
             );
             keep_current_with(
                 &world.library,
@@ -1484,17 +1493,20 @@ fn killing_the_process_partway_loses_nothing() {
             let busy = recover_with(&world.library, &world.folders, &none, &open, None);
             assert_eq!(
                 busy.expect_err("busy").code(),
-                "sync_busy",
+                ErrorCode::SyncBusy,
                 "{target:?} {at}"
             );
             let listed = interrupted_writes_with(&world.library, &world.folders, None);
             assert!(
-                listed.map_or_else(|err| err.code() == "sync_busy", |found| found.is_empty()),
+                listed.map_or_else(
+                    |err| err.code() == ErrorCode::SyncBusy,
+                    |found| found.is_empty()
+                ),
                 "{target:?} {at}"
             );
             assert_eq!(
                 world.sync().expect_err("busy").code(),
-                "sync_busy",
+                ErrorCode::SyncBusy,
                 "{target:?} {at}"
             );
             child.0.kill().expect("kill");
@@ -1528,7 +1540,7 @@ fn a_real_master_db_comes_back_logically_identical() {
         let contents = db.contents_by_path().expect("contents");
         contents.into_keys().take(500).collect()
     };
-    let mut library = Library::open_in_memory().expect("library");
+    let library = Library::open_in_memory().expect("library");
     let ids: Vec<_> = tracks
         .iter()
         .map(|path| {

@@ -8,6 +8,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 
 use overtone_companion::{PairingPayload, reachable_urls, start_pairing};
+use overtone_core::model::DeviceId;
 use overtone_library::Library;
 use qrcode::render::unicode::Dense1x2;
 use qrcode::{EcLevel, QrCode};
@@ -110,7 +111,7 @@ pub fn render_qr(text: &str, light_terminal: bool) -> Result<String, ServerError
 /// A paired phone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceRow {
-    pub device_id: String,
+    pub device_id: DeviceId,
     pub name: String,
     pub created_at: i64,
     pub last_seen_at: Option<i64>,
@@ -121,6 +122,7 @@ pub struct DeviceRow {
 pub fn list_devices(state_dir: &Path) -> Result<Vec<DeviceRow>, ServerError> {
     let library = open_existing(state_dir)?;
     Ok(library
+        .companion_server()
         .list_companion_devices()?
         .into_iter()
         .map(|device| DeviceRow {
@@ -139,11 +141,14 @@ pub fn list_devices(state_dir: &Path) -> Result<Vec<DeviceRow>, ServerError> {
 pub fn revoke_device(state_dir: &Path, selector: &str) -> Result<DeviceRow, ServerError> {
     let library = open_existing(state_dir)?;
     let active: Vec<_> = library
+        .companion_server()
         .list_companion_devices()?
         .into_iter()
         .filter(|device| device.revoked_at.is_none())
         .collect();
-    let by_id = active.iter().find(|device| device.device_id == selector);
+    let by_id = active
+        .iter()
+        .find(|device| device.device_id.as_str() == selector);
     let by_name: Vec<_> = active
         .iter()
         .filter(|device| device.name.eq_ignore_ascii_case(selector))
@@ -159,7 +164,9 @@ pub fn revoke_device(state_dir: &Path, selector: &str) -> Result<DeviceRow, Serv
             });
         }
     };
-    library.revoke_companion_device(&chosen.device_id)?;
+    library
+        .companion_server()
+        .revoke_companion_device(&chosen.device_id)?;
     Ok(DeviceRow {
         device_id: chosen.device_id.clone(),
         name: chosen.name.clone(),

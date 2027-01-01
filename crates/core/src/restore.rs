@@ -17,7 +17,7 @@ use overtone_fs::backup::BackupManifest;
 use overtone_fs::journal::{NewContent, WriteSet};
 use overtone_fs::{Digest, FsError, ProtectedRoots};
 use overtone_library::{Library, SyncRun};
-use overtone_model::{DjApp, UnixMillis};
+use overtone_model::{DjApp, ErrorCode, UnixMillis};
 use overtone_sync_rekordbox::master_db::{self, MasterDb};
 use overtone_sync_rekordbox::{self as rekordbox, PlaylistNode};
 use overtone_sync_serato::{self as serato, CrateBackup, CrateChange};
@@ -327,7 +327,7 @@ pub fn plan_restore_with(
     let source = Source::find(library, backup)?;
     let app_running = match ensure_closed_for(source.kind, closed) {
         Ok(()) => false,
-        Err(err) if err.code() == "dj_app_running" => true,
+        Err(err) if err.code() == ErrorCode::DjAppRunning => true,
         Err(err) => return Err(err),
     };
     let mut prepared = prepare(&source)?;

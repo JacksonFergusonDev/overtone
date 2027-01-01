@@ -18,9 +18,23 @@ pub mod tracks;
 pub mod usb;
 pub mod vibes;
 
+use clap::builder::{PossibleValuesParser, TypedValueParser};
 use overtone_core::CoreError;
 use overtone_core::library::{Library, LibraryError};
 use overtone_core::model::{Track, TrackId, VibePath};
+
+/// Takes one of `names`, which `parse` reads. clap lists them in the help and
+/// in the error for any other value.
+pub fn named<T, const N: usize>(
+    names: [&'static str; N],
+    parse: fn(&str) -> Option<T>,
+) -> impl TypedValueParser<Value = T>
+where
+    T: Clone + Send + Sync + 'static,
+{
+    PossibleValuesParser::new(names)
+        .map(move |name| parse(&name).expect("clap only passes a listed name"))
+}
 
 /// Resolves a track given as a numeric id or an exact file path.
 pub fn resolve_track(library: &Library, selector: &str) -> Result<Track, CoreError> {
@@ -43,6 +57,14 @@ pub fn resolve_track(library: &Library, selector: &str) -> Result<Track, CoreErr
         kind: "track at path",
         name: absolute,
     }))
+}
+
+/// Resolves tracks given as ids or paths, in the order given.
+pub fn resolve_tracks(library: &Library, selectors: &[String]) -> Result<Vec<TrackId>, CoreError> {
+    selectors
+        .iter()
+        .map(|selector| resolve_track(library, selector).map(|track| track.id))
+        .collect()
 }
 
 pub fn parse_vibe(input: &str) -> Result<VibePath, CoreError> {

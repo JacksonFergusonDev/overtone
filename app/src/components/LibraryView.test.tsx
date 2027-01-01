@@ -1,9 +1,9 @@
 import { screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { usePlayer } from "../store/player";
+import { playingTrackId, usePlayer } from "../store/player";
 import { useToasts } from "../store/toasts";
 import { backend, resetBackend } from "../test/backendMock";
-import { TRACKS } from "../test/fixtures";
+import { quality, TRACKS } from "../test/fixtures";
 import { renderApp, resetStores } from "../test/render";
 
 vi.mock("../lib/backend", () => import("../test/backendMock"));
@@ -108,14 +108,14 @@ describe("Library view", () => {
   it("plays the focused track with Enter and refuses missing files", async () => {
     const { user } = await renderApp();
     await user.dblClick(screen.getByRole("row", { name: /Charlie/ }));
-    expect(usePlayer.getState().currentId).toBe(3);
+    expect(playingTrackId(usePlayer.getState())).toBe(3);
     grid().focus();
     await user.keyboard("{ArrowUp}{Enter}");
     // Delta's file is missing, so playback stays on Charlie.
-    expect(usePlayer.getState().currentId).toBe(3);
+    expect(playingTrackId(usePlayer.getState())).toBe(3);
     expect(useToasts.getState().toasts.at(-1)?.message).toMatch(/missing/);
     await user.keyboard("j");
-    expect(usePlayer.getState().currentId).toBe(2);
+    expect(playingTrackId(usePlayer.getState())).toBe(2);
   });
 
   it("filters by text and by a sidebar vibe including nested vibes", async () => {
@@ -155,6 +155,34 @@ describe("Library view", () => {
     expect(titles()).toEqual(["Bravo"]);
     await user.click(chip);
     expect(titles()).toHaveLength(5);
+  });
+
+  it("filters to zero-padded bit-depth tracks with the Padded chip", async () => {
+    backend.listTracks.mockResolvedValue(
+      TRACKS.map((track) =>
+        track.tags.title === "Alpha"
+          ? {
+              ...track,
+              quality: quality({ verdict: "pass", bit_depth_padded: true }),
+            }
+          : track,
+      ),
+    );
+    const { user } = await renderApp();
+    const chip = screen.getByRole("button", { name: /^Padded/ });
+    expect(chip).toHaveTextContent("1");
+    await user.click(chip);
+    expect(chip).toHaveAttribute("aria-pressed", "true");
+    expect(titles()).toEqual(["Alpha"]);
+    await user.click(chip);
+    expect(titles()).toHaveLength(5);
+  });
+
+  it("hides the Padded chip when no tracks are padded", async () => {
+    await renderApp();
+    expect(
+      screen.queryByRole("button", { name: /^Padded/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("hides the Damaged chip when no check found errors", async () => {

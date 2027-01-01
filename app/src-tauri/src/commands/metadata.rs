@@ -4,15 +4,15 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use overtone_companion::edits;
 use overtone_core::CoreError;
 use overtone_core::fs::ProtectedRoots;
-use overtone_core::library::{Library, LibraryError};
+use overtone_core::library::Library;
 use overtone_core::lookup::{
-    self, LookupConfig, LookupOptions, LookupProgress, LookupReport, SETTING_ACOUSTID_KEY,
-    SETTING_CONTACT, SETTING_DISCOGS_TOKEN,
+    self, LookupConfig, LookupOptions, LookupProgress, LookupReport, SETTING_CONTACT,
 };
 use overtone_core::model::{
-    FieldValue, MetadataField, MetadataSuggestion, SuggestionId, SuggestionStatus, TrackId,
+    FieldValue, MetadataField, MetadataSuggestion, Secret, SuggestionId, SuggestionStatus, TrackId,
 };
 use overtone_core::tags::MirrorReport;
 use overtone_core::writeback::{self, TagWritePlan, TagWriteProgress};
@@ -77,7 +77,7 @@ pub async fn write_tags(
     track_ids: Option<Vec<TrackId>>,
     on_progress: Channel<TagWriteProgress>,
 ) -> Result<MirrorReport, CommandError> {
-    let slot = state.start_audit()?;
+    let slot = state.start_job("a tag write")?;
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let mut library = Library::open(&library_path).map_err(CoreError::from)?;
@@ -105,7 +105,7 @@ pub async fn restore_original_tags(
     state: State<'_, AppState>,
     track_ids: Option<Vec<TrackId>>,
 ) -> Result<MirrorReport, CommandError> {
-    let slot = state.start_audit()?;
+    let slot = state.start_job("a tag restore")?;
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let _slot = slot;
@@ -140,19 +140,16 @@ pub fn settings(library: &Library) -> Result<LookupSettings, CoreError> {
 /// string removes it.
 pub fn save_settings(
     library: &Library,
-    acoustid_key: Option<String>,
-    discogs_token: Option<String>,
+    acoustid_key: Option<Secret>,
+    discogs_token: Option<Secret>,
     contact: Option<String>,
 ) -> Result<LookupSettings, CoreError> {
-    for (key, value) in [
-        (SETTING_ACOUSTID_KEY, acoustid_key),
-        (SETTING_DISCOGS_TOKEN, discogs_token),
-        (SETTING_CONTACT, contact),
-    ] {
-        if let Some(value) = value {
-            library.set_setting(key, &value.trim().to_string())?;
-        }
-    }
+    lookup::save_settings(
+        library,
+        acoustid_key.as_ref(),
+        discogs_token.as_ref(),
+        contact.as_deref(),
+    )?;
     settings(library)
 }
 
@@ -179,15 +176,6 @@ pub fn run_lookup(
     )?)
 }
 
-fn parse_field(name: &str) -> Result<MetadataField, CommandError> {
-    MetadataField::parse(name).ok_or_else(|| {
-        CommandError::from(LibraryError::NotFoundByName {
-            kind: "metadata field",
-            name: name.to_string(),
-        })
-    })
-}
-
 #[tauri::command(async)]
 pub fn track_details(
     state: State<'_, AppState>,
@@ -200,23 +188,13 @@ pub fn track_details(
 pub fn set_track_field(
     state: State<'_, AppState>,
     track_id: TrackId,
-    field: String,
+    field: MetadataField,
     value: Option<String>,
 ) -> Result<FieldValue, CommandError> {
-    let field = parse_field(&field)?;
     state.with_library(|library| {
-        library.transaction(|library| {
-            let updated = library.set_user_field(track_id, field, value.as_deref())?;
-            let op_value = updated.value.clone();
-            super::companion::record_track_op(library, track_id, |remote_track_id| {
-                overtone_companion::CompanionOp::SetFieldOverride {
-                    remote_track_id,
-                    field,
-                    value: op_value,
-                }
-            })?;
-            Ok(updated)
-        })
+        Ok(library.transaction(|library| {
+            edits::set_user_field(library, track_id, field, value.as_deref())
+        })?)
     })
 }
 
@@ -224,20 +202,10 @@ pub fn set_track_field(
 pub fn reset_track_field(
     state: State<'_, AppState>,
     track_id: TrackId,
-    field: String,
+    field: MetadataField,
 ) -> Result<FieldValue, CommandError> {
-    let field = parse_field(&field)?;
     state.with_library(|library| {
-        library.transaction(|library| {
-            library.clear_field_override(track_id, field)?;
-            super::companion::record_track_op(library, track_id, |remote_track_id| {
-                overtone_companion::CompanionOp::ClearFieldOverride {
-                    remote_track_id,
-                    field,
-                }
-            })?;
-            Ok(library.field_value(track_id, field)?)
-        })
+        Ok(library.transaction(|library| edits::clear_field_override(library, track_id, field))?)
     })
 }
 
@@ -263,19 +231,8 @@ pub fn accept(
     replace: bool,
 ) -> Result<FieldValue, CommandError> {
     state.with_library(|library| {
-        library.transaction(|library| {
-            let suggestion = library.suggestion(suggestion_id)?;
-            let updated = library.accept_suggestion(suggestion_id, replace)?;
-            // The desktop doesn't have this suggestion, so it gets the value.
-            super::companion::record_track_op(library, suggestion.track_id, |remote_track_id| {
-                overtone_companion::CompanionOp::SetFieldOverride {
-                    remote_track_id,
-                    field: suggestion.field,
-                    value: updated.value.clone(),
-                }
-            })?;
-            Ok(updated)
-        })
+        Ok(library
+            .transaction(|library| edits::accept_suggestion(library, suggestion_id, replace))?)
     })
 }
 
@@ -295,8 +252,8 @@ pub fn lookup_settings(state: State<'_, AppState>) -> Result<LookupSettings, Com
 #[tauri::command(async)]
 pub fn set_lookup_settings(
     state: State<'_, AppState>,
-    acoustid_key: Option<String>,
-    discogs_token: Option<String>,
+    acoustid_key: Option<Secret>,
+    discogs_token: Option<Secret>,
     contact: Option<String>,
 ) -> Result<LookupSettings, CommandError> {
     state.with_library(|library| save_settings(library, acoustid_key, discogs_token, contact))
@@ -311,7 +268,7 @@ pub async fn lookup_tracks(
     track_ids: Option<Vec<TrackId>>,
     on_progress: Channel<LookupProgress>,
 ) -> Result<LookupReport, CommandError> {
-    let slot = state.start_audit()?;
+    let slot = state.start_job("a metadata lookup")?;
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let cancel = slot.cancel_flag();
@@ -326,7 +283,7 @@ pub async fn lookup_tracks(
 #[cfg(test)]
 mod tests {
     use overtone_core::library::ScannedTrack;
-    use overtone_core::model::{AudioProperties, FieldSource, NewSuggestion, TrackTags};
+    use overtone_core::model::{AudioProperties, FieldSource, NewSuggestion, Provider, TrackTags};
     use tempfile::TempDir;
 
     use super::*;
@@ -334,7 +291,7 @@ mod tests {
     #[test]
     fn details_show_sources_and_pending_suggestions() {
         let dir = TempDir::new().expect("tempdir");
-        let mut library = Library::open(&dir.path().join("lib.sqlite")).expect("open");
+        let library = Library::open(&dir.path().join("lib.sqlite")).expect("open");
         let (id, _) = library
             .upsert_scanned(&ScannedTrack {
                 path: "/m/a.flac".into(),
@@ -355,7 +312,7 @@ mod tests {
                 &[NewSuggestion {
                     field: MetadataField::Label,
                     value: "Hospital".into(),
-                    provider: "musicbrainz".into(),
+                    provider: Provider::MusicBrainz,
                     provider_ref: None,
                     confidence: Some(1.0),
                 }],
@@ -370,8 +327,8 @@ mod tests {
             .expect("title");
         assert_eq!(title.source, FieldSource::File);
 
-        let saved =
-            save_settings(&library, Some("key".into()), None, Some(" ".into())).expect("save");
+        let saved = save_settings(&library, Some(Secret::new("key")), None, Some(" ".into()))
+            .expect("save");
         assert!(saved.acoustid_key_set && !saved.discogs_token_set);
         assert_eq!(saved.contact, None);
     }

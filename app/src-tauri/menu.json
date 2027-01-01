@@ -104,6 +104,7 @@
           { "id": "filter.damaged", "title": "Damaged", "check": true },
           { "id": "filter.importProblems", "title": "May Not Import", "check": true },
           { "id": "filter.gridReview", "title": "Check Grid", "check": true },
+          { "id": "filter.padded", "title": "Padded", "check": true },
           { "separator": true },
           { "id": "filter.longIntro", "title": "Long Intro", "check": true },
           { "id": "filter.instrumental", "title": "Instrumental", "check": true },

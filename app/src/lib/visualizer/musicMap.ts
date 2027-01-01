@@ -4,6 +4,7 @@ import type {
   MusicMap,
   TrackSection,
 } from "../types";
+import { lastIndexAtOrBefore } from "./beatState";
 
 const laneCache = new WeakMap<MusicMap, Map<Instrument, InstrumentLane>>();
 
@@ -48,27 +49,6 @@ export interface NextSection {
   barsToNext: number | null;
 }
 
-/** The largest index `i` with `at(i) <= value`, or -1, in a sorted list. */
-function lastAtOrBefore(
-  length: number,
-  at: (index: number) => number,
-  value: number,
-): number {
-  let lo = 0;
-  let hi = length - 1;
-  let ans = -1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >>> 1;
-    if (at(mid) <= value) {
-      ans = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  return ans;
-}
-
 /**
  * Reads the next section from the track's music map. Rust reads the rest of
  * the map for the visualizers (`crates/visualizer/src/music.rs`).
@@ -78,19 +58,11 @@ export function nextSection(
   positionSec: number,
   bars: readonly number[] = map.bars,
 ): NextSection {
-  const { sections } = map;
-  const index = lastAtOrBefore(
-    sections.length,
-    (i) => sections[i].start_sec,
-    positionSec,
-  );
-  const next = sections[index + 1] ?? null;
+  const next = map.sections.find((s) => s.start_sec > positionSec) ?? null;
   if (!next) return { next, barsToNext: null };
   // Section starts sit on bars; allow for rounding in the stored times.
-  const barAt = (sec: number) =>
-    lastAtOrBefore(bars.length, (i) => bars[i], sec + 1e-3);
-  const nextBar = barAt(next.start_sec);
-  const currentBar = barAt(positionSec);
+  const nextBar = lastIndexAtOrBefore(bars, next.start_sec + 1e-3);
+  const currentBar = lastIndexAtOrBefore(bars, positionSec + 1e-3);
   const known = nextBar >= 0 && currentBar >= 0;
   return { next, barsToNext: known ? nextBar - currentBar : null };
 }

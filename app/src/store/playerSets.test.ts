@@ -6,6 +6,7 @@ import { backend, resetBackend } from "../test/backendMock";
 import { TRACKS } from "../test/fixtures";
 import { useLibrary } from "./library";
 import {
+  playingSet,
   playQueued,
   playSet,
   playTrack,
@@ -122,7 +123,7 @@ it("follows the playing set when a refresh changes its record", async () => {
   useSets.setState({
     catalog: { folders: ["/sets"], recordings: [fresh], unavailable: [] },
   });
-  expect(usePlayer.getState().currentSet).toBe(fresh);
+  expect(playingSet(usePlayer.getState())).toBe(fresh);
 });
 
 it("moves by chapter in a set and leaves the queue for later", async () => {
@@ -140,14 +141,14 @@ it("moves by chapter in a set and leaves the queue for later", async () => {
   skip(1);
   await vi.advanceTimersByTimeAsync(0);
   expect(backend.playerSeek).toHaveBeenLastCalledWith(600);
-  expect(usePlayer.getState().currentSet?.path).toBe(set.path);
+  expect(playingSet(usePlayer.getState())?.path).toBe(set.path);
   expect(useQueue.getState().entries).toHaveLength(1);
   expect(useQueue.getState().source).toBe(source);
 
   playQueued(useQueue.getState().entries[0].key);
-  expect(usePlayer.getState()).toMatchObject({
-    currentId: TRACKS[1].id,
-    currentSet: null,
+  expect(usePlayer.getState().source).toEqual({
+    kind: "track",
+    id: TRACKS[1].id,
   });
   expect(notesFor(set.path).position).toBeCloseTo(600);
   expect(useQueue.getState().entries).toHaveLength(0);

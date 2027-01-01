@@ -7,6 +7,7 @@ on:
       - "app/**"
       - "crates/apple-helper/**"
       - "crates/audio/**"
+      - "crates/audio-format/**"
       - "crates/companion/**"
       - "crates/core/**"
       - "crates/ffmpeg/**"
@@ -28,6 +29,7 @@ on:
       - "app/**"
       - "crates/apple-helper/**"
       - "crates/audio/**"
+      - "crates/audio-format/**"
       - "crates/companion/**"
       - "crates/core/**"
       - "crates/ffmpeg/**"
@@ -88,7 +90,7 @@ jobs:
           cache-dependency-path: app/pnpm-lock.yaml
 
       - name: Install Rust toolchain
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@47eaf4818abb55d37eed0ac1561fa29293e8ca2b # v1.6.1
         with:
           toolchain: 1.100.1
           components: clippy
@@ -96,25 +98,43 @@ jobs:
       - name: Add Android Rust target
         run: rustup target add aarch64-linux-android
 
+      - name: Read the pinned NDK version
+        id: ndk
+        # scripts/android.sh pins it for local builds; use the same one here.
+        run: |
+          version="$(sed -n 's/^NDK_VERSION="\(.*\)"$/\1/p' scripts/android.sh)"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Restore Rust cache
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@47eaf4818abb55d37eed0ac1561fa29293e8ca2b # v1.6.1
         with:
-          key: aarch64-linux-android
+          # Crates that compile C or C++ are rebuilt under another NDK, and the
+          # cache's own key leaves the NDK out, so each version gets a cache.
+          key: aarch64-linux-android-ndk-${{ steps.ndk.outputs.version }}
+          # Nothing here runs cargo install, so drop obsolete .crate files and
+          # unpacked registry sources when saving.
+          cache-all-crates: 'false'
 
       - name: Configure Android SDK and NDK
+        env:
+          NDK_VERSION: ${{ steps.ndk.outputs.version }}
         run: |
           if [ -n "${JAVA_HOME_21_X64:-}" ]; then
             echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
           elif [ -n "${JAVA_HOME_17_X64:-}" ]; then
             echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
           fi
-          NDK_DIR="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
-          if [ -z "$NDK_DIR" ] && [ -d "$ANDROID_HOME/ndk" ]; then
-            NDK_DIR="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          # The runner image has other NDK versions, and they change over time.
+          NDK_DIR="$ANDROID_HOME/ndk/$NDK_VERSION"
+          if [ ! -f "$NDK_DIR/source.properties" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION"
           fi
-          test -n "$NDK_DIR"
-          echo "NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          test -f "$NDK_DIR/source.properties"
+          # The image points some of these at its own NDK, so set them all.
+          for name in NDK_HOME ANDROID_NDK_HOME ANDROID_NDK ANDROID_NDK_ROOT; do
+            echo "$name=$NDK_DIR" >> "$GITHUB_ENV"
+          done
 
       - name: Configure Gradle Maven mirror
         # Maven Central rate-limits shared GitHub Actions IPs with HTTP 429;
@@ -342,3 +362,13 @@ jobs:
               gh release delete "$old_tag" --yes
               gh api --method DELETE "repos/${GH_REPO}/git/refs/tags/${old_tag}" >/dev/null 2>&1 || true
             done
+
+  # Prune right after the Android cache is saved on main instead of leaving
+  # both copies around until ci.yml finishes its Intel macOS build.
+  prune-rust-caches:
+    name: Prune superseded Rust caches
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    needs: [android]
+    permissions:
+      actions: write
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/prune-rust-caches.yml@47eaf4818abb55d37eed0ac1561fa29293e8ca2b # v1.6.1

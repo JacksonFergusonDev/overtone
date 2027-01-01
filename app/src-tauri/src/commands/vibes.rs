@@ -1,6 +1,6 @@
 //! Vibe tree editing and track assignment.
 
-use overtone_core::library::{Library, LibraryError};
+use overtone_companion::edits;
 use overtone_core::model::{TrackId, Vibe, VibeId};
 use tauri::State;
 
@@ -15,117 +15,31 @@ pub fn vibes(state: &AppState) -> Result<Vec<Vibe>, CommandError> {
 pub fn create(state: &AppState, path: &str) -> Result<Vibe, CommandError> {
     let path = parse_vibe(path)?;
     state.with_library(|library| {
-        library.transaction(|library| {
-            let vibe = library.create_vibe(&path)?;
-            super::companion::record_global_op(
-                library,
-                &overtone_companion::CompanionOp::VibeCreate {
-                    path: vibe.path.to_string(),
-                },
-            )?;
-            Ok(vibe)
-        })
+        Ok(library.transaction(|library| edits::create_vibe(library, &path))?)
     })
 }
 
 pub fn rename(state: &AppState, id: VibeId, new_path: &str) -> Result<Vibe, CommandError> {
     let new_path = parse_vibe(new_path)?;
-    edit_path(state, id, |library| library.rename_vibe(id, &new_path))
-}
-
-fn edit_path(
-    state: &AppState,
-    id: VibeId,
-    edit: impl FnOnce(&Library) -> Result<Vibe, LibraryError>,
-) -> Result<Vibe, CommandError> {
     state.with_library(|library| {
-        library.transaction(|library| {
-            let old = library.vibe(id)?;
-            let vibe = edit(library)?;
-            if old.path == vibe.path {
-                return Ok(vibe);
-            }
-            let remote_ids = super::companion::remote_vibe_ids(library, id)?;
-            let old_slug = old.path.slug();
-            super::companion::record_global_vibe_op(
-                library,
-                &overtone_companion::CompanionOp::VibeRename {
-                    old_slug,
-                    new_path: vibe.path.to_string(),
-                    vibe_id: None,
-                },
-                &remote_ids,
-            )?;
-            Ok(vibe)
-        })
+        Ok(library.transaction(|library| edits::rename_vibe(library, id, &new_path))?)
     })
 }
 
 pub fn delete(state: &AppState, id: VibeId) -> Result<(), CommandError> {
-    state.with_library(|library| {
-        library.transaction(|library| {
-            let slug = library.vibe(id)?.path.slug();
-            // Read first: the mapping goes with the Vibe.
-            let remote_ids = super::companion::remote_vibe_ids(library, id)?;
-            library.delete_vibe(id)?;
-            super::companion::record_global_vibe_op(
-                library,
-                &overtone_companion::CompanionOp::VibeDelete {
-                    slug,
-                    vibe_id: None,
-                },
-                &remote_ids,
-            )?;
-            Ok(())
-        })
-    })
+    state
+        .with_library(|library| Ok(library.transaction(|library| edits::delete_vibe(library, id))?))
 }
 
 pub fn assign(state: &AppState, tracks: &[TrackId], id: VibeId) -> Result<(), CommandError> {
     state.with_library(|library| {
-        library.transaction(|library| {
-            library.assign_vibe(tracks, id)?;
-            let path = library.vibe(id)?.path;
-            super::companion::record_vibe_unknown_to_hosts(library, tracks, id, &path)?;
-            let slug = path.slug();
-            for &track_id in tracks {
-                let vibe_slug = slug.clone();
-                super::companion::record_track_vibe_op(
-                    library,
-                    track_id,
-                    Some(id),
-                    |remote_track_id| overtone_companion::CompanionOp::VibeAssign {
-                        remote_track_id,
-                        vibe_slug,
-                        vibe_id: None,
-                    },
-                )?;
-            }
-            Ok(())
-        })
+        Ok(library.transaction(|library| edits::assign_vibe(library, tracks, id))?)
     })
 }
 
 pub fn unassign(state: &AppState, tracks: &[TrackId], id: VibeId) -> Result<(), CommandError> {
     state.with_library(|library| {
-        library.transaction(|library| {
-            library.unassign_vibe(tracks, id)?;
-            let slug = library.vibe(id)?.path.slug();
-            for &track_id in tracks {
-                let vibe_slug = slug.clone();
-                super::companion::record_track_vibe_op(
-                    library,
-                    track_id,
-                    Some(id),
-                    |remote_track_id| overtone_companion::CompanionOp::VibeUnassign {
-                        remote_track_id,
-                        vibe_slug,
-                        vibe_id: None,
-                    },
-                )?;
-            }
-            Ok(())
-        })
+        Ok(library.transaction(|library| edits::unassign_vibe(library, tracks, id))?)
     })
 }
 
@@ -154,8 +68,8 @@ pub fn move_vibe(
     vibe_id: VibeId,
     parent_id: Option<VibeId>,
 ) -> Result<Vibe, CommandError> {
-    edit_path(&state, vibe_id, |library| {
-        library.move_vibe(vibe_id, parent_id)
+    state.with_library(|library| {
+        Ok(library.transaction(|library| edits::move_vibe(library, vibe_id, parent_id))?)
     })
 }
 
@@ -184,6 +98,7 @@ pub fn unassign_vibe(
 
 #[cfg(test)]
 mod tests {
+    use overtone_core::model::ErrorCode;
     use tempfile::TempDir;
 
     use super::*;
@@ -208,7 +123,7 @@ mod tests {
         );
         assert_eq!(
             create(&state, "bad%%name").expect_err("bad").code,
-            "invalid_vibe"
+            ErrorCode::InvalidVibe
         );
 
         assign(&state, &ids, deep.id).expect("assign");
@@ -235,7 +150,7 @@ mod tests {
         assert_eq!(renamed.path.to_string(), "Rollers/Deep");
         assert_eq!(
             rename(&state, VibeId(999), "X").expect_err("unknown").code,
-            "not_found"
+            ErrorCode::NotFound
         );
 
         delete(&state, renamed.id).expect("delete");

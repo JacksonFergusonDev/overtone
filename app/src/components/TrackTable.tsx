@@ -15,6 +15,7 @@ import {
 } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import {
+  bars,
   formatAudio,
   formatBpm,
   formatDuration,
@@ -38,9 +39,18 @@ import {
 } from "../store/actions";
 import { openContextMenu, type ContextMenuItem } from "../store/contextMenu";
 import { useLibrary } from "../store/library";
-import { playTrack, togglePlay, usePlayer } from "../store/player";
+import {
+  playingTrackId,
+  playTrack,
+  togglePlay,
+  usePlayer,
+} from "../store/player";
 import { currentVisibleIds, useVibeMap } from "../store/selectors";
-import { endTrackDrag, startTrackDrag } from "../store/trackDrag";
+import {
+  endTrackDrag,
+  startTrackDrag,
+  TRACK_DRAG_TYPE,
+} from "../store/trackDrag";
 import {
   dispatchSelection,
   openTrackInspect,
@@ -62,8 +72,6 @@ const PHONE_ROW_HEIGHT = 56;
  * layout and would otherwise render no rows.
  */
 export const TableRectContext = createContext<Rect | null>(null);
-
-export const TRACK_DRAG_TYPE = "application/x-overtone-tracks";
 
 interface Column {
   id: string;
@@ -107,10 +115,6 @@ const PLAYS_COLUMN: Column = {
   sort: "plays",
   className: "col-plays num",
 };
-
-function bars(count: number): string {
-  return `${count} ${count === 1 ? "bar" : "bars"}`;
-}
 
 /** Hover text for the Intro or Outro cell. */
 export function mixTitle(
@@ -279,9 +283,9 @@ const TrackRow = memo(function TrackRow({
 
 /** Plays a tapped track. The current one carries on instead of restarting. */
 function playOrResume(id: TrackId): void {
-  const { currentId, playing } = usePlayer.getState();
-  if (id !== currentId) playTrack(id);
-  else if (!playing) togglePlay();
+  const player = usePlayer.getState();
+  if (id !== playingTrackId(player)) playTrack(id);
+  else if (!player.playing) togglePlay();
 }
 
 export interface TrackTableProps {
@@ -309,7 +313,7 @@ export function TrackTable({ tableKey, ids, label }: TrackTableProps) {
   const vibes = useVibeMap();
   const sort = useUi((s) => s.tables[tableKey].sort);
   const selection = useUi((s) => s.tables[tableKey].selection);
-  const currentId = usePlayer((s) => s.currentId);
+  const currentId = usePlayer(playingTrackId);
   const fixedRect = useContext(TableRectContext);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const phone = useMediaQuery(PHONE_LAYOUT);

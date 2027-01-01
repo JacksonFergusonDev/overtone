@@ -126,7 +126,7 @@ pub async fn find_duplicates(
     exact_only: bool,
     on_progress: Channel<DuplicateProgress>,
 ) -> Result<DuplicateReport, CommandError> {
-    let slot = state.start_audit()?;
+    let slot = state.start_job("a duplicate scan")?;
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let tracks = Library::open(&library_path)
@@ -262,6 +262,7 @@ pub fn allow_startup_directories<R: Runtime>(app: &AppHandle<R>, state: &AppStat
 pub mod tests {
     use std::sync::Mutex;
 
+    use overtone_core::model::ErrorCode;
     use overtone_testkit::{Fixture, Signal, write_fixture};
     use tempfile::TempDir;
 
@@ -331,7 +332,7 @@ pub mod tests {
         let dir = TempDir::new().expect("tempdir");
         let state = scanned_state(&dir, 1);
         let err = add_library_root(&state, &dir.path().join("nope")).expect_err("missing folder");
-        assert_eq!(err.code, "invalid_root");
+        assert_eq!(err.code, ErrorCode::InvalidRoot);
         let id = roots(&state).expect("roots")[0].id;
         let removed = forget_root(&state, id).expect("remove").expect("existed");
         assert_eq!(removed.id, id);

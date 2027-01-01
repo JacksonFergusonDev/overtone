@@ -3,7 +3,7 @@ use std::sync::mpsc;
 
 use overtone_library::{NewEntry, NewSession, ScannedTrack};
 use overtone_model::{
-    AudioProperties, QualityReport, QualityVerdict, ReviewStatus, TrackId, TrackTags,
+    AudioProperties, DjApp, QualityReport, QualityVerdict, ReviewStatus, TrackId, TrackTags,
 };
 use overtone_sync_serato::history::fixture::{
     Connection, append_sessions, write_database, write_session_files,
@@ -290,7 +290,7 @@ fn a_wrong_date_already_stored_does_not_fill_centuries_of_months() {
         ..overtone_library::NewSession::default()
     };
     library
-        .import_play_history("serato", &[], NOW, &[session])
+        .import_play_history(DjApp::Serato, &[], NOW, &[session])
         .expect("import");
     let found = all(&library);
     assert_eq!((found.totals.plays, found.months.len()), (2, 2));
@@ -589,7 +589,7 @@ fn a_reimport_can_enrich_a_reviewed_load_without_losing_its_decision() {
         ..NewSession::default()
     };
     library
-        .import_play_history("serato", &[], NOW, &[session.clone()])
+        .import_play_history(DjApp::Serato, &[], NOW, &[session.clone()])
         .expect("import");
     let before = history(&library);
     let entry = before.log(&HistoryQuery::default()).expect("log")[0].id;
@@ -600,7 +600,7 @@ fn a_reimport_can_enrich_a_reviewed_load_without_losing_its_decision() {
     session.entries[0].path = Some("/Newly recorded path/track.wav".to_owned());
     session.entries[0].artist = Some("Newly recorded artist".to_owned());
     let changes = library
-        .import_play_history("serato", &[], NOW + 1, &[session])
+        .import_play_history(DjApp::Serato, &[], NOW + 1, &[session])
         .expect("reimport");
     assert_eq!(changes.entries_updated, 1);
     let after = history(&library);
@@ -646,7 +646,7 @@ fn an_inherited_decision_survives_corrections_to_a_later_load() {
         ..first.clone()
     };
     library
-        .import_play_history("serato", &[], NOW, &[session(first)])
+        .import_play_history(DjApp::Serato, &[], NOW, &[session(first)])
         .expect("import");
     let before = history(&library);
     let id = before.log(&HistoryQuery::default()).expect("log")[0].id;
@@ -655,7 +655,7 @@ fn an_inherited_decision_survives_corrections_to_a_later_load() {
         .expect("link");
 
     library
-        .import_play_history("serato", &[], NOW + 1, &[session(second.clone())])
+        .import_play_history(DjApp::Serato, &[], NOW + 1, &[session(second.clone())])
         .expect("next import");
     let inherited = history(&library)
         .log(&HistoryQuery::default())
@@ -663,7 +663,7 @@ fn an_inherited_decision_survives_corrections_to_a_later_load() {
     assert_eq!(inherited[0].track_id, Some(target));
     second.artist = Some("Corrected artist".to_owned());
     library
-        .import_play_history("serato", &[], NOW + 2, &[session(second)])
+        .import_play_history(DjApp::Serato, &[], NOW + 2, &[session(second)])
         .expect("corrected");
     let corrected = history(&library)
         .log(&HistoryQuery::default())
@@ -1098,6 +1098,7 @@ fn quality() -> QualityReport {
         spectral_verdict: None,
         spectral_confidence: None,
         model: None,
+        bit_depth_padded: false,
     }
 }
 
@@ -1599,7 +1600,7 @@ fn a_spreadsheet_never_runs_a_title() {
         ..overtone_library::NewSession::default()
     };
     library
-        .import_play_history("serato", &[], NOW, &[session])
+        .import_play_history(DjApp::Serato, &[], NOW, &[session])
         .expect("import");
     let history = history(&library);
     for table in [

@@ -516,6 +516,44 @@ fn audit_review_spectrogram_and_comment_mirroring() {
 }
 
 #[test]
+fn audit_takes_named_pending_or_all_present_tracks() {
+    let dir = TempDir::new().expect("tempdir");
+    let music = dir.path().join("music");
+    std::fs::create_dir_all(&music).expect("mkdir");
+    let signal = overtone_testkit::Signal::noise(22_050.0);
+    let fixture = overtone_testkit::Fixture::Flac { bits: 16 };
+    let first = music.join("first.flac");
+    let second = music.join("second.flac");
+    overtone_testkit::write_fixture(&first, &signal, fixture).expect("first");
+    overtone_testkit::write_fixture(&second, &signal, fixture).expect("second");
+    let (ok, _) = run_json(&dir, &["scan", music.to_str().expect("utf8")]);
+    assert!(ok);
+
+    let analyzed = |args: &[&str]| {
+        let (ok, report) = run_json(&dir, args);
+        assert!(ok, "{report}");
+        report["analyzed"].clone()
+    };
+    assert_eq!(analyzed(&["audit", first.to_str().expect("utf8")]), 1);
+    assert_eq!(analyzed(&["audit"]), 1, "only the other one is pending");
+    assert_eq!(analyzed(&["audit"]), 0);
+    assert_eq!(analyzed(&["audit", "--all"]), 2);
+
+    std::fs::remove_file(&second).expect("remove");
+    let (ok, _) = run_json(&dir, &["scan"]);
+    assert!(ok);
+    assert_eq!(
+        analyzed(&["audit", "--all"]),
+        1,
+        "missing files are left out"
+    );
+
+    let (ok, err) = run_json(&dir, &["audit", "999"]);
+    assert!(!ok);
+    assert_eq!(err["error"]["code"], "not_found");
+}
+
+#[test]
 fn rekordbox_tags_dry_run_then_sync_into_a_fixture_db() {
     use overtone_sync_rekordbox::master_db::{MasterDb, fixture};
 
@@ -1068,4 +1106,284 @@ fn library_backup_preview_recovery_and_portable_restore_are_json() {
     let (ok, vibes) = run_json(&dir, &["--library", target, "vibe", "ls"]);
     assert!(ok, "{vibes}");
     assert_eq!(vibes[0]["path"], "Deep");
+}
+
+#[test]
+fn cli_edits_on_a_mirrored_library_enqueue_companion_outbox_ops() {
+    use std::collections::{BTreeMap, HashMap, HashSet};
+
+    use overtone_companion::CompanionOp;
+    use overtone_core::library::{Library, MirrorConfig, MirrorState, ScannedTrack};
+    use overtone_core::model::{
+        AudioProperties, EmbeddedKeyBpm, HostId, MetadataField, NewSuggestion, Provider,
+        QualityReport, QualityVerdict, RemoteTrackId, RemoteVibeId, ReviewStatus, Secret,
+        TrackTags,
+    };
+
+    let dir = TempDir::new().expect("tempdir");
+    let library_path = dir.path().join("data/library.sqlite");
+    std::fs::create_dir_all(library_path.parent().expect("parent")).expect("mkdir");
+    let mirror_root = dir.path().join("mirror");
+    std::fs::create_dir(&mirror_root).expect("mkdir mirror");
+
+    let (mirrored_id, local_id, suggestion_id) = {
+        let library = Library::open(&library_path).expect("open");
+        library
+            .companion_client()
+            .upsert_companion_host(
+                &HostId::new("home"),
+                "Home Server",
+                "http://home:4242",
+                &Secret::new("tok-home"),
+            )
+            .expect("mirror host");
+        library
+            .set_mirror_config(&MirrorConfig {
+                host_id: HostId::new("home"),
+                root: mirror_root.display().to_string(),
+                all_tracks: true,
+                vibe_slugs: Vec::new(),
+                vibe_ids: BTreeMap::new(),
+            })
+            .expect("mirror config");
+
+        let scanned = |path: &str, hash: &str| ScannedTrack {
+            path: path.to_owned(),
+            file_size: 100,
+            modified_at: 1000,
+            audio_hash: Some(hash.to_owned()),
+            properties: AudioProperties::default(),
+            tags: TrackTags::default(),
+            embedded: EmbeddedKeyBpm::default(),
+        };
+        let (mirrored_id, _) = library
+            .upsert_scanned(&scanned(
+                &mirror_root.join("track.flac").display().to_string(),
+                "hash-m",
+            ))
+            .expect("mirrored track");
+        let (local_id, _) = library
+            .upsert_scanned(&scanned("/local/unmirrored.flac", "hash-l"))
+            .expect("local track");
+        library
+            .link_mirror_track(
+                &HostId::new("home"),
+                mirrored_id,
+                RemoteTrackId(42),
+                Some("hash-m"),
+                MirrorState::Linked,
+            )
+            .expect("link mirror");
+
+        let report = QualityReport {
+            verdict: QualityVerdict::Warning,
+            cutoff_hz: Some(16_000.0),
+            confidence: Some(0.8),
+            reason: Some("low cutoff".to_owned()),
+            analyzer_version: 1,
+            analyzed_at: 1000,
+            review: ReviewStatus::Unreviewed,
+            reviewed_at: None,
+            spectral_verdict: None,
+            spectral_confidence: None,
+            model: None,
+            bit_depth_padded: false,
+        };
+        library
+            .save_quality_report(mirrored_id, &report)
+            .expect("quality mirrored");
+        library
+            .save_quality_report(local_id, &report)
+            .expect("quality local");
+
+        library
+            .add_suggestions(
+                mirrored_id,
+                &[NewSuggestion {
+                    field: MetadataField::Label,
+                    value: "Hyperdub".to_owned(),
+                    provider: Provider::Discogs,
+                    provider_ref: None,
+                    confidence: Some(0.95),
+                }],
+            )
+            .expect("suggestion");
+        let suggestion_id = library.suggestions(Some(mirrored_id), None).expect("list")[0].id;
+
+        (mirrored_id, local_id, suggestion_id)
+    };
+
+    let mirrored_arg = mirrored_id.0.to_string();
+    let local_arg = local_id.0.to_string();
+    let suggestion_arg = suggestion_id.0.to_string();
+
+    let must_ok = |args: &[&str]| {
+        let (ok, val) = run_json(&dir, args);
+        assert!(ok, "{args:?} failed: {val}");
+    };
+
+    // Vibe create, rename (with remote_vibe_id mapped), add, rm, and delete.
+    must_ok(&["vibe", "create", "Dubs"]);
+    {
+        let library = Library::open(&library_path).expect("open");
+        let dubs = library
+            .vibe_by_path(&"Dubs".parse().expect("path"))
+            .expect("query")
+            .expect("dubs");
+        library
+            .companion_client()
+            .replace_companion_vibe_map(
+                &HostId::new("home"),
+                &HashMap::from([(RemoteVibeId(7), dubs.id)]),
+            )
+            .expect("map vibe");
+    }
+    must_ok(&["vibe", "rename", "Dubs", "Rollers"]);
+    must_ok(&["vibe", "add", "Rollers", &mirrored_arg, &local_arg]);
+    must_ok(&["vibe", "rm", "Rollers", &mirrored_arg, &local_arg]);
+    // Deleting a vibe on a mirrored library must NOT enqueue VibeDelete to the mirror host.
+    must_ok(&["vibe", "delete", "Rollers"]);
+    // Adding to a brand-new vibe queues VibeCreate followed by VibeAssign.
+    must_ok(&["vibe", "add", "Late Night", &mirrored_arg]);
+
+    // Metadata set, reset, accept suggestion, and quality review.
+    must_ok(&["meta", "set", &mirrored_arg, "genre", "Dubstep"]);
+    must_ok(&["meta", "set", &local_arg, "genre", "Techno"]);
+    must_ok(&["meta", "reset", &mirrored_arg, "genre"]);
+    must_ok(&["meta", "accept", &suggestion_arg]);
+    must_ok(&["review", &mirrored_arg, "ok"]);
+    must_ok(&["review", &local_arg, "ok"]);
+
+    let library = Library::open(&library_path).expect("open");
+    let entries = library
+        .companion_client()
+        .list_companion_outbox(&HostId::new("home"))
+        .expect("outbox");
+    let ops: Vec<CompanionOp> = entries
+        .iter()
+        .map(|entry| serde_json::from_str(&entry.payload).expect("json"))
+        .collect();
+
+    assert_eq!(
+        ops,
+        vec![
+            CompanionOp::VibeCreate {
+                path: "Dubs".to_owned(),
+            },
+            CompanionOp::VibeRename {
+                old_slug: "dubs".to_owned(),
+                new_path: "Rollers".to_owned(),
+                vibe_id: Some(RemoteVibeId(7)),
+            },
+            CompanionOp::VibeAssign {
+                remote_track_id: RemoteTrackId(42),
+                vibe_slug: "rollers".to_owned(),
+                vibe_id: Some(RemoteVibeId(7)),
+            },
+            CompanionOp::VibeUnassign {
+                remote_track_id: RemoteTrackId(42),
+                vibe_slug: "rollers".to_owned(),
+                vibe_id: Some(RemoteVibeId(7)),
+            },
+            CompanionOp::VibeCreate {
+                path: "Late Night".to_owned(),
+            },
+            CompanionOp::VibeAssign {
+                remote_track_id: RemoteTrackId(42),
+                vibe_slug: "late-night".to_owned(),
+                vibe_id: None,
+            },
+            CompanionOp::SetFieldOverride {
+                remote_track_id: RemoteTrackId(42),
+                field: MetadataField::Genre,
+                value: Some("Dubstep".to_owned()),
+            },
+            CompanionOp::ClearFieldOverride {
+                remote_track_id: RemoteTrackId(42),
+                field: MetadataField::Genre,
+            },
+            CompanionOp::SetFieldOverride {
+                remote_track_id: RemoteTrackId(42),
+                field: MetadataField::Label,
+                value: Some("Hyperdub".to_owned()),
+            },
+            CompanionOp::SetReview {
+                remote_track_id: RemoteTrackId(42),
+                review: ReviewStatus::VerifiedOk,
+            },
+        ]
+    );
+    assert_eq!(
+        library
+            .companion_client()
+            .companion_pending_track_ids(&HostId::new("home"))
+            .expect("pending"),
+        HashSet::from([RemoteTrackId(42)])
+    );
+}
+
+#[test]
+fn ls_padded_filters_to_zero_padded_bit_depth_tracks() {
+    use overtone_core::library::{Library, ScannedTrack};
+    use overtone_core::model::{
+        AudioProperties, EmbeddedKeyBpm, QualityReport, QualityVerdict, ReviewStatus, TrackTags,
+    };
+
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let db = dir.path().join("data/library.sqlite");
+    let library = Library::open(&db).expect("open");
+
+    let scan = |path: &str, title: &str| ScannedTrack {
+        path: path.to_owned(),
+        file_size: 1000,
+        modified_at: 1,
+        audio_hash: None,
+        properties: AudioProperties {
+            bit_depth: Some(24),
+            ..AudioProperties::default()
+        },
+        tags: TrackTags {
+            title: Some(title.to_owned()),
+            ..TrackTags::default()
+        },
+        embedded: EmbeddedKeyBpm::default(),
+    };
+    let (padded_id, _) = library
+        .upsert_scanned(&scan("/m/padded.flac", "Padded"))
+        .expect("padded");
+    let (clean_id, _) = library
+        .upsert_scanned(&scan("/m/clean.flac", "Clean"))
+        .expect("clean");
+    let (_unchecked_id, _) = library
+        .upsert_scanned(&scan("/m/unchecked.flac", "Unchecked"))
+        .expect("unchecked");
+
+    let report = |bit_depth_padded: bool| QualityReport {
+        verdict: QualityVerdict::Pass,
+        cutoff_hz: Some(21_000.0),
+        confidence: Some(0.95),
+        reason: Some("Full-band spectrum".to_owned()),
+        analyzer_version: 8,
+        analyzed_at: 1000,
+        review: ReviewStatus::Unreviewed,
+        reviewed_at: None,
+        spectral_verdict: Some(QualityVerdict::Pass),
+        spectral_confidence: Some(0.95),
+        model: None,
+        bit_depth_padded,
+    };
+    library
+        .save_quality_report(padded_id, &report(true))
+        .expect("save padded");
+    library
+        .save_quality_report(clean_id, &report(false))
+        .expect("save clean");
+    drop(library);
+
+    let (ok, rows) = run_json(&dir, &["ls", "--padded"]);
+    assert!(ok, "ls --padded failed: {rows}");
+    let items = rows.as_array().expect("json array");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["id"], padded_id.0);
+    assert_eq!(items[0]["quality"]["bit_depth_padded"], true);
 }

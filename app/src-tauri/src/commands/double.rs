@@ -4,15 +4,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use overtone_audio::analysis::beats::is_model_result;
 use overtone_core::model::{
     DoubleLiveControls, DoublePlaybackState, DoublePrepareRequest, DoubleSessionSnapshot,
-    PlaybackState, TrackId,
+    ErrorCode, PlaybackState, TrackId,
 };
 use overtone_core::quick_double::{
     self, CachedDeckWindow, DeckInput, effective_deck_bpm, resolve_anchors,
 };
-use overtone_core::{beat_cache, beat_fusion, music_map};
+use overtone_core::{beat_fusion, music_map};
 use tauri::{AppHandle, Manager, Runtime, State};
 
 use super::join_error;
@@ -121,13 +120,15 @@ fn resolve_deck_input(state: &AppState, track_id: TrackId) -> Result<DeckInput, 
     }
 
     let dirs = state.beat_dirs();
-    let beats =
-        beat_cache::beats(&dirs, &path, audio_hash.as_deref()).map_err(CommandError::internal)?;
-    let model_ok = is_model_result(&beats);
-    // Without Beat This!, a stored map's beats replace the estimator's
-    // (`beat_fusion::combine`), so only a deck without one is estimated.
-    let beats_estimated = !model_ok && stored_map.is_none();
-    let fusion = beat_fusion::combine(beats, model_ok, stored_map.as_ref());
+    let resolved = beat_fusion::load_or_analyze_beats(
+        &dirs,
+        &path,
+        audio_hash.as_deref(),
+        stored_map.as_ref(),
+    )
+    .map_err(CommandError::internal)?;
+    let beats_estimated = resolved.estimated;
+    let fusion = resolved.fusion;
     if fusion.compared()
         && let Err(err) =
             state.with_library(|library| beat_fusion::save(library, track_id, &fusion))
@@ -176,7 +177,7 @@ fn prepare_sync_with_gen(
 ) -> Result<DoubleSessionSnapshot, CommandError> {
     if request.track_a == request.track_b {
         return Err(CommandError {
-            code: "invalid_pair".into(),
+            code: ErrorCode::InvalidPair,
             message: "Choose two different tracks for Deck A and Deck B.".into(),
         });
     }
@@ -197,7 +198,7 @@ fn prepare_sync_with_gen(
         && state.double_prepare_gen() != expected
     {
         return Err(CommandError {
-            code: "superseded".into(),
+            code: ErrorCode::Superseded,
             message: "Superseded by a newer playback request.".into(),
         });
     }
@@ -412,7 +413,7 @@ mod tests {
             },
         )
         .expect_err("same track must fail");
-        assert_eq!(same_err.code, "invalid_pair");
+        assert_eq!(same_err.code, ErrorCode::InvalidPair);
 
         let snap = prepare_sync(
             &state,

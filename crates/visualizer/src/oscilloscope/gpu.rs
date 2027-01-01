@@ -297,10 +297,9 @@ impl Gpu {
 
 fn params(motion: &Motion) -> Params {
     let trace = &motion.trace;
-    let [x, y, z] = motion.variants;
     let r = trace.reach;
     Params {
-        variants: Vec4::new(x, y, z, 0.0),
+        variants: motion.blend.weights.extend(0.0),
         trace: Vec4::new(trace.spread, motion.keep, AFTERGLOW, 0.0),
         partials: trace
             .partials

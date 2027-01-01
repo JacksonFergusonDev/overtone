@@ -81,11 +81,7 @@ impl BlackHole {
 
     /// Advances the motion by `dt` seconds.
     pub fn update(&mut self, dt: f32, moment: &Moment) {
-        let dt = if dt.is_finite() {
-            dt.clamp(0.0, 0.1)
-        } else {
-            0.0
-        };
+        let dt = crate::frame_step(dt);
         // As on the page, a stall moves things on by a twentieth at most.
         self.step = dt.min(0.05);
         let section = moment.beat.section.map(|(_, kind, _)| kind);
@@ -111,7 +107,7 @@ impl BlackHole {
 
     /// One line about what the music is doing, for debugging.
     pub fn status(&self, events: &MusicEvents) -> String {
-        let [look, next] = self.motion.looks();
+        let [look, next] = self.motion.blend.looks();
         format!(
             "{} look {look}->{next} drain {:.2}",
             events.status(self.motion.swell, self.motion.jet),

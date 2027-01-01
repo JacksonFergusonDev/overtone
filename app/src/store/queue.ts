@@ -177,6 +177,7 @@ function isFiltered(table: TableState): boolean {
     table.damaged ||
     table.importProblems ||
     table.gridReview ||
+    table.padded ||
     table.music !== "any"
   );
 }
@@ -224,6 +225,16 @@ export function sourceFor(trackId: TrackId, table?: TableKey): PlaySource {
     useHistory.getState().played,
   );
   return { label: "All Tracks", ids, index: ids.indexOf(trackId) };
+}
+
+/** Sets the active playback source list. */
+export function setPlaySource(source: PlaySource | null): void {
+  useQueue.setState({ source });
+}
+
+/** Updates the active playback source's current track index. */
+export function setPlaySourceIndex(source: PlaySource, index: number): void {
+  useQueue.setState({ source: { ...source, index } });
 }
 
 /** Where the next (1) or previous (-1) playable track is, if there is one. */

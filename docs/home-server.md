@@ -8,9 +8,9 @@ This page covers installing the server, pairing a phone, securing the connection
 
 ## Before you start
 
-- A Linux machine running Debian 13 or Raspberry Pi OS based on it (or Ubuntu 24.04 or newer), 64-bit, on a Raspberry Pi 4 or 5, a mini PC, or similar. Use at least 4 GB of memory. Debian 12 is not supported, because its ffmpeg is too old.
+- A Linux machine running Debian 13 or Raspberry Pi OS based on it (or Ubuntu 24.04 or newer), 64-bit, on a Raspberry Pi 4 or 5, a mini PC, or similar. Use at least 4 GB of memory.
 - A folder of music on it. The server reads it and never changes it.
-- `ffmpeg` 6 or newer (`sudo apt install ffmpeg`). Without it the server still runs, but compact AAC streaming and decoding some files are off.
+- `ffmpeg` 9 or newer on `PATH`, or pointed to by `OVERTONE_FFMPEG` in `/etc/overtone-server.env`. Debian 13 and Ubuntu 24.04 ship older versions in `apt`, so use a newer static build rather than `apt install ffmpeg`. Without it the server still runs, but compact AAC streaming and decoding some files are off.
 - A data folder for the server. The steps below use `/var/lib/overtone-server`. It must not be your music folder or a folder inside it. The server refuses to start if it is.
 
 ## Install
@@ -113,7 +113,7 @@ A pass stops early, and tells you why, when going on would not help: the server 
 
 If the server gets a new address, or was reset, or its pairing with this Mac was revoked, click **Reconnect**. Enter the new address, and a new pairing code (or paste the pairing link) if the server asks for one. Your folder, Vibe choices, mirrored files, and edits you haven't sent all stay. You don't need **Stop mirroring** for this.
 
-While a Mac mirrors a server, it stops hosting for phones. Pair your phone with the server instead. Edits you make to a mirrored track (Vibes, metadata, reviews) go to the server on the next mirror pass. Edits made on the server after a track is first mirrored do not come to your Mac yet. The card shows how many edits wait to be sent, and lists any the server didn't take because it had a newer one. Edits you make with `overtone-cli` are not sent, and deleting a Vibe on your Mac leaves it on the server.
+While a Mac mirrors a server, it stops hosting for phones. Pair your phone with the server instead. Edits you make to a mirrored track (Vibes, metadata, reviews), in the app or with `overtone-cli`, go to the server on the next mirror pass. Edits made on the server after a track is first mirrored do not come to your Mac yet. The card shows how many edits wait to be sent, and lists any the server didn't take because it had a newer one. Deleting a Vibe on your Mac leaves it on the server.
 
 To end it for good, click **Stop mirroring**. Your files and tracks stay. Then revoke `"Mac mirror"` on the server as shown under [See and remove paired phones](#see-and-remove-paired-phones), so the Mac's old pairing stops working.
 

@@ -47,6 +47,7 @@ function sampleReport() {
           spectral_verdict: "pass" as const,
           spectral_confidence: 0.92,
           model: null,
+          bit_depth_padded: false,
         },
         decoded_with_ffmpeg: false,
       },
@@ -74,6 +75,7 @@ function sampleReport() {
           spectral_verdict: "suspect" as const,
           spectral_confidence: 0.96,
           model: null,
+          bit_depth_padded: false,
         },
         decoded_with_ffmpeg: false,
       },
@@ -162,6 +164,35 @@ describe("CheckView", () => {
     // Return to the Check list.
     fireEvent.click(screen.getByRole("button", { name: /^Check$/i }));
     expect(useCheck.getState().inspectedId).toBeNull();
+  });
+
+  it("lays out the inspection page for the profile and shows what is selected", async () => {
+    const report = sampleReport();
+    useCheck.setState({ items: report.items, inspectedId: 2 });
+    render(<CheckView />);
+    const button = (name: string) => screen.getByRole("button", { name });
+    const stage = screen.getByRole("region", { name: "Spectrogram" });
+
+    // A flagged file starts with its profile, which needs its own column.
+    expect(button("Profile")).toHaveAttribute("aria-pressed", "true");
+    expect(stage).toHaveClass("inspect-stage", "with-profile");
+    fireEvent.click(button("Profile"));
+    expect(button("Profile")).toHaveAttribute("aria-pressed", "false");
+    expect(stage).not.toHaveClass("with-profile");
+
+    expect(button("Full band")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(button("14–22 kHz"));
+    expect(button("14–22 kHz")).toHaveAttribute("aria-pressed", "true");
+    expect(button("Full band")).toHaveAttribute("aria-pressed", "false");
+
+    // Everything below the header scrolls together.
+    const scroll = stage.closest(".inspect-scroll");
+    for (const name of ["Quality analysis", "File"]) {
+      expect(scroll).toContainElement(screen.getByRole("region", { name }));
+    }
+    await waitFor(() =>
+      expect(backend.checkRenderSpectrogram).toHaveBeenCalled(),
+    );
   });
 
   describe("on Android", () => {

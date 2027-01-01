@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use overtone_fs::FsError;
+use overtone_fs::{FsError, ProtectedRoots};
 use overtone_library::Library;
 use overtone_model::{Track, TrackId, Vibe, VibePath};
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,7 @@ use ts_rs::TS;
 
 use crate::CoreError;
 use crate::players::{
-    self, MAX_FILES_PER_FOLDER, MAX_FOLDER_DEPTH, PlannedTrack, PlayerAction, Volume,
+    self, MAX_FILES_PER_FOLDER, MAX_FOLDER_DEPTH, PlannedTrack, PlayerAction, Volume, human_bytes,
 };
 
 use super::super::{self as export, Job};
@@ -95,8 +95,9 @@ pub fn preview(
     library: &Library,
     profile: &UsbProfile,
     selection: &UsbSelection,
+    roots: &ProtectedRoots,
 ) -> Result<UsbPlan, CoreError> {
-    let root = destination_root(library, profile)?;
+    let root = destination_root(library, profile, roots)?;
     Ok(prepare(library, profile, selection, &root)?.view)
 }
 
@@ -112,7 +113,7 @@ impl Folder {
     fn read(root: &Path, parent: &str) -> Result<Self, CoreError> {
         let path = root.join(parent);
         let mut folder = Self::default();
-        if ensure_directory(root, &path, false)? {
+        if ensure_directory(root, &path, None)? {
             let files = fs::read_dir(&path).map_err(|err| FsError::io(&path, err))?;
             for file in files {
                 let file = file.map_err(|err| FsError::io(&path, err))?;
@@ -240,7 +241,7 @@ fn planned_subfolders(folders: &TrackFolders) -> BTreeMap<String, HashSet<String
     subfolders
 }
 
-fn input_hash(value: &impl Serialize) -> Result<String, CoreError> {
+pub(super) fn input_hash(value: &impl Serialize) -> Result<String, CoreError> {
     let bytes = serde_json::to_vec(value).map_err(|err| refusal(err.to_string()))?;
     Ok(blake3::hash(&bytes).to_hex().to_string())
 }
@@ -658,8 +659,9 @@ impl Planner<'_> {
         };
         if self.view.estimated_bytes > volume.available_bytes {
             self.view.problems.push(format!(
-                "This export needs about {} bytes, and the drive has {} bytes free.",
-                self.view.estimated_bytes, volume.available_bytes,
+                "This export needs about {}, and the drive has {} free.",
+                human_bytes(self.view.estimated_bytes, f64::ceil),
+                human_bytes(volume.available_bytes, f64::floor),
             ));
         }
         if !volume.external {

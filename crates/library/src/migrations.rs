@@ -40,6 +40,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0030_library_health.sql"),
     include_str!("../migrations/0031_play_history_decisions.sql"),
     include_str!("../migrations/0032_organization_history.sql"),
+    include_str!("../migrations/0033_companion_outbox_track_id.sql"),
+    include_str!("../migrations/0034_bit_depth_padded.sql"),
 ];
 
 /// Schema version this build creates and understands.
@@ -403,5 +405,81 @@ mod tests {
             0,
             "deleting a track still deletes what belongs to it"
         );
+    }
+
+    #[test]
+    fn migration_33_backfills_companion_outbox_remote_track_id() {
+        let mut conn = Connection::open_in_memory().expect("open");
+        apply_up_to(&mut conn, 32).expect("v32 schema");
+        conn.execute_batch(
+            "INSERT INTO companion_hosts (host_id, name, base_url, token, created_at)
+                 VALUES ('mac', 'Mac', 'http://mac', 't', 1);
+             INSERT INTO companion_outbox (op_id, host_id, kind, payload, created_at) VALUES
+                 ('op-global', 'mac', 'vibe_create', '{\"kind\":\"vibe_create\",\"path\":\"Dubs\"}', 10),
+                 ('op-track-1', 'mac', 'set_review', '{\"kind\":\"set_review\",\"remote_track_id\":42,\"review\":\"verified_ok\"}', 11),
+                 ('op-track-2', 'mac', 'vibe_assign', '{\"kind\":\"vibe_assign\",\"remote_track_id\":99,\"vibe_slug\":\"dubs\"}', 12),
+                 ('op-track-dup', 'mac', 'clear_field_override', '{\"kind\":\"clear_field_override\",\"remote_track_id\":42,\"field\":\"title\"}', 13),
+                 ('op-bad-json', 'mac', 'set_review', '{not-json', 14),
+                 ('op-str-id', 'mac', 'set_review', '{\"kind\":\"set_review\",\"remote_track_id\":\"42\"}', 15);",
+        )
+        .expect("seed v32 outbox");
+
+        apply(&mut conn).expect("migrate");
+
+        let lookup = |op_id: &str| -> Option<i64> {
+            conn.query_row(
+                "SELECT remote_track_id FROM companion_outbox WHERE op_id = ?1",
+                [op_id],
+                |row| row.get(0),
+            )
+            .expect("query")
+        };
+        assert_eq!(lookup("op-global"), None);
+        assert_eq!(lookup("op-track-1"), Some(42));
+        assert_eq!(lookup("op-track-2"), Some(99));
+        assert_eq!(lookup("op-track-dup"), Some(42));
+        assert_eq!(lookup("op-bad-json"), None);
+        assert_eq!(lookup("op-str-id"), None);
+    }
+
+    #[test]
+    fn migration_34_backfills_bit_depth_padded_from_reason() {
+        let mut conn = Connection::open_in_memory().expect("open");
+        apply_up_to(&mut conn, 33).expect("v33 schema");
+        conn.execute_batch(
+            "INSERT INTO tracks (id, path, file_size, modified_at, added_at, updated_at) VALUES
+                 (1, '/m/full.flac', 100, 1, 1, 1),
+                 (2, '/m/partly.flac', 100, 1, 1, 1),
+                 (3, '/m/clean.flac', 100, 1, 1, 1),
+                 (4, '/m/none.flac', 100, 1, 1, 1);
+             INSERT INTO quality_reports (track_id, verdict, reason, analyzer_version, analyzed_at) VALUES
+                 (1, 'pass', 'Full-band spectrum. The audio is 16-bit, padded with zeros to 24 bits: it sounds the same as the 16-bit original, but it isn''t a 24-bit master', 8, 10),
+                 (2, 'pass', 'Full-band spectrum. About 40% of the audio is 16-bit padded with zeros to 24 bits, in whole passages: often an edit that splices in a 16-bit source', 8, 10),
+                 (3, 'pass', 'Full-band spectrum', 8, 10),
+                 (4, 'unchecked', NULL, 8, 10);",
+        )
+        .expect("seed v33 reports");
+
+        apply(&mut conn).expect("migrate");
+
+        let padded = |id: i64| -> bool {
+            conn.query_row(
+                "SELECT bit_depth_padded FROM quality_reports WHERE track_id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .expect("query")
+        };
+        assert!(padded(1));
+        assert!(padded(2));
+        assert!(!padded(3));
+        assert!(!padded(4));
+
+        let history_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM organization_history", [], |row| {
+                row.get(0)
+            })
+            .expect("history count");
+        assert_eq!(history_count, 0);
     }
 }

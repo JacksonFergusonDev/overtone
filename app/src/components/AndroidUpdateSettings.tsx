@@ -1,6 +1,7 @@
 import { Download, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { backend, errorMessage } from "../lib/backend";
+import { formatBytes } from "../lib/format";
 import {
   canInstallAndroidPackages,
   installAndroidApk,
@@ -25,10 +26,6 @@ function sameBuild(
   b: AndroidUpdateManifest,
 ): boolean {
   return a.version_code === b.version_code && a.apk_sha256 === b.apk_sha256;
-}
-
-function formatMb(bytes: number): string {
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 /** Checks for and installs newer Android APKs from immutable `android-<versionCode>` prereleases. */
@@ -126,8 +123,8 @@ export function AndroidUpdateCard() {
 
   const progressLabel = progress
     ? progress.total_bytes > 0
-      ? `${formatMb(progress.downloaded_bytes)} / ${formatMb(progress.total_bytes)}`
-      : formatMb(progress.downloaded_bytes)
+      ? `${formatBytes(progress.downloaded_bytes)} / ${formatBytes(progress.total_bytes)}`
+      : formatBytes(progress.downloaded_bytes)
     : "Downloading APK...";
 
   return (
@@ -181,7 +178,7 @@ export function AndroidUpdateCard() {
             <dd className="mono">
               build {status.latest.version_code} (
               {shortSha(status.latest.commit_sha)}) ·{" "}
-              {formatMb(status.latest.apk_size)}
+              {formatBytes(status.latest.apk_size)}
             </dd>
           </div>
           <div>

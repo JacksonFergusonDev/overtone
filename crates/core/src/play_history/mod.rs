@@ -27,18 +27,8 @@ pub use reconciliation::*;
 pub use report::*;
 
 use overtone_library::Library;
-use overtone_model::UnixMillis;
 
 use crate::CoreError;
-
-/// The time to record for an import made now.
-pub fn now_millis() -> UnixMillis {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .and_then(|since| i64::try_from(since.as_millis()).ok())
-        .unwrap_or(0)
-}
 
 /// Labels a set, or clears its label.
 pub fn label_set(

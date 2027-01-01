@@ -1,13 +1,22 @@
+use std::convert::Infallible;
+
 use clap::Subcommand;
+use overtone_companion::edits;
 use overtone_core::CoreError;
 use overtone_core::library::{Library, LibraryError};
 use overtone_core::model::{
-    FieldSource, FieldValue, MetadataField, MetadataSuggestion, SuggestionId, SuggestionStatus,
-    TrackId,
+    FieldSource, FieldValue, MetadataField, MetadataSuggestion, Secret, SuggestionId,
+    SuggestionStatus, TrackId,
 };
 
-use super::resolve_track;
+use super::{resolve_track, resolve_tracks};
 use crate::output::{Output, or_blank, table};
+
+/// Takes any text, as clap does for a `String`.
+#[allow(clippy::unnecessary_wraps)] // The signature clap calls.
+fn secret(value: &str) -> Result<Secret, Infallible> {
+    Ok(Secret::new(value))
+}
 
 #[derive(Debug, Subcommand)]
 pub enum MetaCommand {
@@ -61,10 +70,10 @@ pub enum MetaCommand {
     /// personal token (discogs.com/settings/developers). Pass an empty
     /// value to remove one.
     Config {
-        #[arg(long)]
-        acoustid_key: Option<String>,
-        #[arg(long)]
-        discogs_token: Option<String>,
+        #[arg(long, value_parser = secret)]
+        acoustid_key: Option<Secret>,
+        #[arg(long, value_parser = secret)]
+        discogs_token: Option<Secret>,
         /// A contact (email or URL) sent to MusicBrainz in the User-Agent
         /// instead of the Overtone project's own.
         #[arg(long)]
@@ -100,16 +109,10 @@ fn select_files(
     let mut ids = if selection.tracks.is_empty() {
         default()?
     } else {
-        selection
-            .tracks
-            .iter()
-            .map(|s| resolve_track(library, s).map(|t| t.id))
-            .collect::<Result<Vec<_>, _>>()?
+        resolve_tracks(library, &selection.tracks)?
     };
     if let Some(name) = &selection.vibe {
-        let vibe = super::find_vibe(library, &super::parse_vibe(name)?)?;
-        let members = library.tracks_in_vibe(vibe.id)?;
-        ids.retain(|id| members.contains(id));
+        overtone_core::tags::filter_by_vibe(library, &mut ids, name)?;
     }
     Ok(ids)
 }
@@ -211,7 +214,7 @@ fn source_label(value: &FieldValue) -> String {
     match value.source {
         FieldSource::File => "file".into(),
         FieldSource::User => "you".into(),
-        FieldSource::Lookup => format!("lookup: {}", or_blank(value.provider.as_deref())),
+        FieldSource::Lookup => format!("lookup: {}", or_blank(value.provider.as_ref())),
     }
 }
 
@@ -251,7 +254,9 @@ pub fn run(library: &mut Library, command: &MetaCommand, out: &Output) -> Result
                     name: format!("{field} (pass a value or --clear)"),
                 }));
             }
-            let set = library.set_user_field(track.id, field, value.as_deref())?;
+            let set = library.transaction(|library| {
+                edits::set_user_field(library, track.id, field, value.as_deref())
+            })?;
             out.emit(&set, || match &set.value {
                 Some(v) => println!("{field} is now {v:?} (your value)"),
                 None => println!("{field} is now blank (your choice)"),
@@ -260,8 +265,8 @@ pub fn run(library: &mut Library, command: &MetaCommand, out: &Output) -> Result
         MetaCommand::Reset { track, field } => {
             let track = resolve_track(library, track)?;
             let field = parse_field(field)?;
-            library.clear_field_override(track.id, field)?;
-            let value = library.field_value(track.id, field)?;
+            let value = library
+                .transaction(|library| edits::clear_field_override(library, track.id, field))?;
             out.emit(&value, || {
                 println!(
                     "{field} shows the file's value again: {:?}",
@@ -279,7 +284,9 @@ pub fn run(library: &mut Library, command: &MetaCommand, out: &Output) -> Result
             out.emit(&list, || print_suggestions(&list));
         }
         MetaCommand::Accept { id, replace } => {
-            let value = library.accept_suggestion(SuggestionId(*id), *replace)?;
+            let value = library.transaction(|library| {
+                edits::accept_suggestion(library, SuggestionId(*id), *replace)
+            })?;
             out.emit(&value, || {
                 println!(
                     "{} is now {:?} ({})",
@@ -295,19 +302,12 @@ pub fn run(library: &mut Library, command: &MetaCommand, out: &Output) -> Result
             discogs_token,
             contact,
         } => {
-            use overtone_core::lookup::{
-                LookupConfig, SETTING_ACOUSTID_KEY, SETTING_CONTACT, SETTING_DISCOGS_TOKEN,
-            };
-            for (key, value) in [
-                (SETTING_ACOUSTID_KEY, acoustid_key),
-                (SETTING_DISCOGS_TOKEN, discogs_token),
-                (SETTING_CONTACT, contact),
-            ] {
-                if let Some(value) = value {
-                    library.set_setting(key, &value.trim().to_string())?;
-                }
-            }
-            let config = LookupConfig::load(library)?;
+            let config = overtone_core::lookup::save_settings(
+                library,
+                acoustid_key.as_ref(),
+                discogs_token.as_ref(),
+                contact.as_deref(),
+            )?;
             let available: Vec<&str> = config.available().iter().map(|p| p.as_str()).collect();
             out.emit(&available, || {
                 println!("Lookups will use: {}", available.join(", "));
@@ -349,7 +349,7 @@ fn print_suggestions(list: &[MetadataSuggestion]) {
             s.field.to_string(),
             s.value.clone(),
             current,
-            s.provider.clone(),
+            s.provider.to_string(),
             s.status.as_str().to_string(),
         ]);
     }
@@ -362,7 +362,6 @@ fn lookup(
     providers: &[String],
     out: &Output,
 ) -> Result<(), CoreError> {
-    use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
     use overtone_core::lookup::{self, LookupConfig, LookupOptions, Provider};
 
     let mut chosen = Vec::new();
@@ -383,20 +382,9 @@ fn lookup(
     let ids = if tracks.is_empty() {
         lookup::tracks_needing_lookup(library, &effective)?
     } else {
-        tracks
-            .iter()
-            .map(|t| resolve_track(library, t).map(|t| t.id))
-            .collect::<Result<_, _>>()?
+        resolve_tracks(library, tracks)?
     };
-    let bar = if out.is_json() {
-        ProgressBar::hidden()
-    } else {
-        ProgressBar::with_draw_target(Some(ids.len() as u64), ProgressDrawTarget::stderr())
-    };
-    bar.set_style(
-        ProgressStyle::with_template("Looking up {wide_bar} {pos}/{len} {eta}")
-            .expect("valid template"),
-    );
+    let bar = out.progress("Looking up", Some(ids.len() as u64));
     let report = lookup::lookup_tracks(
         library,
         &ids,

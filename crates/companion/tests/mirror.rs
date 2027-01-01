@@ -6,11 +6,12 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::sync::atomic::AtomicBool;
 
 use overtone_companion::mirror::{
-    FREE_SPACE_MARGIN_BYTES, FreeSpace, MirrorPlan, MirrorProgress, ServerMirrorReport,
-    fetch_and_plan, plan_mirror, prepare_pass, run_mirror,
+    FREE_SPACE_MARGIN_BYTES, FreeSpace, MirrorPlan, MirrorProgress, MirrorRunContext,
+    ServerMirrorReport, fetch_and_plan, plan_mirror, prepare_pass, run_mirror,
 };
 use overtone_companion::server::{CompanionServerHandle, start_server};
 use overtone_companion::{
@@ -18,12 +19,13 @@ use overtone_companion::{
     export_catalog,
 };
 use overtone_core::scan::import_paths;
+use overtone_fs::ProtectedRoots;
 use overtone_library::{Library, MirrorConfig, MirrorState};
-use overtone_model::TrackId;
+use overtone_model::{HostId, OpId, RemoteTrackId, RemoteVibeId, TrackId};
 use overtone_testkit::{Fixture, Signal, write_fixture};
 use tempfile::TempDir;
 
-const HOST: &str = "server";
+static HOST: LazyLock<HostId> = LazyLock::new(|| HostId::new("server"));
 
 struct World {
     dir: TempDir,
@@ -58,7 +60,7 @@ impl World {
         let server = runtime
             .block_on(start_server(CompanionServerConfig {
                 library_path: server_lib_path,
-                host_id: HOST.to_owned(),
+                host_id: HOST.clone(),
                 host_name: "Pi".to_owned(),
                 transcode_cache_dir: base.join("transcodes"),
                 transcode_cache_limit_bytes: 1 << 30,
@@ -72,12 +74,13 @@ impl World {
         let token = CompanionClient::pair(&url, &code, "Mac")
             .expect("pair")
             .token;
-        mac.upsert_companion_host(HOST, "Pi", &url, &token)
+        mac.companion_client()
+            .upsert_companion_host(&HOST, "Pi", &url, &token)
             .expect("host");
         let mirror_root = base.join("Mirror");
         std::fs::create_dir(&mirror_root).expect("mirror folder");
         Self {
-            client: CompanionClient::new(&url, token),
+            client: CompanionClient::new(&url, &token),
             dir,
             server_lib,
             mac_lib_path,
@@ -110,7 +113,7 @@ impl World {
 
     fn config(&self, all: bool, vibes: &[&str]) -> MirrorConfig {
         let config = MirrorConfig {
-            host_id: HOST.to_owned(),
+            host_id: HOST.clone(),
             root: self.mirror_root.to_string_lossy().into_owned(),
             all_tracks: all,
             vibe_slugs: vibes.iter().map(ToString::to_string).collect(),
@@ -121,7 +124,7 @@ impl World {
     }
 
     fn catalog(&self) -> CatalogResponse {
-        export_catalog(&self.server_lib, HOST, 0).expect("catalog")
+        export_catalog(&self.server_lib, &HOST, 0).expect("catalog")
     }
 
     fn plan(&self, config: &MirrorConfig) -> MirrorPlan {
@@ -129,10 +132,10 @@ impl World {
     }
 
     fn plan_for(&self, config: &MirrorConfig, catalog: &CatalogResponse) -> MirrorPlan {
-        let links = self.mac.mirror_links(HOST).expect("links");
+        let links = self.mac.mirror_links(&HOST).expect("links");
         plan_mirror(catalog, &links, config, &|hash| {
             self.mac
-                .mirror_candidates_with_hash(HOST, hash)
+                .mirror_candidates_with_hash(&HOST, hash)
                 .expect("candidates")
         })
     }
@@ -166,17 +169,19 @@ impl World {
         on_progress: &dyn Fn(&MirrorProgress),
         cancel: &AtomicBool,
     ) -> Result<ServerMirrorReport, CompanionError> {
-        run_mirror(
-            &self.mac,
-            &self.client,
+        let roots = ProtectedRoots::none();
+        let plan = self.plan_for(config, catalog);
+        let ctx = MirrorRunContext {
+            lib: &self.mac,
+            client: &self.client,
             catalog,
             config,
-            &self.plan_for(config, catalog),
-            free,
-            ingest,
+            roots: &roots,
+            free_space: free,
             on_progress,
             cancel,
-        )
+        };
+        run_mirror(&ctx, &plan, ingest)
     }
 
     /// A pass over the catalog as it is now, counting the files it tries.
@@ -223,7 +228,7 @@ impl World {
     }
 
     /// The server's tracks that are not flagged missing.
-    fn live_remote_ids(&self) -> Vec<i64> {
+    fn live_remote_ids(&self) -> Vec<RemoteTrackId> {
         self.catalog()
             .tracks
             .iter()
@@ -293,7 +298,7 @@ fn a_new_track_is_downloaded_checked_placed_and_linked() {
     assert_eq!(mirrored["a.flac"], std::fs::read(flac).expect("read"));
     assert_eq!(mirrored["b.wav"], std::fs::read(wav).expect("read"));
     assert_eq!(mirrored.len(), 2, "no temporary or partial file is left");
-    let links = w.mac.mirror_links(HOST).expect("links");
+    let links = w.mac.mirror_links(&HOST).expect("links");
     assert_eq!(links.len(), 2);
     assert!(links.iter().all(|l| l.state == MirrorState::Linked));
     assert_eq!(
@@ -330,7 +335,7 @@ fn a_track_already_on_the_mac_is_linked_without_a_download() {
     let report = w.run(&config);
     assert_eq!((report.linked, report.downloaded), (1, 0));
     assert!(files(&w.mirror_root).is_empty(), "nothing was downloaded");
-    let link = &w.mac.mirror_links(HOST).expect("links")[0];
+    let link = &w.mac.mirror_links(&HOST).expect("links")[0];
     assert_eq!(
         w.mac.track(link.track_id).expect("track").path,
         std::fs::canonicalize(&mine)
@@ -381,7 +386,7 @@ fn only_the_chosen_vibes_are_mirrored() {
     assert_eq!(report.downloaded, 1);
     assert!(files(&w.mirror_root).contains_key("a.flac"));
     // The server's Vibe came along, and the track is in it on the Mac too.
-    let mac_track = w.mac.mirror_links(HOST).expect("links")[0].track_id;
+    let mac_track = w.mac.mirror_links(&HOST).expect("links")[0].track_id;
     let mac_vibes = w.mac.vibes().expect("vibes");
     assert_eq!(mac_vibes.len(), 1);
     assert_eq!(
@@ -424,7 +429,7 @@ fn a_track_the_server_drops_stays_on_the_mac_flagged_gone() {
     let report = w.run(&config);
     assert_eq!(report.gone, 1);
     assert_eq!(files(&w.mirror_root), before, "the file is untouched");
-    let link = &w.mac.mirror_links(HOST).expect("links")[0];
+    let link = &w.mac.mirror_links(&HOST).expect("links")[0];
     assert_eq!(link.state, MirrorState::Gone);
     assert!(
         w.mac.track(link.track_id).is_ok(),
@@ -468,7 +473,7 @@ fn audio_the_server_replaced_arrives_as_a_new_file_and_the_old_one_stays() {
     );
     let states: Vec<_> = w
         .mac
-        .mirror_links(HOST)
+        .mirror_links(&HOST)
         .expect("links")
         .iter()
         .map(|l| l.state)
@@ -536,7 +541,7 @@ fn a_partial_file_of_another_version_is_started_again() {
     let stale = vec![7u8; bytes.len() / 2];
     let download = || {
         w.client
-            .download_original_resumable(id.0, &dest)
+            .download_original_resumable(RemoteTrackId(id.0), &dest)
             .expect("download");
         assert!(!tag.exists());
         std::fs::read(&dest).expect("read")
@@ -566,17 +571,20 @@ fn mirroring_again_after_stopping_links_the_copies_of_duplicates() {
     let (two, _) = w.server_track("two/a.flac", 1);
     let config = w.config(true, &[]);
     assert_eq!(w.run(&config).downloaded, 2);
-    let links = |w: &World| -> BTreeMap<i64, TrackId> {
-        let links = w.mac.mirror_links(HOST).expect("links");
+    let links = |w: &World| -> BTreeMap<RemoteTrackId, TrackId> {
+        let links = w.mac.mirror_links(&HOST).expect("links");
         links
             .into_iter()
             .map(|link| (link.remote_track_id, link.track_id))
             .collect()
     };
     let before = links(&w);
-    assert_eq!(before.keys().copied().collect::<Vec<_>>(), [one.0, two.0]);
+    assert_eq!(
+        before.keys().copied().collect::<Vec<_>>(),
+        [RemoteTrackId(one.0), RemoteTrackId(two.0)]
+    );
 
-    w.mac.remove_mirror_config(HOST).expect("stop");
+    w.mac.remove_mirror_config(&HOST).expect("stop");
     let config = w.config(true, &[]);
     let report = w.run(&config);
     assert_eq!((report.linked, report.downloaded), (2, 0), "{report:?}");
@@ -614,7 +622,7 @@ fn audio_replaced_with_a_file_the_mac_has_is_linked_not_downloaded() {
     let (_, link) = w.mac.mirror_link_for_track(mine).expect("q").expect("link");
     assert_eq!(
         (link.remote_track_id, link.state),
-        (id.0, MirrorState::Linked)
+        (RemoteTrackId(id.0), MirrorState::Linked)
     );
     assert_eq!(w.plan(&config).already, 1);
 }
@@ -809,16 +817,24 @@ fn the_servers_ids_for_its_vibes_are_kept_for_later_edits() {
     let config = w.config(true, &[]);
     w.run(&config);
     let mine = w.mac.vibes().expect("vibes")[0].id;
-    let map = w.mac.companion_vibe_map(HOST).expect("map");
-    assert_eq!(map.get(&dubs.0), Some(&mine));
+    let map = w
+        .mac
+        .companion_client()
+        .companion_vibe_map(&HOST)
+        .expect("map");
+    assert_eq!(map.get(&RemoteVibeId(dubs.0)), Some(&mine));
 
     // A rename on the server does not lose the match.
     w.server_lib
         .rename_vibe(dubs, &"Rollers".parse().expect("path"))
         .expect("rename");
     w.run(&config);
-    let map = w.mac.companion_vibe_map(HOST).expect("map");
-    assert_eq!(map.get(&dubs.0), Some(&mine));
+    let map = w
+        .mac
+        .companion_client()
+        .companion_vibe_map(&HOST)
+        .expect("map");
+    assert_eq!(map.get(&RemoteVibeId(dubs.0)), Some(&mine));
 }
 
 #[test]
@@ -828,7 +844,7 @@ fn a_file_moved_on_the_server_is_linked_to_its_new_id_and_not_downloaded_again()
     let config = w.config(true, &[]);
     w.run(&config);
     let mirrored = files(&w.mirror_root);
-    let before = w.mac.mirror_links(HOST).expect("links");
+    let before = w.mac.mirror_links(&HOST).expect("links");
     assert_eq!(before.len(), 1);
 
     // The server's operator moves the file to another folder.
@@ -856,7 +872,7 @@ fn a_file_moved_on_the_server_is_linked_to_its_new_id_and_not_downloaded_again()
         "{report:?}"
     );
     assert_eq!(files(&w.mirror_root), mirrored, "one file, untouched");
-    let after = w.mac.mirror_links(HOST).expect("links");
+    let after = w.mac.mirror_links(&HOST).expect("links");
     assert_eq!(after.len(), 1, "no second track");
     assert_eq!(
         after[0].track_id, before[0].track_id,
@@ -882,7 +898,7 @@ fn a_link_that_was_already_gone_follows_the_file_when_it_turns_up_elsewhere() {
     w.move_on_server(&file, &hidden);
     assert_eq!(w.run(&config).gone, 1);
     assert_eq!(
-        w.mac.mirror_links(HOST).expect("links")[0].state,
+        w.mac.mirror_links(&HOST).expect("links")[0].state,
         MirrorState::Gone
     );
 
@@ -895,7 +911,7 @@ fn a_link_that_was_already_gone_follows_the_file_when_it_turns_up_elsewhere() {
         "{report:?}"
     );
     assert_eq!(files(&w.mirror_root), mirrored);
-    let links = w.mac.mirror_links(HOST).expect("links");
+    let links = w.mac.mirror_links(&HOST).expect("links");
     assert_eq!(links.len(), 1);
     assert_eq!(links[0].state, MirrorState::Linked);
     assert_eq!(links[0].remote_track_id, w.live_remote_ids()[0]);
@@ -915,9 +931,9 @@ fn a_chosen_vibe_follows_a_rename_on_the_server() {
 
     // A first look remembers the server's ID for the choice.
     let (catalog, seen, plan) = fetch_and_plan(&w.mac, &w.client, &config).expect("plan");
-    assert_eq!(seen.vibe_ids.get("dubs"), Some(&dubs.id.0));
+    assert_eq!(seen.vibe_ids.get("dubs"), Some(&RemoteVibeId(dubs.id.0)));
     assert_eq!(plan.download.len(), 1);
-    assert_eq!(w.mac.mirror_config(HOST).expect("get"), Some(seen.clone()));
+    assert_eq!(w.mac.mirror_config(&HOST).expect("get"), Some(seen.clone()));
     w.try_run(
         &seen,
         &catalog,
@@ -932,17 +948,17 @@ fn a_chosen_vibe_follows_a_rename_on_the_server() {
         .rename_vibe(dubs.id, &"Rollers".parse().expect("path"))
         .expect("rename");
     w.server_lib.assign_vibe(&[b], dubs.id).expect("assign");
-    let stored = w.mac.mirror_config(HOST).expect("get").expect("config");
+    let stored = w.mac.mirror_config(&HOST).expect("get").expect("config");
     let (_, now, plan) = fetch_and_plan(&w.mac, &w.client, &stored).expect("plan");
     assert_eq!(now.vibe_slugs, ["rollers"], "the choice followed the Vibe");
-    assert_eq!(now.vibe_ids.get("rollers"), Some(&dubs.id.0));
+    assert_eq!(now.vibe_ids.get("rollers"), Some(&RemoteVibeId(dubs.id.0)));
     assert_eq!(plan.download.len(), 1, "the new track in it is mirrored");
     assert!(plan.missing_vibes.is_empty());
-    assert_eq!(w.mac.mirror_config(HOST).expect("get"), Some(now), "saved");
+    assert_eq!(w.mac.mirror_config(&HOST).expect("get"), Some(now), "saved");
 
     // The server deletes the Vibe: nothing is mirrored for it, and that shows.
     w.server_lib.delete_vibe(dubs.id).expect("delete");
-    let stored = w.mac.mirror_config(HOST).expect("get").expect("config");
+    let stored = w.mac.mirror_config(&HOST).expect("get").expect("config");
     let (catalog, kept, plan) = fetch_and_plan(&w.mac, &w.client, &stored).expect("plan");
     assert_eq!(
         kept.vibe_slugs,
@@ -978,28 +994,35 @@ fn a_vibe_renamed_on_this_mac_is_followed_because_the_edit_goes_first() {
     fetch_and_plan(&w.mac, &w.client, &config).expect("remember the ID");
 
     // The rename is made here and waits in the queue, as the app queues it.
-    let host = w.mac.companion_host(HOST).expect("get").expect("host");
+    let host = w
+        .mac
+        .companion_client()
+        .companion_host(&HOST)
+        .expect("get")
+        .expect("host");
     let rename = CompanionOp::VibeRename {
         old_slug: "dubs".to_owned(),
         new_path: "Rollers".to_owned(),
-        vibe_id: Some(dubs.id.0),
+        vibe_id: Some(RemoteVibeId(dubs.id.0)),
     };
     w.mac
+        .companion_client()
         .enqueue_companion_op(
-            "rename-1",
-            HOST,
-            "vibe_rename",
+            &OpId::new("rename-1"),
+            &HOST,
+            rename.kind(),
+            rename.remote_track_id(),
             &serde_json::to_string(&rename).expect("json"),
         )
         .expect("queue");
 
     // A pass sends it before it fetches the catalog, so the choice follows.
-    let stored = w.mac.mirror_config(HOST).expect("get").expect("config");
+    let stored = w.mac.mirror_config(&HOST).expect("get").expect("config");
     let pass = prepare_pass(&w.mac, &host, &w.client, &stored).expect("pass");
     assert_eq!((pass.edits_sent, pass.edits_rejected), (1, 0));
     assert_eq!(pass.config.vibe_slugs, ["rollers"]);
     assert!(pass.plan.missing_vibes.is_empty(), "{:?}", pass.plan);
-    assert_eq!(w.mac.mirror_config(HOST).expect("get"), Some(pass.config));
+    assert_eq!(w.mac.mirror_config(&HOST).expect("get"), Some(pass.config));
 }
 
 #[test]
@@ -1031,7 +1054,7 @@ fn a_server_that_disappears_ends_the_pass_after_one_more_file() {
     let reason = report.stopped.as_deref().expect("a reason");
     assert!(reason.contains("isn't answering"), "{reason}");
     assert_eq!(files(&w.mirror_root).len(), 1, "what finished stays");
-    assert_eq!(w.mac.mirror_links(HOST).expect("links").len(), 1);
+    assert_eq!(w.mac.mirror_links(&HOST).expect("links").len(), 1);
 }
 
 #[test]
@@ -1040,8 +1063,14 @@ fn a_revoked_token_ends_the_pass_with_a_reason() {
     w.server_track("a.flac", 1);
     w.server_track("b.flac", 2);
     let config = w.config(true, &[]);
-    for device in w.server_lib.list_companion_devices().expect("devices") {
+    for device in w
+        .server_lib
+        .companion_server()
+        .list_companion_devices()
+        .expect("devices")
+    {
         w.server_lib
+            .companion_server()
             .revoke_companion_device(&device.device_id)
             .expect("revoke");
     }
@@ -1115,10 +1144,18 @@ fn a_finished_pass_tells_the_server_which_catalog_it_saw() {
     w.server_track("a.flac", 1);
     let config = w.config(true, &[]);
     let stored = |w: &World| {
-        let host = w.mac.companion_host(HOST).expect("get").expect("host");
+        let host = w
+            .mac
+            .companion_client()
+            .companion_host(&HOST)
+            .expect("get")
+            .expect("host");
         (
             host.last_rev,
-            w.mac.companion_host_epoch(HOST).expect("epoch"),
+            w.mac
+                .companion_client()
+                .companion_host_epoch(&HOST)
+                .expect("epoch"),
         )
     };
     assert_eq!(stored(&w), (0, None));
@@ -1197,7 +1234,18 @@ fn a_pass_that_stopped_because_the_folder_went_stores_no_catalog() {
         let _ = std::fs::remove_dir_all(&w.mirror_root);
     });
     assert!(report.stopped.is_some(), "{report:?}");
-    let host = w.mac.companion_host(HOST).expect("get").expect("host");
+    let host = w
+        .mac
+        .companion_client()
+        .companion_host(&HOST)
+        .expect("get")
+        .expect("host");
     assert_eq!(host.last_rev, 0);
-    assert_eq!(w.mac.companion_host_epoch(HOST).expect("epoch"), None);
+    assert_eq!(
+        w.mac
+            .companion_client()
+            .companion_host_epoch(&HOST)
+            .expect("epoch"),
+        None
+    );
 }

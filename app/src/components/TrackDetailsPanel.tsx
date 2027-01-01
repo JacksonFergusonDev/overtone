@@ -8,27 +8,30 @@ import type {
   TrackDetails,
 } from "../lib/types";
 import {
-  convertWithConfirm,
   decideSuggestion,
+  loadDetails,
+  resetField,
+  setField,
+  useDetails,
+} from "../store/details";
+import { dropDraft, setDraft, useDraft } from "../store/drafts";
+import { ISSUE_LABELS, IMPORT_PROBLEMS } from "../lib/importCheck";
+import {
+  convertWithConfirm,
   discardCopyWithConfirm,
   EXPORT_FORMATS,
   exportCopy,
   isConvertible,
-  loadDetails,
   repairWithConfirm,
-  resetField,
   restoreTagsWithConfirm,
   runIntegrity,
   runLookup,
-  setField,
   type ExportPreset,
-  useDetails,
   writeTagsWithConfirm,
-} from "../store/details";
-import { dropDraft, setDraft, useDraft } from "../store/drafts";
-import { ISSUE_LABELS, IMPORT_PROBLEMS } from "../lib/importCheck";
+} from "../store/jobRunners";
 import { useJobs } from "../store/jobs";
 import {
+  bars,
   formatBpm,
   gridReviewText,
   plural,
@@ -375,10 +378,6 @@ function KeyBpmSources({ track }: { track: Track }) {
       {review && <p className="dim small">{gridReviewText(review)}</p>}
     </div>
   );
-}
-
-function bars(count: number): string {
-  return `${count} ${count === 1 ? "bar" : "bars"}`;
 }
 
 /**

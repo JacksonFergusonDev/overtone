@@ -1,17 +1,18 @@
 //! Shared application state: the main library connection plus the flags and
 //! paths that long-running jobs need.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use overtone_audio::PlaybackEngine;
 use overtone_core::apple::{AppleFeatures, MusicAnalyzer};
 use overtone_core::beat_cache::BeatDirs;
 use overtone_core::check::CheckedSessionItem;
 use overtone_core::library::Library;
-use overtone_core::model::TrackId;
+use overtone_core::model::{HostId, TrackId};
 use overtone_core::{AppStatus, CoreError};
 
 use crate::commands::double::DoubleCache;
@@ -33,7 +34,7 @@ pub struct AppState {
     now_playing_dir: PathBuf,
     updates_dir: PathBuf,
     companion_cache_dir: PathBuf,
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(desktop)]
     companion_transcode_dir: PathBuf,
     apple_cache_file: PathBuf,
     /// The Apple feature probe's answer, once it has run this session.
@@ -52,36 +53,99 @@ pub struct AppState {
     /// Tracks whose stored map a paired desktop's map replaced since the
     /// frontend last asked, so it reloads maps it already showed.
     changed_music_maps: Mutex<BTreeSet<TrackId>>,
+    /// When each companion desktop last couldn't be reached for a track map,
+    /// so opening tracks away from home doesn't wait on it each time.
+    unreachable_companion_hosts: Mutex<BTreeMap<HostId, Instant>>,
     player: Arc<PlaybackEngine>,
     media: MediaSession,
     stage: Stage,
-    audit_busy: Arc<AtomicBool>,
-    audit_cancel: Arc<AtomicBool>,
+    library_job: JobSlot,
     check_session: Mutex<CheckSession>,
-    check_busy: Arc<AtomicBool>,
-    check_cancel: Arc<AtomicBool>,
-    mirror_busy: Arc<AtomicBool>,
-    mirror_cancel: Arc<AtomicBool>,
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    check_job: JobSlot,
+    mirror_job: JobSlot,
+    #[cfg(desktop)]
     companion_server: Mutex<Option<overtone_companion::CompanionServerHandle>>,
 }
 
-/// Held while a server mirror pass runs.
-pub struct MirrorGuard {
-    busy: Arc<AtomicBool>,
+struct ActiveJob {
+    label: &'static str,
     cancel: Arc<AtomicBool>,
 }
 
-impl MirrorGuard {
-    /// Whether the user asked to stop.
-    pub fn cancel_flag(&self) -> &AtomicBool {
-        &self.cancel
+/// Single-concurrency slot for a long-running background job, tracking the
+/// human-readable name of the active job and carrying a per-run cooperative
+/// cancel flag.
+#[derive(Default)]
+pub struct JobSlot {
+    active: Arc<Mutex<Option<ActiveJob>>>,
+}
+
+impl JobSlot {
+    /// Claims this slot for `label` with a fresh cancel flag.
+    /// Returns a `busy` error naming the job that already holds the slot.
+    pub fn try_acquire(&self, label: &'static str) -> Result<JobGuard, CommandError> {
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(running) = active.as_ref() {
+            return Err(CommandError::busy(format!(
+                "{} is already running",
+                running.label
+            )));
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        *active = Some(ActiveJob {
+            label,
+            cancel: Arc::clone(&cancel),
+        });
+        Ok(JobGuard {
+            active: Arc::clone(&self.active),
+            cancel,
+        })
+    }
+
+    /// Asks the running job (if any) to stop cooperatively.
+    pub fn cancel(&self) {
+        let active = self
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(running) = active.as_ref() {
+            running.cancel.store(true, Ordering::Release);
+        }
+    }
+
+    /// Whether a job currently holds this slot.
+    #[cfg(test)]
+    pub fn is_busy(&self) -> bool {
+        self.active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
     }
 }
 
-impl Drop for MirrorGuard {
+/// Held while a background job runs; releases its [`JobSlot`] when dropped.
+pub struct JobGuard {
+    active: Arc<Mutex<Option<ActiveJob>>>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl JobGuard {
+    /// Cooperative cancel flag shared with the job's [`JobSlot`].
+    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancel)
+    }
+}
+
+impl Drop for JobGuard {
     fn drop(&mut self) {
-        self.busy.store(false, Ordering::Release);
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *active = None;
     }
 }
 
@@ -136,7 +200,7 @@ impl AppState {
             now_playing_dir: cache_root.join("now-playing"),
             updates_dir: cache_root.join("updates"),
             companion_cache_dir,
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(desktop)]
             companion_transcode_dir: cache_root.join("companion-transcode"),
             apple_cache_file: cache_root.join("apple-capabilities.json"),
             apple_features: Mutex::default(),
@@ -145,37 +209,28 @@ impl AppState {
             double_prepare_gen: AtomicU64::new(0),
             local_music_analyzer: Mutex::default(),
             changed_music_maps: Mutex::default(),
+            unreachable_companion_hosts: Mutex::default(),
             player: Arc::new(PlaybackEngine::new()),
             media: MediaSession::default(),
             stage: Stage::default(),
-            audit_busy: Arc::default(),
-            audit_cancel: Arc::default(),
+            library_job: JobSlot::default(),
             check_session: Mutex::default(),
-            check_busy: Arc::default(),
-            check_cancel: Arc::default(),
-            mirror_busy: Arc::default(),
-            mirror_cancel: Arc::default(),
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            check_job: JobSlot::default(),
+            mirror_job: JobSlot::default(),
+            #[cfg(desktop)]
             companion_server: Mutex::default(),
         }
     }
 
     /// Claims the right to run a server mirror pass. `None` if one is running.
     /// The pass ends, and another may start, when the guard is dropped.
-    pub fn begin_mirror(&self) -> Option<MirrorGuard> {
-        self.mirror_busy
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .ok()?;
-        self.mirror_cancel.store(false, Ordering::Release);
-        Some(MirrorGuard {
-            busy: Arc::clone(&self.mirror_busy),
-            cancel: Arc::clone(&self.mirror_cancel),
-        })
+    pub fn begin_mirror(&self) -> Option<JobGuard> {
+        self.mirror_job.try_acquire("a mirror pass").ok()
     }
 
     /// Asks the running mirror pass to stop after the file it is on.
     pub fn cancel_mirror(&self) {
-        self.mirror_cancel.store(true, Ordering::Release);
+        self.mirror_job.cancel();
     }
 
     pub fn library_path(&self) -> &Path {
@@ -194,14 +249,38 @@ impl AppState {
         &self.companion_cache_dir
     }
 
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(desktop)]
     pub fn companion_transcode_dir(&self) -> &Path {
         &self.companion_transcode_dir
     }
 
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(desktop)]
     pub fn companion_server(&self) -> &Mutex<Option<overtone_companion::CompanionServerHandle>> {
         &self.companion_server
+    }
+
+    /// Whether `host_id` was marked unreachable within `pause` ago.
+    pub fn is_companion_host_paused(&self, host_id: &HostId, pause: Duration) -> bool {
+        self.unreachable_companion_hosts
+            .lock()
+            .ok()
+            .and_then(|hosts| hosts.get(host_id).copied())
+            .is_some_and(|since| since.elapsed() < pause)
+    }
+
+    /// Records that `host_id` couldn't be reached just now.
+    pub fn mark_companion_host_unreachable(&self, host_id: HostId) {
+        if let Ok(mut hosts) = self.unreachable_companion_hosts.lock() {
+            hosts.insert(host_id, Instant::now());
+        }
+    }
+
+    /// Clears any unreachable pause for `host_id` (for example after updating
+    /// its address or unpairing).
+    pub fn clear_companion_host_unreachable(&self, host_id: &HostId) {
+        if let Ok(mut hosts) = self.unreachable_companion_hosts.lock() {
+            hosts.remove(host_id);
+        }
     }
 
     /// Where Android keeps picked copies and extracted archives for **Check**.
@@ -215,6 +294,7 @@ impl AppState {
         BeatDirs {
             models: self.model_dir.clone(),
             cache: self.beats_dir.clone(),
+            search_dirs: BeatDirs::bundled_model_dirs(),
         }
     }
 
@@ -330,26 +410,15 @@ impl AppState {
         self.with_library(|library| overtone_core::status(library, &self.library_path))
     }
 
-    /// Claims the single audit slot, clearing any earlier cancel request.
-    /// Fails with code `busy` while another audit runs.
-    pub fn start_audit(&self) -> Result<AuditSlot, CommandError> {
-        if self
-            .audit_busy
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
-            return Err(CommandError::busy("an audit is already running"));
-        }
-        self.audit_cancel.store(false, Ordering::Release);
-        Ok(AuditSlot {
-            busy: Arc::clone(&self.audit_busy),
-            cancel: Arc::clone(&self.audit_cancel),
-        })
+    /// Claims the single library background job slot, clearing any earlier
+    /// cancel request. Fails with code `busy` naming the job already running.
+    pub fn start_job(&self, label: &'static str) -> Result<JobGuard, CommandError> {
+        self.library_job.try_acquire(label)
     }
 
-    /// Asks the running audit (if any) to stop after the tracks in flight.
+    /// Asks the running library job (if any) to stop after the tracks in flight.
     pub fn cancel_audit(&self) {
-        self.audit_cancel.store(true, Ordering::Release);
+        self.library_job.cancel();
     }
 
     pub fn check_session(&self) -> &Mutex<CheckSession> {
@@ -358,47 +427,19 @@ impl AppState {
 
     /// Claims the standalone check slot, clearing any earlier cancel request.
     /// Fails with code `busy` while another check runs.
-    pub fn start_check(&self) -> Result<AuditSlot, CommandError> {
-        if self
-            .check_busy
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
-            return Err(CommandError::busy("a quality check is already running"));
-        }
-        self.check_cancel.store(false, Ordering::Release);
-        Ok(AuditSlot {
-            busy: Arc::clone(&self.check_busy),
-            cancel: Arc::clone(&self.check_cancel),
-        })
+    pub fn start_check(&self) -> Result<JobGuard, CommandError> {
+        self.check_job.try_acquire("a quality check")
     }
 
     /// Asks the running standalone check (if any) to stop.
     pub fn cancel_check(&self) {
-        self.check_cancel.store(true, Ordering::Release);
-    }
-}
-
-/// Held while an audit runs; releases the slot when dropped.
-pub struct AuditSlot {
-    busy: Arc<AtomicBool>,
-    cancel: Arc<AtomicBool>,
-}
-
-impl AuditSlot {
-    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.cancel)
-    }
-}
-
-impl Drop for AuditSlot {
-    fn drop(&mut self) {
-        self.busy.store(false, Ordering::Release);
+        self.check_job.cancel();
     }
 }
 
 #[cfg(test)]
 pub mod tests {
+    use overtone_core::model::ErrorCode;
     use tempfile::TempDir;
 
     use super::*;
@@ -430,22 +471,72 @@ pub mod tests {
         std::fs::write(&blocker, b"").expect("seed");
         let state = AppState::open(Some(&blocker.join("lib.sqlite")), dir.path().join("c"));
         let err = state.status().expect_err("should fail");
-        assert_eq!(err.code, "library");
+        assert_eq!(err.code, ErrorCode::Library);
     }
 
     #[test]
-    fn only_one_audit_slot_at_a_time() {
+    fn job_slot_names_active_job_and_releases_on_drop() {
+        let slot = JobSlot::default();
+        assert!(!slot.is_busy());
+
+        let guard = slot.try_acquire("a USB export").expect("first");
+        assert!(slot.is_busy());
+
+        let err = slot.try_acquire("an audit").err().expect("busy");
+        assert_eq!(err.code, ErrorCode::Busy);
+        assert_eq!(err.message, "a USB export is already running");
+
+        slot.cancel();
+        assert!(guard.cancel_flag().load(Ordering::Acquire));
+
+        drop(guard);
+        assert!(!slot.is_busy());
+
+        let next = slot
+            .try_acquire("a metadata lookup")
+            .expect("slot is free again");
+        assert!(
+            !next.cancel_flag().load(Ordering::Acquire),
+            "a new job clears the old cancel request"
+        );
+        let err = slot.try_acquire("an audit").err().expect("busy");
+        assert_eq!(err.message, "a metadata lookup is already running");
+    }
+
+    #[test]
+    fn app_state_background_job_reports_running_job_name() {
         let dir = TempDir::new().expect("tempdir");
         let state = state_in(&dir);
-        let slot = state.start_audit().expect("first");
-        assert_eq!(state.start_audit().err().expect("busy").code, "busy");
+        let job = state.start_job("a FLAC conversion").expect("first");
+        let err = state.start_job("an audit").err().expect("busy");
+        assert_eq!(err.code, ErrorCode::Busy);
+        assert_eq!(err.message, "a FLAC conversion is already running");
+
         state.cancel_audit();
-        assert!(slot.cancel_flag().load(Ordering::Acquire));
-        drop(slot);
-        let again = state.start_audit().expect("slot is free again");
+        assert!(job.cancel_flag().load(Ordering::Acquire));
+        drop(job);
+
+        let again = state.start_job("an audit").expect("slot is free again");
         assert!(
             !again.cancel_flag().load(Ordering::Acquire),
-            "a new audit clears the old cancel request"
+            "a new job clears the old cancel request"
+        );
+    }
+
+    #[test]
+    fn unreachable_companion_hosts_are_isolated_per_app_state() {
+        let dir_a = TempDir::new().expect("tempdir a");
+        let dir_b = TempDir::new().expect("tempdir b");
+        let state_a = state_in(&dir_a);
+        let state_b = state_in(&dir_b);
+        let pause = Duration::from_secs(60);
+
+        assert!(!state_a.is_companion_host_paused(&HostId::new("host-1"), pause));
+        state_a.mark_companion_host_unreachable(HostId::new("host-1"));
+        assert!(state_a.is_companion_host_paused(&HostId::new("host-1"), pause));
+        assert!(
+            !state_b.is_companion_host_paused(&HostId::new("host-1"), pause),
+            "separate AppState instances must not share unreachable host state"
         );
     }
 }

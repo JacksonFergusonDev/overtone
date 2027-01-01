@@ -2,10 +2,10 @@ use clap::{Args, Subcommand};
 use overtone_core::CoreError;
 use overtone_core::fs::ProtectedRoots;
 use overtone_core::library::Library;
-use overtone_core::model::TrackId;
+use overtone_core::model::{ErrorCode, TrackId};
 use overtone_core::tags::{self, MirrorReport};
 
-use super::{find_vibe, parse_vibe, resolve_track};
+use super::resolve_tracks;
 use crate::output::Output;
 
 #[derive(Debug, Subcommand)]
@@ -79,28 +79,16 @@ fn select(
     selection: &Selection,
     with_snapshot: bool,
 ) -> Result<Vec<TrackId>, CoreError> {
+    if selection.tracks.is_empty() && !with_snapshot {
+        return tags::tracks_for_vibe(library, selection.vibe.as_deref());
+    }
     let mut ids: Vec<TrackId> = if selection.tracks.is_empty() {
-        if with_snapshot {
-            library.tracks_with_tag_snapshot(overtone_core::library::COMMENT_FIELD)?
-        } else {
-            library
-                .tracks()?
-                .into_iter()
-                .filter(|t| t.missing_since.is_none())
-                .map(|t| t.id)
-                .collect()
-        }
+        library.tracks_with_tag_snapshot(overtone_core::model::MetadataField::Comment)?
     } else {
-        selection
-            .tracks
-            .iter()
-            .map(|s| resolve_track(library, s).map(|t| t.id))
-            .collect::<Result<_, _>>()?
+        resolve_tracks(library, &selection.tracks)?
     };
     if let Some(name) = &selection.vibe {
-        let vibe = find_vibe(library, &parse_vibe(name)?)?;
-        let members = library.tracks_in_vibe(vibe.id)?;
-        ids.retain(|id| members.contains(id));
+        tags::filter_by_vibe(library, &mut ids, name)?;
     }
     Ok(ids)
 }
@@ -111,7 +99,7 @@ pub(crate) fn print_report(out: &Output, report: &MirrorReport, verb: &str) {
         let partly = report
             .failed
             .iter()
-            .filter(|f| f.code == "restore_incomplete")
+            .filter(|f| f.code == ErrorCode::RestoreIncomplete)
             .count();
         let untouched = report.failed.len() - partly;
         print!(

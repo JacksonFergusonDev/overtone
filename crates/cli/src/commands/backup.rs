@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand, ValueEnum};
 use overtone_core::library::{BackupPolicy, BackupReason, Library, OrganizationKind};
+use overtone_core::players::human_bytes;
 use overtone_core::{CoreError, backups};
 
 use crate::output::Output;
@@ -122,7 +123,8 @@ pub fn run(
         }
         BackupCommand::Restore { archive } => {
             let path = overtone_core::library_path(explicit)?;
-            let result = backups::restore_new(archive, &path)?;
+            let result =
+                backups::restore_new(archive, &path, overtone_core::fs::ProtectedRoots::global())?;
             out.emit(&result, || {
                 println!("Restored library to {}", path.display());
             });
@@ -150,10 +152,10 @@ fn run_in_library(
                 println!("{}", status.directory);
                 for snapshot in &status.snapshots {
                     println!(
-                        "{}  {}  {} bytes",
+                        "{}  {}  {}",
                         snapshot.id,
                         label(snapshot.reason),
-                        snapshot.bytes
+                        human_bytes(snapshot.bytes, f64::round)
                     );
                 }
             });
@@ -240,11 +242,21 @@ fn run_in_library(
             });
         }
         BackupCommand::Export { archive, snapshot } => {
-            let verification = backups::export(library, archive, snapshot.as_deref())?;
+            let verification = backups::export(
+                library,
+                archive,
+                snapshot.as_deref(),
+                overtone_core::fs::ProtectedRoots::global(),
+            )?;
             out.emit(&verification, || println!("Exported {}", archive.display()));
         }
         BackupCommand::Import { archive } => {
-            let verification = backups::import(library, path, archive)?;
+            let verification = backups::import(
+                library,
+                path,
+                archive,
+                overtone_core::fs::ProtectedRoots::global(),
+            )?;
             out.emit(&verification, || println!("Imported {}", archive.display()));
         }
         BackupCommand::VerifyArchive { .. } | BackupCommand::Restore { .. } => {

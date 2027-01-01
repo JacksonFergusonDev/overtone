@@ -66,7 +66,7 @@
 }
 
 .qd-vocal-duck-btn[aria-pressed="true"] {
-  --pad-glow: #38bdf8;
+  --pad-glow: var(--deck-b);
 }
 
 /* Hot cue: a selected row carries a cue flag at its left edge. With the

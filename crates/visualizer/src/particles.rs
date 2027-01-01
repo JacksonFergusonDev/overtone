@@ -80,11 +80,7 @@ impl Particles {
 
     /// Advances the motion by `dt` seconds.
     pub fn update(&mut self, dt: f32, moment: &Moment) {
-        let dt = if dt.is_finite() {
-            dt.clamp(0.0, 0.1)
-        } else {
-            0.0
-        };
+        let dt = crate::frame_step(dt);
         self.step = dt.min(LONGEST_STEP);
         self.motion.update(self.step, moment.events, moment.levels);
     }

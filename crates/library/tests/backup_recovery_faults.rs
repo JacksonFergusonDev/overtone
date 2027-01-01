@@ -43,7 +43,7 @@ fn check_db_integrity(path: &Path) {
 
 fn seed_library(dir: &TempDir, name: &str) -> (Library, Vec<TrackId>) {
     let path = dir.path().join(name);
-    let mut lib = Library::open(&path).expect("open");
+    let lib = Library::open(&path).expect("open");
     let mut ids = Vec::new();
     for i in 0..4 {
         let scanned = ScannedTrack {
@@ -67,6 +67,7 @@ fn seed_library(dir: &TempDir, name: &str) -> (Library, Vec<TrackId>) {
         spectral_verdict: None,
         spectral_confidence: None,
         model: None,
+        bit_depth_padded: false,
     };
     for &id in &ids[..2] {
         lib.save_quality_report(id, &report)
@@ -335,7 +336,7 @@ proptest! {
     ) {
         let dir = TempDir::new().unwrap();
         let db_path = dir.path().join("library.sqlite");
-        let (mut lib, ids) = seed_library(&dir, "library.sqlite");
+        let (lib, ids) = seed_library(&dir, "library.sqlite");
 
         let v1 = lib.create_vibe(&VibePath::parse("Alpha").unwrap()).unwrap();
         let v2 = lib.create_vibe(&VibePath::parse("Beta").unwrap()).unwrap();

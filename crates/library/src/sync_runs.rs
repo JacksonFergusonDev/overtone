@@ -50,23 +50,6 @@ impl SyncStatus {
     }
 }
 
-fn app_str(app: DjApp) -> &'static str {
-    match app {
-        DjApp::Serato => "serato",
-        DjApp::Rekordbox => "rekordbox",
-        DjApp::Traktor => "traktor",
-    }
-}
-
-fn parse_app(value: &str) -> Option<DjApp> {
-    Some(match value {
-        "serato" => DjApp::Serato,
-        "rekordbox" => DjApp::Rekordbox,
-        "traktor" => DjApp::Traktor,
-        _ => return None,
-    })
-}
-
 impl Library {
     /// Records the start of a sync and returns its id.
     pub fn start_sync_run(
@@ -78,7 +61,7 @@ impl Library {
         self.conn.execute(
             "INSERT INTO sync_runs (app, target, dry_run, status, started_at) \
              VALUES (?1, ?2, ?3, 'running', ?4)",
-            params![app_str(app), target, dry_run, now_millis()],
+            params![app.as_str(), target, dry_run, now_millis()],
         )?;
         Ok(self.conn.last_insert_rowid())
     }
@@ -166,7 +149,7 @@ impl Library {
             .conn
             .prepare("SELECT DISTINCT target FROM sync_runs WHERE app = ?1 ORDER BY target")?;
         let targets = stmt
-            .query_map([app_str(app)], |row| row.get(0))?
+            .query_map([app.as_str()], |row| row.get(0))?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(targets)
     }
@@ -181,7 +164,7 @@ impl Library {
         Ok(self.conn.query_row(
             "SELECT COUNT(*) FROM sync_runs WHERE app = ?1 AND target = ?2 AND id > ?3 \
              AND status = 'succeeded' AND dry_run = 0 AND backup_path IS NOT NULL",
-            params![app_str(app), target, id],
+            params![app.as_str(), target, id],
             |row| row.get(0),
         )?)
     }
@@ -238,7 +221,7 @@ impl Library {
                 )| {
                     Ok(SyncRun {
                         id,
-                        app: parse_app(&app).ok_or(LibraryError::Corrupt {
+                        app: DjApp::parse(&app).ok_or(LibraryError::Corrupt {
                             column: "sync_runs.app",
                             value: app.clone(),
                         })?,
@@ -265,7 +248,7 @@ impl Library {
              WHERE app = ?1 AND status = 'succeeded' AND dry_run = 0 ORDER BY target",
         )?;
         let targets = stmt
-            .query_map([app_str(app)], |row| row.get(0))?
+            .query_map([app.as_str()], |row| row.get(0))?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(targets)
     }
@@ -277,7 +260,7 @@ impl Library {
             .query_row(
                 "SELECT MAX(finished_at) FROM sync_runs \
                  WHERE app = ?1 AND status = 'succeeded' AND dry_run = 0",
-                [app_str(app)],
+                [app.as_str()],
                 |row| row.get::<_, Option<i64>>(0),
             )
             .optional()?

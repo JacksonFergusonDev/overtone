@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use overtone_core::audit::{AuditOptions, AuditReport, audit_tracks_with, pending_ids};
-use overtone_core::model::TrackId;
+use overtone_core::model::{TrackId, now_millis};
 use overtone_core::scan::{ScanOptions, ScanReport, scan_roots_with};
 use overtone_library::Library;
 
@@ -69,7 +69,7 @@ pub fn drop_unconfigured_roots(prepared: &Prepared) -> Result<(), ServerError> {
             })
             .map(|state| state.id)
             .collect();
-        library.set_missing(&gone, Some(overtone_companion::token::now_millis()))?;
+        library.set_missing(&gone, Some(now_millis()))?;
         library.remove_root(root.id)?;
         log::warn!(
             "{} is no longer one of the music folders: {} of its tracks are now flagged missing \
@@ -182,7 +182,10 @@ pub fn audit_pass(
         );
     }
     if !audit.ffmpeg_available {
-        log::warn!("audit: ffmpeg was not found, so files Symphonia cannot decode are skipped");
+        log::warn!(
+            "audit: ffmpeg {} or newer is unavailable, so files Symphonia cannot decode are skipped",
+            overtone_core::ffmpeg::MIN_MAJOR_VERSION
+        );
     }
     Ok(Some(audit))
 }

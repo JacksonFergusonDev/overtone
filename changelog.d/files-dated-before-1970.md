@@ -1,0 +1,1 @@
+- Audio files dated before 1970 no longer look changed when Overtone writes their tags or sends them to a phone.

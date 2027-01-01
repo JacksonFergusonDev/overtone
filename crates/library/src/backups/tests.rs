@@ -1,3 +1,5 @@
+use overtone_model::{DeviceId, HostId, Secret};
+
 use super::*;
 use tempfile::TempDir;
 
@@ -129,7 +131,7 @@ fn portable_archive_round_trips_and_refuses_overwrites() {
     let dir = TempDir::new().unwrap();
     let source = named_library(&dir, "source.sqlite");
     source.create_vibe(&"Rollers".parse().unwrap()).unwrap();
-    let old_epoch = source.companion_catalog_epoch().unwrap();
+    let old_epoch = source.companion_server().companion_catalog_epoch().unwrap();
     let archive = dir.path().join("portable.overtone-backup");
     source.export_archive(&archive).unwrap();
     let original = fs::read(&archive).unwrap();
@@ -140,7 +142,13 @@ fn portable_archive_round_trips_and_refuses_overwrites() {
     Library::restore_archive_to(&archive, &target).unwrap();
     let restored = Library::open(&target).unwrap();
     assert_eq!(restored.vibes().unwrap(), source.vibes().unwrap());
-    assert_ne!(restored.companion_catalog_epoch().unwrap(), old_epoch);
+    assert_ne!(
+        restored
+            .companion_server()
+            .companion_catalog_epoch()
+            .unwrap(),
+        old_epoch
+    );
     assert!(Library::restore_archive_to(&archive, &target).is_err());
     assert!(restored.import_archive(&archive).is_err());
     assert_eq!(restored.vibes().unwrap(), source.vibes().unwrap());
@@ -292,19 +300,29 @@ fn portable_copies_and_full_restores_require_pairing_again() {
         .set_setting(COMPANION_HOST_ID_KEY, &"previous-host")
         .unwrap();
     source
+        .companion_client()
         .upsert_companion_host(
-            "other-host",
+            &HostId::new("other-host"),
             "Mac",
             "http://mac",
-            "fixture-archive-bearer-token",
+            &Secret::new("fixture-archive-bearer-token"),
         )
         .unwrap();
     source
-        .insert_companion_device("phone", "Phone", "fixture-device-hash")
+        .companion_server()
+        .insert_companion_device(&DeviceId::new("phone"), "Phone", "fixture-device-hash")
         .unwrap();
-    source.start_companion_pairing("123456", i64::MAX).unwrap();
+    source
+        .companion_server()
+        .start_companion_pairing("123456", i64::MAX)
+        .unwrap();
     let raw = source.create_backup().unwrap();
-    assert!(source.revoke_companion_device("phone").unwrap());
+    assert!(
+        source
+            .companion_server()
+            .revoke_companion_device(&DeviceId::new("phone"))
+            .unwrap()
+    );
 
     let archive = dir.path().join("portable.overtone-backup");
     source.export_backup(&raw.id, &archive).unwrap();
@@ -340,14 +358,26 @@ fn portable_copies_and_full_restores_require_pairing_again() {
                 .unwrap()
                 .is_none()
         );
-        assert!(target.list_companion_hosts().unwrap().is_empty());
         assert!(
             target
+                .companion_client()
+                .list_companion_hosts()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            target
+                .companion_server()
                 .find_active_companion_device_by_token_hash("fixture-device-hash")
                 .unwrap()
                 .is_none()
         );
-        assert!(!target.redeem_companion_pairing("123456", 1, 2).unwrap());
+        assert!(
+            !target
+                .companion_server()
+                .redeem_companion_pairing("123456", 1, 2)
+                .unwrap()
+        );
     }
 }
 
@@ -370,4 +400,46 @@ fn failed_outer_edit_preserves_the_existing_snapshot() {
     assert!(failed.is_err());
     assert_eq!(library.vibe(vibe.id).unwrap().path.to_string(), "Before");
     assert_eq!(library.backup_status().unwrap().snapshots, [original]);
+}
+
+#[test]
+fn guarded_archive_operations_refuse_protected_roots() {
+    let dir = TempDir::new().unwrap();
+    let protected_dir = dir.path().join("protected");
+    fs::create_dir_all(&protected_dir).unwrap();
+    let roots = ProtectedRoots::new([protected_dir.clone()]);
+
+    let library = named_library(&dir, "source.sqlite");
+    library.create_vibe(&"Warmup".parse().unwrap()).unwrap();
+    let snapshot = library.create_backup().unwrap();
+    let archive = dir.path().join("portable.sqlite");
+    library.export_archive_guarded(&roots, &archive).unwrap();
+
+    let blocked_export = protected_dir.join("export.sqlite");
+    assert!(matches!(
+        library.export_archive_guarded(&roots, &blocked_export),
+        Err(LibraryError::Fs(overtone_fs::FsError::Protected { .. }))
+    ));
+    assert!(!blocked_export.exists());
+
+    let blocked_snapshot_export = protected_dir.join("snapshot-export.sqlite");
+    assert!(matches!(
+        library.export_backup_guarded(&roots, &snapshot.id, &blocked_snapshot_export),
+        Err(LibraryError::Fs(overtone_fs::FsError::Protected { .. }))
+    ));
+    assert!(!blocked_snapshot_export.exists());
+
+    let blocked_restore = protected_dir.join("restored.sqlite");
+    assert!(matches!(
+        Library::restore_archive_to_guarded(&roots, &archive, &blocked_restore),
+        Err(LibraryError::Fs(overtone_fs::FsError::Protected { .. }))
+    ));
+    assert!(!blocked_restore.exists());
+
+    let protected_library = Library::open(&protected_dir.join("empty.sqlite")).unwrap();
+    assert!(matches!(
+        protected_library.import_archive_guarded(&roots, &archive),
+        Err(LibraryError::Fs(overtone_fs::FsError::Protected { .. }))
+    ));
+    assert!(protected_library.vibes().unwrap().is_empty());
 }

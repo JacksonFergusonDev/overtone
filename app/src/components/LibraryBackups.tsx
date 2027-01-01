@@ -1,5 +1,5 @@
-import { open, save } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
+import { open, save } from "../lib/fileDialog";
 import type { BackupReason } from "../bindings/BackupReason";
 import type { BackupStatus } from "../bindings/BackupStatus";
 import type { OrganizationEvent } from "../bindings/OrganizationEvent";

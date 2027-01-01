@@ -5,15 +5,20 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use overtone_audio::analysis::beats::{analyze_beat_structure, estimate_bpm, is_model_result};
+use overtone_audio::analysis::beats::{
+    analyze_beat_structure_with_search_dirs, estimate_bpm, is_model_result,
+};
 use overtone_audio::tags::read_metadata;
 use overtone_model::BeatStructure;
 
-/// Where downloaded beat models and cached results live.
+/// Where downloaded beat models, pre-bundled app models, and cached results live.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BeatDirs {
     pub models: PathBuf,
     pub cache: PathBuf,
+    /// Additional read-only directories to check for pre-bundled models before
+    /// falling back to `models` or downloading.
+    pub search_dirs: Vec<PathBuf>,
 }
 
 impl BeatDirs {
@@ -22,6 +27,7 @@ impl BeatDirs {
         Self {
             models: cache_root.join("models"),
             cache: cache_root.join("beats"),
+            search_dirs: Self::bundled_model_dirs(),
         }
     }
 
@@ -29,6 +35,37 @@ impl BeatDirs {
     pub fn app_default() -> Option<Self> {
         overtone_fs::paths::app_cache_dir().map(|root| Self::in_cache(&root))
     }
+
+    /// Candidate directories where a packaged or dev Tauri build ships
+    /// pre-bundled models beside the current executable.
+    pub fn bundled_model_dirs() -> Vec<PathBuf> {
+        let Ok(exe) = std::env::current_exe() else {
+            return Vec::new();
+        };
+        model_dirs_beside(&exe)
+    }
+}
+
+/// Where a build of the app keeps its bundled models, relative to its executable.
+fn model_dirs_beside(exe: &Path) -> Vec<PathBuf> {
+    let Some(dir) = exe.parent() else {
+        return Vec::new();
+    };
+    let mut dirs = Vec::new();
+    // A packaged app: `Contents/Resources/models` on macOS, and
+    // `usr/lib/Overtone/models` in a Linux package or AppImage.
+    if let Some(root) = dir.parent() {
+        let resources = if cfg!(target_os = "macos") {
+            "Resources/models"
+        } else {
+            "lib/Overtone/models"
+        };
+        dirs.push(root.join(resources));
+    }
+    // An unpackaged build (`just dev-optimized`): tauri-build copies the
+    // resources beside the binary in `target/release`.
+    dirs.push(dir.join("models"));
+    dirs
 }
 
 /// The beats of the audio at `path`: cached when `audio_hash` was analyzed
@@ -55,7 +92,8 @@ pub fn beats(
         return Ok(cached);
     }
 
-    let result = analyze_beat_structure(path, &dirs.models).map_err(|err| err.to_string())?;
+    let result = analyze_beat_structure_with_search_dirs(path, &dirs.models, &dirs.search_dirs)
+        .map_err(|err| err.to_string())?;
 
     if let Some(cache_path) = &cache_path
         && is_model_result(&result)
@@ -119,5 +157,25 @@ mod tests {
 
         let mp3 = fixtures.join("../audio/tests/fixtures/noise-128k.mp3");
         assert!(!covers_half_the_track(&structure(1.3), &mp3));
+    }
+
+    #[test]
+    fn bundled_model_dirs_match_packaged_and_dev_layouts() {
+        let (exe, expected) = if cfg!(target_os = "macos") {
+            (
+                "/Applications/Overtone.app/Contents/MacOS/Overtone",
+                "/Applications/Overtone.app/Contents/Resources/models",
+            )
+        } else {
+            ("/usr/bin/Overtone", "/usr/lib/Overtone/models")
+        };
+        assert_eq!(
+            model_dirs_beside(Path::new(exe)).first(),
+            Some(&PathBuf::from(expected))
+        );
+        assert!(
+            model_dirs_beside(Path::new("/repo/target/release/Overtone"))
+                .contains(&PathBuf::from("/repo/target/release/models"))
+        );
     }
 }

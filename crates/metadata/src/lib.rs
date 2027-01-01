@@ -13,32 +13,26 @@ mod http;
 pub mod matching;
 pub mod musicbrainz;
 
-use overtone_model::{MetadataField, NewSuggestion};
+use overtone_model::{MetadataField, NewSuggestion, Provider};
 use thiserror::Error;
 
-pub use http::{Http, HttpResponse, UreqHttp};
+pub use http::{DEFAULT_RATE_LIMITS, Http, HttpResponse, UreqHttp};
 
 #[derive(Debug, Error)]
 pub enum LookupError {
     #[error("couldn't reach {provider}: {message}")]
-    Network {
-        provider: &'static str,
-        message: String,
-    },
+    Network { provider: Provider, message: String },
     #[error("{provider} answered {status}: {message}")]
     Status {
-        provider: &'static str,
+        provider: Provider,
         status: u16,
         message: String,
     },
     #[error("{provider} sent a response Overtone couldn't read: {message}")]
-    BadResponse {
-        provider: &'static str,
-        message: String,
-    },
+    BadResponse { provider: Provider, message: String },
     #[error("{provider} needs {what}")]
     NotConfigured {
-        provider: &'static str,
+        provider: Provider,
         what: &'static str,
     },
 }
@@ -60,7 +54,7 @@ impl Query {
 /// One search result from a provider.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Candidate {
-    pub provider: &'static str,
+    pub provider: Provider,
     /// The provider's record ID, such as a MusicBrainz recording MBID.
     pub provider_ref: String,
     pub title: String,
@@ -99,7 +93,7 @@ impl Match {
             .map(|(field, value)| NewSuggestion {
                 field: *field,
                 value: value.trim().to_string(),
-                provider: self.candidate.provider.to_string(),
+                provider: self.candidate.provider,
                 provider_ref: Some(self.candidate.provider_ref.clone()),
                 confidence: Some(self.confidence),
             })
@@ -219,7 +213,7 @@ mod tests {
 
     fn candidate(title: &str, artist: &str, secs: u64) -> Candidate {
         Candidate {
-            provider: "test",
+            provider: Provider::MusicBrainz,
             provider_ref: title.into(),
             title: title.into(),
             artists: vec![artist.into()],

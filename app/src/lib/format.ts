@@ -3,10 +3,12 @@ import type {
   GridReview,
   KeyBpm,
   KeyBpmSource,
+  MaybeKnown,
   ModelOpinion,
   Provider,
   QualityVerdict,
   ReviewStatus,
+  SourceCodec,
   Track,
 } from "./types";
 
@@ -42,6 +44,11 @@ export function plural(
   nouns = `${noun}s`,
 ): string {
   return `${count.toLocaleString()} ${count === 1 ? noun : nouns}`;
+}
+
+/** A length in bars, such as `1 bar` or `16 bars`. */
+export function bars(count: number): string {
+  return `${count} ${count === 1 ? "bar" : "bars"}`;
 }
 
 export function formatBpm(bpm: number | null | undefined): string {
@@ -171,11 +178,17 @@ const PROVIDER_NAMES: Record<Provider, string> = {
   discogs: "Discogs",
 };
 
+/** The label for `name`, or `name` itself if a newer version stored it. */
+function labelOf<K extends string>(
+  labels: Record<K, string>,
+  name: MaybeKnown<K>,
+): string {
+  return name in labels ? labels[name as K] : name;
+}
+
 /** A lookup service, as it writes its own name. */
-export function providerName(provider: string): string {
-  return provider in PROVIDER_NAMES
-    ? PROVIDER_NAMES[provider as Provider]
-    : provider;
+export function providerName(provider: MaybeKnown<Provider>): string {
+  return labelOf(PROVIDER_NAMES, provider);
 }
 
 export function providerNames(providers: readonly Provider[]): string {
@@ -201,7 +214,7 @@ export function formatPercent(fraction: number | null | undefined): string {
   return `${Math.round(fraction * 100)}%`;
 }
 
-const CODEC_LABEL: Record<string, string> = {
+const CODEC_LABEL: Record<SourceCodec, string> = {
   mp3: "MP3",
   aac: "AAC",
   opus: "Opus",
@@ -228,7 +241,7 @@ export function formatModelOpinion(opinion: ModelOpinion): string {
     : p.toFixed(0);
   const lossy = `${shown}% lossy`;
   if (opinion.encoder == null) return lossy;
-  const codec = CODEC_LABEL[opinion.encoder] ?? opinion.encoder;
+  const codec = labelOf(CODEC_LABEL, opinion.encoder);
   const rate =
     opinion.bitrate_kbps == null
       ? ""
@@ -250,8 +263,20 @@ export function gridSourceTitle(modelUsed: string): string {
     : "DSP beat analysis";
 }
 
-/** A size in bytes as megabytes or gigabytes, such as `38.0 MB` or `1.2 GB`. */
-export function formatBytes(bytes: number): string {
-  const mb = bytes / (1024 * 1024);
-  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(1)} MB`;
+/**
+ * A size in bytes, such as `12 KB`, `38.0 MB` or `1.2 GB`. Units are decimal
+ * (1 MB is 1,000,000 bytes), as in Finder and on drive labels. Pass
+ * `Math.ceil` for space needed and `Math.floor` for space free, so a drive
+ * that is slightly too small never looks big enough.
+ */
+export function formatBytes(
+  bytes: number,
+  round: (value: number) => number = Math.round,
+): string {
+  // Rounding comes first, so 999,999,999 bytes is 1.0 GB, not 1000.0 MB.
+  const kb = round(bytes / 1e3);
+  const mb = round(bytes / 1e5) / 10;
+  if (mb >= 1000) return `${(round(bytes / 1e8) / 10).toFixed(1)} GB`;
+  if (kb >= 100) return `${mb.toFixed(1)} MB`;
+  return `${kb} KB`;
 }

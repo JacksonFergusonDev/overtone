@@ -4,13 +4,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use overtone_audio::analysis::{ANALYZER_VERSION, SpectrogramOptions, Waveform};
-use overtone_core::audit::{self, AuditOptions, AuditProgress, AuditReport};
+use overtone_audio::analysis::{SpectrogramOptions, Waveform};
+use overtone_companion::edits;
+use overtone_core::CoreError;
+use overtone_core::audit::{self, ANALYZER_VERSION, AuditOptions, AuditProgress, AuditReport};
 use overtone_core::library::Library;
-use overtone_core::model::{
-    QualityReport, QualityVerdict, ReviewStatus, Track, TrackForensics, TrackId,
-};
-use overtone_core::{CoreError, tags};
+use overtone_core::model::{QualityReport, ReviewStatus, Track, TrackForensics, TrackId};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime, State};
 
@@ -25,16 +24,7 @@ pub fn mark_review(
     review: ReviewStatus,
 ) -> Result<Track, CommandError> {
     state.with_library(|library| {
-        library.transaction(|library| {
-            library.set_review(track_id, review)?;
-            super::companion::record_track_op(library, track_id, |remote_track_id| {
-                overtone_companion::CompanionOp::SetReview {
-                    remote_track_id,
-                    review,
-                }
-            })?;
-            Ok(library.track(track_id)?)
-        })
+        Ok(library.transaction(|library| edits::set_review(library, track_id, review))?)
     })
 }
 
@@ -55,10 +45,13 @@ pub fn waveform_peaks(
 
     // If this is a companion track without a cached waveform yet, fetch it on demand.
     let remote = state.with_library(|library| {
-        let Some(ct) = library.companion_track_by_local_id(track_id)? else {
+        let Some(ct) = library
+            .companion_client()
+            .companion_track_by_local_id(track_id)?
+        else {
             return Ok(None);
         };
-        let Some(host) = library.companion_host(&ct.host_id)? else {
+        let Some(host) = library.companion_client().companion_host(&ct.host_id)? else {
             return Ok(None);
         };
         Ok(Some((host, ct.remote_track_id)))
@@ -168,7 +161,7 @@ pub fn spectrogram(
         .unwrap_or_else(|| PathBuf::from(&track.path));
     let metadata = std::fs::metadata(&audio)
         .map_err(|err| CommandError::io(format!("couldn't read {}: {err}", audio.display())))?;
-    let modified = tags::modified_millis(&metadata);
+    let modified = overtone_core::modified_millis(&metadata);
     std::fs::create_dir_all(cache_dir)
         .map_err(|err| CommandError::io(format!("couldn't create the image cache: {err}")))?;
     let png = cache_dir.join(cache_name(track_id, log, modified, ANALYZER_VERSION));
@@ -186,9 +179,7 @@ pub fn spectrogram(
         options.log_frequency = log;
         let report = match track.quality {
             Some(report)
-                if from_desktop.is_some()
-                    || (report.verdict != QualityVerdict::Unchecked
-                        && report.analyzer_version == ANALYZER_VERSION) =>
+                if from_desktop.is_some() || audit::report_is_current_verdict(Some(&report)) =>
             {
                 // Track already has a current verdict: render the spectrogram
                 // directly in parallel without re-running forensics, loudness, or ML.
@@ -235,7 +226,7 @@ pub async fn audit_tracks(
     track_ids: Option<Vec<TrackId>>,
     on_progress: Channel<AuditProgress>,
 ) -> Result<AuditReport, CommandError> {
-    let slot = state.start_audit()?;
+    let slot = state.start_job("an audit")?;
     let library_path = state.library_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let cancel = slot.cancel_flag();
@@ -313,6 +304,7 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::Ordering;
 
+    use overtone_core::model::{ErrorCode, QualityVerdict};
     use tempfile::TempDir;
 
     use super::*;
@@ -358,7 +350,7 @@ mod tests {
             ReviewStatus::VerifiedOk
         );
         let err = mark_review(&state, TrackId(999), ReviewStatus::VerifiedOk).expect_err("unknown");
-        assert_eq!(err.code, "not_found");
+        assert_eq!(err.code, ErrorCode::NotFound);
     }
 
     #[test]
@@ -399,7 +391,7 @@ mod tests {
     fn cancelled_audit_reports_skipped_tracks() {
         let dir = TempDir::new().expect("tempdir");
         let state = scanned_state(&dir, 3);
-        let slot = state.start_audit().expect("slot");
+        let slot = state.start_job("an audit").expect("slot");
         state.cancel_audit();
         let report =
             run_audit(state.library_path(), None, slot.cancel_flag(), &|_| {}).expect("audit");
@@ -503,7 +495,7 @@ mod tests {
             false,
         )
         .expect_err("missing");
-        assert_eq!(err.code, "io");
+        assert_eq!(err.code, ErrorCode::Io);
     }
 
     #[test]

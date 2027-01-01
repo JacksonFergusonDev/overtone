@@ -8,8 +8,8 @@ license.workspace = true
 
 [dependencies]
 blake3.workspace = true
+overtone-fs = { workspace = true, features = ["process"] }
 quick-xml.workspace = true
-sysinfo.workspace = true
 thiserror.workspace = true
 unicode-normalization.workspace = true
 

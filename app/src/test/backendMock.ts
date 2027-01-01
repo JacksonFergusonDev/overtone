@@ -4,6 +4,7 @@
  * (path relative to the test file), then configure `backend.*` per test.
  */
 import { vi } from "vitest";
+import type { CommandError } from "../api";
 import type { Backend } from "../lib/backend";
 import { defaultTransitionConfig } from "../lib/quickDouble";
 import type {
@@ -96,6 +97,7 @@ function createBackend(): Mocked<Backend> {
     setAddFolder: vi.fn(),
     setRemoveFolder: vi.fn(),
     openCredit: vi.fn(async () => undefined),
+    menuState: vi.fn(async () => undefined),
     setOpenLink: vi.fn(async () => undefined),
     setArtwork: vi.fn(async () => null),
     setAnalysis: vi.fn(),
@@ -555,6 +557,7 @@ function createBackend(): Mocked<Backend> {
         spectral_verdict: "pass" as const,
         spectral_confidence: 0.9,
         model: null,
+        bit_depth_padded: false,
       },
       log_frequency: log,
     })),
@@ -746,9 +749,7 @@ export function errorMessage(error: unknown): string {
   return String(error);
 }
 
-export function isCommandError(
-  value: unknown,
-): value is { code: string; message: string } {
+export function isCommandError(value: unknown): value is CommandError {
   return (
     typeof value === "object" &&
     value !== null &&

@@ -9,13 +9,13 @@ use overtone_audio::tags::read_metadata;
 use overtone_ffmpeg::Ffmpeg;
 use overtone_library::Library;
 use overtone_model::{
-    AudioProperties, SetAnalysis, SetChapter, TrackTags, UnixMillis, is_audio_extension,
+    AudioProperties, SetAnalysis, SetChapter, TrackTags, UnixMillis, unix_millis,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::CoreError;
-use crate::scan::{unix_millis, walk_collection};
+use crate::scan::{has_audio_extension, walk_collection};
 
 const SET_ANALYZER_VERSION: u32 = 4;
 const CATALOG_CACHE: &str = "dj_sets.catalog.v3";
@@ -109,7 +109,7 @@ fn file_revision(meta: &std::fs::Metadata) -> Revision {
     use std::os::unix::fs::MetadataExt;
     Revision {
         bytes: meta.len(),
-        modified_at: meta.modified().map_or(0, unix_millis),
+        modified_at: crate::modified_millis(meta),
         #[cfg(unix)]
         file_change: (meta.ino(), meta.ctime(), meta.ctime_nsec()),
         sample: String::new(),
@@ -318,10 +318,7 @@ fn recording(
 pub fn set_path(folders: &[String], path: &str) -> Result<PathBuf, CoreError> {
     let source = Path::new(path);
     let allowed = source.is_absolute()
-        && source
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(is_audio_extension)
+        && has_audio_extension(source)
         && folders.iter().any(|root| source.starts_with(root))
         && source.is_file()
         && std::fs::canonicalize(source).is_ok_and(|resolved| resolved == source);

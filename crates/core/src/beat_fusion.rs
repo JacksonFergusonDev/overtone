@@ -15,10 +15,13 @@
 // Beat counts are far below f32's exact integer range.
 #![allow(clippy::cast_precision_loss)]
 
+use std::path::Path;
+
 use overtone_library::{Analyzed, Analyzer, Library};
 use overtone_model::{BeatStructure, GridReview, MusicMap, TrackId};
 
 use crate::CoreError;
+use crate::beat_cache::{self, BeatDirs};
 use crate::music_map;
 
 /// The analyzed BPM's provenance in `analyzed_key_bpm` when it comes from
@@ -422,6 +425,45 @@ pub fn combine(beat_this: BeatStructure, is_model_result: bool, map: Option<&Mus
     fusion
 }
 
+/// Result of resolving Beat This! (from cache or fresh analysis) together with
+/// an optional Music Understanding [`MusicMap`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedBeats {
+    pub fusion: Fusion,
+    /// Whether the base beats came from the Beat This! ML model (rather than
+    /// the DSP fallback estimator).
+    pub model_used: bool,
+    /// True when neither the Beat This! ML model nor a [`MusicMap`] provided
+    /// the beat grid (so the returned beats are a DSP estimate).
+    pub estimated: bool,
+}
+
+/// Combines an already-loaded Beat This! result with an optional [`MusicMap`],
+/// checking whether the beats came from the ML model automatically.
+#[must_use]
+pub fn combine_beats(beats: BeatStructure, map: Option<&MusicMap>) -> ResolvedBeats {
+    let model_used = overtone_audio::analysis::beats::is_model_result(&beats);
+    let estimated = !model_used && map.is_none();
+    let fusion = combine(beats, model_used, map);
+    ResolvedBeats {
+        fusion,
+        model_used,
+        estimated,
+    }
+}
+
+/// Loads or analyzes Beat This! beats for `path` (using `dirs` cache keyed by
+/// `audio_hash`) and combines them with `map` via [`combine_beats`].
+pub fn load_or_analyze_beats(
+    dirs: &BeatDirs,
+    path: &Path,
+    audio_hash: Option<&str>,
+    map: Option<&MusicMap>,
+) -> Result<ResolvedBeats, String> {
+    let beats = beat_cache::beats(dirs, path, audio_hash)?;
+    Ok(combine_beats(beats, map))
+}
+
 /// Records what comparing the two analyses of `track` found: the fused tempo
 /// as its analyzed BPM (ranked below every other source, never written to
 /// files or DJ apps) and the review flag, which `None` clears. Does nothing
@@ -812,5 +854,26 @@ mod tests {
         let (_, downbeats) = half_time_grid(&beats, &bars);
         assert_sorted(&downbeats);
         assert_bars_are_beats(&beats, &downbeats);
+    }
+
+    #[test]
+    fn combine_beats_marks_estimated_only_when_placeholder_and_no_map() {
+        let (bt, mu) = agreeing();
+        let model_only = combine_beats(bt.clone(), None);
+        assert!(model_only.model_used);
+        assert!(!model_only.estimated);
+
+        let placeholder = BeatStructure {
+            model_used: "dsp_fallback".to_owned(),
+            ..bt
+        };
+        let estimated = combine_beats(placeholder.clone(), None);
+        assert!(!estimated.model_used);
+        assert!(estimated.estimated);
+
+        let replaced_by_map = combine_beats(placeholder, Some(&mu));
+        assert!(!replaced_by_map.model_used);
+        assert!(!replaced_by_map.estimated);
+        assert_eq!(replaced_by_map.fusion.structure.beats, mu.beats);
     }
 }

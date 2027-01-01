@@ -323,7 +323,7 @@ fn params(motion: &Motion, thin: f32) -> Params {
     let m = motion;
     let axis = |axis: crate::gpu::Vec3, w: f32| axis.extend(w);
     Params {
-        looks: m.variants.extend(0.0),
+        looks: m.blend.weights.extend(0.0),
         primary: m.primary.extend(0.0),
         secondary: m.secondary.extend(0.0),
         spin: axis(m.spin_axis, m.turns),

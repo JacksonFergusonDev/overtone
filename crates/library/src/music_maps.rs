@@ -169,7 +169,7 @@ mod tests {
 
     #[test]
     fn saves_replaces_and_cascades_maps() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (id, _) = lib.upsert_scanned(&scanned("/m/a.flac")).expect("track");
         assert_eq!(lib.music_map(id).expect("query"), None);
         lib.save_music_map(id, &stored(1, b"{}")).expect("save");
@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn pending_tracks_and_summaries_follow_the_version_and_audio() {
         let lib = {
-            let mut lib = Library::open_in_memory().expect("open");
+            let lib = Library::open_in_memory().expect("open");
             let (a, _) = lib.upsert_scanned(&scanned("/m/a.flac")).expect("a");
             let (b, _) = lib.upsert_scanned(&scanned("/m/b.flac")).expect("b");
             let (c, _) = lib.upsert_scanned(&scanned("/m/c.flac")).expect("c");
@@ -261,7 +261,7 @@ mod tests {
 
     #[test]
     fn map_times_list_maps_that_found_something_for_the_current_audio() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (a, _) = lib.upsert_scanned(&scanned("/m/a.flac")).expect("a");
         let (b, _) = lib.upsert_scanned(&scanned("/m/b.flac")).expect("b");
         let (c, _) = lib.upsert_scanned(&scanned("/m/c.flac")).expect("c");

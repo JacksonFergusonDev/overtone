@@ -710,7 +710,7 @@ fn params(
     Params {
         size: Vec4::new(width, height, gas_width, gas_height),
         time: Vec4::new(motion.time, dt, frame as f32, DEFOCUS),
-        looks: motion.variants.extend(motion.mids),
+        looks: motion.blend.weights.extend(motion.mids),
         // Only the page knows the vocals, from the track's stems.
         primary: motion.primary.extend(0.0),
         secondary: motion.secondary.extend(light),

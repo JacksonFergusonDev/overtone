@@ -56,13 +56,23 @@ const TRACK_COLUMNS: &str = "id, path, file_size, modified_at, audio_hash, forma
     missing_since, catalog_number, isrc, release_date, track_number, disc_number, embedded_bpm, \
     embedded_bpm_source, embedded_key, embedded_key_source";
 
-impl Library {
+/// Borrowed repository view for track records, file states, and duplicates.
+#[derive(Clone, Copy)]
+pub struct TracksRepo<'a> {
+    library: &'a Library,
+}
+
+impl<'a> TracksRepo<'a> {
+    pub(crate) fn new(library: &'a Library) -> Self {
+        Self { library }
+    }
+
     /// Inserts or refreshes the record for a scanned file, matched by exact path.
     pub fn upsert_scanned(
-        &mut self,
+        &self,
         scanned: &ScannedTrack,
     ) -> Result<(TrackId, UpsertOutcome), LibraryError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.library.write_tx()?;
         let result = upsert_in(&tx, scanned, now_millis(), false)?;
         tx.commit()?;
         Ok(result)
@@ -70,7 +80,7 @@ impl Library {
 
     /// Applies many scan results in one transaction.
     pub fn upsert_scanned_batch(
-        &mut self,
+        &self,
         scanned: &[ScannedTrack],
     ) -> Result<Vec<(TrackId, UpsertOutcome)>, LibraryError> {
         self.upsert_scanned_batch_with(scanned, false)
@@ -80,12 +90,12 @@ impl Library {
     /// record is rewritten even when size and modification time match, for
     /// rescans after the metadata reader improves.
     pub fn upsert_scanned_batch_with(
-        &mut self,
+        &self,
         scanned: &[ScannedTrack],
         refresh: bool,
     ) -> Result<Vec<(TrackId, UpsertOutcome)>, LibraryError> {
         let now = now_millis();
-        let tx = self.conn.transaction()?;
+        let tx = self.library.write_tx()?;
         let results = scanned
             .iter()
             .map(|track| upsert_in(&tx, track, now, refresh))
@@ -104,8 +114,8 @@ impl Library {
         reader_version: u32,
     ) -> Result<Vec<(TrackId, UpsertOutcome)>, LibraryError> {
         let now = now_millis();
-        let tx = self.write_tx()?;
-        let excluded = self.set_folders()?;
+        let tx = self.library.write_tx()?;
+        let excluded = self.library.set_folders()?;
         let results = scanned
             .iter()
             .filter(|track| {
@@ -132,7 +142,7 @@ impl Library {
     /// The highest track ID handed out so far. IDs are never reused, so a track
     /// added from now on has a higher one.
     pub fn newest_track_id(&self) -> Result<TrackId, LibraryError> {
-        Ok(TrackId(self.conn.query_row(
+        Ok(TrackId(self.library.conn.query_row(
             "SELECT high FROM track_id_high_water WHERE id = 1",
             [],
             |row| row.get(0),
@@ -142,6 +152,7 @@ impl Library {
     pub fn track(&self, id: TrackId) -> Result<Track, LibraryError> {
         let sql = format!("SELECT {TRACK_COLUMNS} FROM tracks WHERE id = ?1");
         let mut track = self
+            .library
             .conn
             .query_row(&sql, [id.0], track_from_row)
             .optional()?
@@ -149,20 +160,21 @@ impl Library {
                 kind: "track",
                 id: id.0,
             })??;
-        track.vibes = self.vibe_ids_for(id)?;
-        track.quality = quality::report_for(&self.conn, id)?;
-        let mut imported = self.dj_key_bpm_for(id)?;
-        imported.extend(self.analyzed_key_bpm_for(id)?);
+        track.vibes = self.library.vibe_ids_for(id)?;
+        track.quality = quality::report_for(&self.library.conn, id)?;
+        let mut imported = self.library.dj_key_bpm_for(id)?;
+        imported.extend(self.library.analyzed_key_bpm_for(id)?);
         if !imported.is_empty() {
             track.key_bpm = track.key_bpm.with_readings(&imported);
         }
-        track.key_bpm.bpm_review = self.grid_review_for(id)?;
+        track.key_bpm.bpm_review = self.library.grid_review_for(id)?;
         Ok(track)
     }
 
     /// Looks up a track by its exact stored path.
     pub fn track_by_path(&self, path: &str) -> Result<Option<Track>, LibraryError> {
         let id: Option<i64> = self
+            .library
             .conn
             .query_row("SELECT id FROM tracks WHERE path = ?1", [path], |row| {
                 row.get(0)
@@ -175,7 +187,7 @@ impl Library {
     /// quality reports attached.
     pub fn tracks(&self) -> Result<Vec<Track>, LibraryError> {
         let sql = format!("SELECT {TRACK_COLUMNS} FROM tracks ORDER BY path");
-        let mut stmt = self.conn.prepare(&sql)?;
+        let mut stmt = self.library.conn.prepare(&sql)?;
         let mut tracks = stmt
             .query_map([], track_from_row)?
             .map(|row| row?)
@@ -183,18 +195,19 @@ impl Library {
 
         let mut vibes: HashMap<i64, Vec<VibeId>> = HashMap::new();
         let mut stmt = self
+            .library
             .conn
             .prepare("SELECT track_id, vibe_id FROM track_vibes ORDER BY track_id, vibe_id")?;
         for row in stmt.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))? {
             let (track, vibe) = row?;
             vibes.entry(track).or_default().push(VibeId(vibe));
         }
-        let mut reports = quality::all_reports(&self.conn)?;
-        let mut imported = self.all_dj_key_bpm()?;
-        for (track, reading) in self.all_analyzed_key_bpm()? {
+        let mut reports = quality::all_reports(&self.library.conn)?;
+        let mut imported = self.library.all_dj_key_bpm()?;
+        for (track, reading) in self.library.all_analyzed_key_bpm()? {
             imported.entry(track).or_default().push(reading);
         }
-        let reviews = self.all_grid_reviews()?;
+        let reviews = self.library.all_grid_reviews()?;
         for track in &mut tracks {
             track.vibes = vibes.remove(&track.id.0).unwrap_or_default();
             track.quality = reports.remove(&track.id);
@@ -210,7 +223,7 @@ impl Library {
     /// without trailing slash), compared literally.
     pub fn track_paths_under(&self, root: &str) -> Result<Vec<(TrackId, String)>, LibraryError> {
         let folder = root.trim_end_matches(std::path::is_separator);
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.library.conn.prepare(
             "SELECT id, path FROM tracks WHERE ?1 = '' OR (substr(path, 1, length(?1)) = ?1 \
              AND substr(path, length(?1) + 1, 1) IN ('/', ?2)) ORDER BY path",
         )?;
@@ -227,7 +240,7 @@ impl Library {
     /// [`Library::track_paths_under`].
     pub fn file_states_under(&self, root: &str) -> Result<Vec<StoredFileState>, LibraryError> {
         let folder = root.trim_end_matches(std::path::is_separator);
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.library.conn.prepare(
             "SELECT id, path, file_size, modified_at, missing_since, reader_version FROM tracks \
              WHERE ?1 = '' OR (substr(path, 1, length(?1)) = ?1 \
              AND substr(path, length(?1) + 1, 1) IN ('/', ?2)) ORDER BY path",
@@ -254,7 +267,7 @@ impl Library {
         ids: &[TrackId],
         missing_since: Option<UnixMillis>,
     ) -> Result<(), LibraryError> {
-        let tx = self.write_tx()?;
+        let tx = self.library.write_tx()?;
         {
             let mut stmt = tx.prepare(
                 "UPDATE tracks SET missing_since = ?2, updated_at = ?3 WHERE id = ?1 \
@@ -271,7 +284,7 @@ impl Library {
 
     /// Other tracks with the same audio hash as `id`.
     pub fn duplicates_of(&self, id: TrackId) -> Result<Vec<TrackId>, LibraryError> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.library.conn.prepare(
             "SELECT other.id FROM tracks AS this JOIN tracks AS other \
              ON other.audio_hash = this.audio_hash AND other.id != this.id \
              WHERE this.id = ?1 AND this.audio_hash IS NOT NULL ORDER BY other.id",
@@ -283,8 +296,8 @@ impl Library {
     }
 
     /// Removes a track's record (never its file). Vibes and reports cascade.
-    pub fn forget_track(&mut self, id: TrackId) -> Result<(), LibraryError> {
-        let tx = self.write_tx()?;
+    pub fn forget_track(&self, id: TrackId) -> Result<(), LibraryError> {
+        let tx = self.library.write_tx()?;
         let exists: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM tracks WHERE id = ?1)",
             [id.0],
@@ -296,10 +309,112 @@ impl Library {
                 id: id.0,
             });
         }
-        self.backup_before_bulk_edit()?;
+        self.library.backup_before_bulk_edit()?;
         tx.execute("DELETE FROM tracks WHERE id = ?1", [id.0])?;
         tx.commit()?;
         Ok(())
+    }
+}
+
+impl Library {
+    /// Returns a borrowed repository view for track persistence.
+    pub fn tracks_repo(&self) -> TracksRepo<'_> {
+        TracksRepo::new(self)
+    }
+
+    /// Inserts or refreshes the record for a scanned file, matched by exact path.
+    pub fn upsert_scanned(
+        &self,
+        scanned: &ScannedTrack,
+    ) -> Result<(TrackId, UpsertOutcome), LibraryError> {
+        self.tracks_repo().upsert_scanned(scanned)
+    }
+
+    /// Applies many scan results in one transaction.
+    pub fn upsert_scanned_batch(
+        &self,
+        scanned: &[ScannedTrack],
+    ) -> Result<Vec<(TrackId, UpsertOutcome)>, LibraryError> {
+        self.tracks_repo().upsert_scanned_batch(scanned)
+    }
+
+    /// Like [`Self::upsert_scanned_batch`], but with `refresh` every existing
+    /// record is rewritten even when size and modification time match, for
+    /// rescans after the metadata reader improves.
+    pub fn upsert_scanned_batch_with(
+        &self,
+        scanned: &[ScannedTrack],
+        refresh: bool,
+    ) -> Result<Vec<(TrackId, UpsertOutcome)>, LibraryError> {
+        self.tracks_repo()
+            .upsert_scanned_batch_with(scanned, refresh)
+    }
+
+    /// [`Self::upsert_scanned_batch_with`] for files read by version
+    /// `reader_version` of the metadata reader, which is remembered for every
+    /// record written (see [`StoredFileState::reader_version`]).
+    pub fn upsert_read_batch(
+        &self,
+        scanned: &[ScannedTrack],
+        refresh: bool,
+        reader_version: u32,
+    ) -> Result<Vec<(TrackId, UpsertOutcome)>, LibraryError> {
+        self.tracks_repo()
+            .upsert_read_batch(scanned, refresh, reader_version)
+    }
+
+    /// The highest track ID handed out so far. IDs are never reused, so a track
+    /// added from now on has a higher one.
+    pub fn newest_track_id(&self) -> Result<TrackId, LibraryError> {
+        self.tracks_repo().newest_track_id()
+    }
+
+    pub fn track(&self, id: TrackId) -> Result<Track, LibraryError> {
+        self.tracks_repo().track(id)
+    }
+
+    /// Looks up a track by its exact stored path.
+    pub fn track_by_path(&self, path: &str) -> Result<Option<Track>, LibraryError> {
+        self.tracks_repo().track_by_path(path)
+    }
+
+    /// Every track, including missing ones, ordered by path, with vibes and
+    /// quality reports attached.
+    pub fn tracks(&self) -> Result<Vec<Track>, LibraryError> {
+        self.tracks_repo().tracks()
+    }
+
+    /// Paths and ids of tracks whose path lies inside `root` (a folder path
+    /// without trailing slash), compared literally.
+    pub fn track_paths_under(&self, root: &str) -> Result<Vec<(TrackId, String)>, LibraryError> {
+        self.tracks_repo().track_paths_under(root)
+    }
+
+    /// What a rescan needs to tell whether each file under `root` changed,
+    /// without loading tags, vibes, or reports. `root` is matched like
+    /// [`Library::track_paths_under`].
+    pub fn file_states_under(&self, root: &str) -> Result<Vec<StoredFileState>, LibraryError> {
+        self.tracks_repo().file_states_under(root)
+    }
+
+    /// Marks tracks as missing (or found again with `None`). Records and their
+    /// vibes are kept.
+    pub fn set_missing(
+        &self,
+        ids: &[TrackId],
+        missing_since: Option<UnixMillis>,
+    ) -> Result<(), LibraryError> {
+        self.tracks_repo().set_missing(ids, missing_since)
+    }
+
+    /// Other tracks with the same audio hash as `id`.
+    pub fn duplicates_of(&self, id: TrackId) -> Result<Vec<TrackId>, LibraryError> {
+        self.tracks_repo().duplicates_of(id)
+    }
+
+    /// Removes a track's record (never its file). Vibes and reports cascade.
+    pub fn forget_track(&self, id: TrackId) -> Result<(), LibraryError> {
+        self.tracks_repo().forget_track(id)
     }
 }
 
@@ -536,13 +651,13 @@ pub(crate) mod tests {
     fn a_transaction_holds_the_write_lock_from_its_start() {
         let dir = tempfile::TempDir::new().expect("tempdir");
         let path = dir.path().join("library.sqlite");
-        let mut scan = Library::open(&path).expect("open");
+        let scan = Library::open(&path).expect("open");
         let api = Library::open(&path).expect("open");
         api.conn
             .busy_timeout(std::time::Duration::ZERO)
             .expect("timeout");
 
-        let tx = scan.conn.transaction().expect("begin");
+        let tx = scan.write_tx().expect("begin");
         tx.query_row("SELECT COUNT(*) FROM tracks", [], |row| {
             row.get::<_, i64>(0)
         })
@@ -555,7 +670,7 @@ pub(crate) mod tests {
 
     #[test]
     fn inserts_then_skips_unchanged_then_updates() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let first = scanned("/music/a.flac");
         let (id, outcome) = lib.upsert_scanned(&first).expect("insert");
         assert_eq!(outcome, UpsertOutcome::Inserted);
@@ -577,7 +692,7 @@ pub(crate) mod tests {
 
     #[test]
     fn refresh_rewrites_unchanged_files() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let mut file = scanned("/music/a.flac");
         lib.upsert_scanned(&file).expect("insert");
         file.tags.title = Some("Better Title".into());
@@ -591,7 +706,7 @@ pub(crate) mod tests {
 
     #[test]
     fn paths_with_sql_wildcards_are_compared_literally() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         lib.upsert_scanned(&scanned("/music/a_b/one.flac"))
             .expect("a");
         lib.upsert_scanned(&scanned("/music/aXb/two.flac"))
@@ -610,7 +725,7 @@ pub(crate) mod tests {
 
     #[test]
     fn file_states_under_a_root_include_missing_flags() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (a, _) = lib.upsert_scanned(&scanned("/music/x/a.flac")).expect("a");
         lib.upsert_scanned(&scanned("/music/xy/b.flac")).expect("b");
         lib.set_missing(&[a], Some(9)).expect("missing");
@@ -630,7 +745,7 @@ pub(crate) mod tests {
 
     #[test]
     fn missing_tracks_keep_their_record_and_clear_on_rescan() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let file = scanned("/music/a.flac");
         let (id, _) = lib.upsert_scanned(&file).expect("insert");
         lib.set_missing(&[id], Some(5)).expect("mark missing");
@@ -643,7 +758,7 @@ pub(crate) mod tests {
 
     #[test]
     fn finds_duplicates_by_audio_hash() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let mut a = scanned("/music/a.flac");
         let mut b = scanned("/music/b.flac");
         a.audio_hash = Some("same".into());
@@ -660,7 +775,7 @@ pub(crate) mod tests {
 
     #[test]
     fn forgetting_a_track_cascades() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let (id, _) = lib
             .upsert_scanned(&scanned("/music/a.flac"))
             .expect("insert");
@@ -679,7 +794,7 @@ pub(crate) mod tests {
 
     #[test]
     fn stores_release_details() {
-        let mut lib = Library::open_in_memory().expect("open");
+        let lib = Library::open_in_memory().expect("open");
         let mut track = scanned("/m/a.flac");
         track.tags.catalog_number = Some("HOSP123".into());
         track.tags.isrc = Some("GBCFB2100001".into());

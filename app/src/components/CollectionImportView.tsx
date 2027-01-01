@@ -5,14 +5,15 @@ import {
   ListMusic,
   FileCode2,
 } from "lucide-react";
-import { isTauri } from "@tauri-apps/api/core";
 import { open } from "../lib/fileDialog";
+import { isTauri } from "../lib/platform";
 import type { CollectionCandidate } from "../bindings/CollectionCandidate";
 import { useState, useEffect, useCallback, useRef } from "react";
 import type { CollectionImportResult } from "../bindings/CollectionImportResult";
 import type { CollectionReview } from "../bindings/CollectionReview";
 import type { CollectionSource } from "../bindings/CollectionSource";
 import { backend, errorMessage, isCommandError } from "../lib/backend";
+import { plural } from "../lib/format";
 import { goTo } from "../store/actions";
 import { reloadTracks, reloadVibes, useLibrary } from "../store/library";
 import { CollectionImportStats } from "./CollectionImportStats";
@@ -331,9 +332,10 @@ export function CollectionImportView() {
                         {item.kind !== "rekordbox" && (
                           <span className="small">
                             {item.limited ? "At least " : ""}
-                            {item.count.toLocaleString()}{" "}
-                            {item.kind === "folder" ? "audio file" : "crate"}
-                            {item.count === 1 ? "" : "s"}
+                            {plural(
+                              item.count,
+                              item.kind === "folder" ? "audio file" : "crate",
+                            )}
                           </span>
                         )}
                         <button

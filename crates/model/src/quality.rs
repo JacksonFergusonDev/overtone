@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{TimeRange, UnixMillis};
+use crate::{MaybeKnown, TimeRange, UnixMillis};
 
 /// Automated spectral quality verdict for a track.
 ///
@@ -109,6 +109,38 @@ pub struct QualityReport {
     pub spectral_confidence: Option<f32>,
     /// The trained model's opinion, for lossless files it could read.
     pub model: Option<ModelOpinion>,
+    /// Whether a file declaring more than 16 bits holds zero-padded audio
+    /// (either the whole file or whole passages).
+    #[serde(default)]
+    pub bit_depth_padded: bool,
+}
+
+named_enum! {
+    /// A codec the trained model can name as a file's lossy source.
+    SourceCodec {
+        Mp3 => "mp3",
+        Aac => "aac",
+        Vorbis => "vorbis",
+        Opus => "opus",
+        Wma => "wma",
+        Mp2 => "mp2",
+        Musepack => "musepack",
+    }
+}
+
+impl SourceCodec {
+    /// The codec's name as people write it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Mp3 => "MP3",
+            Self::Aac => "AAC",
+            Self::Vorbis => "Vorbis",
+            Self::Opus => "Opus",
+            Self::Wma => "WMA",
+            Self::Mp2 => "MP2",
+            Self::Musepack => "Musepack",
+        }
+    }
 }
 
 /// A trained model's estimate that a lossless file was decoded from a lossy
@@ -121,9 +153,8 @@ pub struct ModelOpinion {
     pub model: String,
     /// Probability that the audio was decoded from a lossy file, 0.0 to 1.0.
     pub transcode_probability: f32,
-    /// Most likely source codec (`mp3`, `aac`, `opus`, `vorbis`, `wma`,
-    /// `mp2`, `musepack`), when the model thinks it's a transcode.
-    pub encoder: Option<String>,
+    /// Most likely source codec, when the model thinks it's a transcode.
+    pub encoder: Option<MaybeKnown<SourceCodec>>,
     /// Estimated source bitrate in kbps, when the model thinks it's a transcode.
     pub bitrate_kbps: Option<f32>,
 }
@@ -134,39 +165,6 @@ impl ModelOpinion {
 
     pub fn says_transcode(&self) -> bool {
         self.transcode_probability >= Self::TRANSCODE_THRESHOLD
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn verdict_strings_roundtrip() {
-        for verdict in [
-            QualityVerdict::Unchecked,
-            QualityVerdict::Pass,
-            QualityVerdict::Warning,
-            QualityVerdict::Suspect,
-            QualityVerdict::Inconclusive,
-        ] {
-            assert_eq!(QualityVerdict::parse(verdict.as_str()), Some(verdict));
-            let json = serde_json::to_string(&verdict).expect("serialize");
-            assert_eq!(json, format!("\"{}\"", verdict.as_str()));
-        }
-    }
-
-    #[test]
-    fn review_strings_roundtrip() {
-        for status in [
-            ReviewStatus::Unreviewed,
-            ReviewStatus::VerifiedOk,
-            ReviewStatus::ReplaceWanted,
-        ] {
-            assert_eq!(ReviewStatus::parse(status.as_str()), Some(status));
-            let json = serde_json::to_string(&status).expect("serialize");
-            assert_eq!(json, format!("\"{}\"", status.as_str()));
-        }
     }
 }
 
@@ -229,12 +227,30 @@ pub struct ForensicOpusEdge {
     pub floor_spread_db: f32,
 }
 
+/// The lossy codec whose frame grid was found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS, Deserialize)]
+#[ts(export)]
+pub enum LossyCodec {
+    #[serde(rename = "MP3")]
+    Mp3,
+    #[serde(rename = "AAC")]
+    Aac,
+}
+
+impl LossyCodec {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Mp3 => "MP3",
+            Self::Aac => "AAC",
+        }
+    }
+}
+
 /// Confirmed MP3 or AAC inverse-MDCT frame grid hits for inspection overlays.
 #[derive(Debug, Clone, PartialEq, Serialize, TS, Deserialize)]
 #[ts(export)]
 pub struct ForensicFrameGrid {
-    /// `"MP3"` or `"AAC"`.
-    pub codec: String,
+    pub codec: LossyCodec,
     pub hits: u32,
     pub segments: u32,
     /// Center timestamps of confirming 0.19 s segments, in seconds.
@@ -285,4 +301,58 @@ pub struct TrackForensics {
     /// Lowpass filter frequency declared in the MP3 LAME header, in Hz, when present.
     #[serde(default)]
     pub lame_lowpass_hz: Option<u32>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verdict_strings_roundtrip() {
+        for verdict in [
+            QualityVerdict::Unchecked,
+            QualityVerdict::Pass,
+            QualityVerdict::Warning,
+            QualityVerdict::Suspect,
+            QualityVerdict::Inconclusive,
+        ] {
+            assert_eq!(QualityVerdict::parse(verdict.as_str()), Some(verdict));
+            let json = serde_json::to_string(&verdict).expect("serialize");
+            assert_eq!(json, format!("\"{}\"", verdict.as_str()));
+        }
+    }
+
+    #[test]
+    fn frame_grid_codecs_serialize_in_uppercase() {
+        for (codec, name) in [(LossyCodec::Mp3, "MP3"), (LossyCodec::Aac, "AAC")] {
+            assert_eq!(codec.name(), name);
+            let json = serde_json::to_string(&codec).expect("serialize");
+            assert_eq!(json, format!("\"{name}\""));
+        }
+    }
+
+    /// A companion on a newer version may name a codec this one doesn't know.
+    #[test]
+    fn an_opinion_keeps_an_encoder_it_does_not_know() {
+        for encoder in ["\"mp3\"", "\"atrac\"", "null"] {
+            let json = format!(
+                r#"{{"model":"lossprint 2.0","transcode_probability":0.75,"encoder":{encoder},"bitrate_kbps":null}}"#
+            );
+            let opinion: ModelOpinion = serde_json::from_str(&json).expect("read");
+            assert_eq!(serde_json::to_string(&opinion).expect("write"), json);
+        }
+    }
+
+    #[test]
+    fn review_strings_roundtrip() {
+        for status in [
+            ReviewStatus::Unreviewed,
+            ReviewStatus::VerifiedOk,
+            ReviewStatus::ReplaceWanted,
+        ] {
+            assert_eq!(ReviewStatus::parse(status.as_str()), Some(status));
+            let json = serde_json::to_string(&status).expect("serialize");
+            assert_eq!(json, format!("\"{}\"", status.as_str()));
+        }
+    }
 }

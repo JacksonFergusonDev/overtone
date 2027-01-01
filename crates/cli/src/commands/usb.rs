@@ -1,15 +1,13 @@
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
-use clap::builder::PossibleValuesParser;
 use clap::{Args, Subcommand, ValueEnum};
-use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use overtone_core::CoreError;
 use overtone_core::export::usb::{self, UsbAction, UsbLayout, UsbPlan, UsbProfile, UsbSelection};
 use overtone_core::library::{Library, LibraryError};
 use overtone_core::players::Player;
 
-use super::{find_vibe, parse_vibe, resolve_track};
+use super::{find_vibe, named, parse_vibe, resolve_tracks};
 use crate::output::Output;
 
 #[derive(Debug, Subcommand)]
@@ -46,8 +44,8 @@ pub struct ProfileArgs {
     #[arg(long, value_name = "FOLDER")]
     to: PathBuf,
     /// Repeat for several player models.
-    #[arg(long, required = true, value_parser = PossibleValuesParser::new(Player::ALL.map(Player::id)))]
-    player: Vec<String>,
+    #[arg(long, required = true, value_parser = named(Player::ALL.map(Player::id), Player::parse))]
+    player: Vec<Player>,
     /// Include nested vibes when exporting a vibe.
     #[arg(long)]
     recursive: bool,
@@ -94,11 +92,7 @@ fn selection(
                 .map(|vibe| vibe.id)
         })
         .transpose()?;
-    let track_ids = args
-        .tracks
-        .iter()
-        .map(|track| resolve_track(library, track).map(|track| track.id))
-        .collect::<Result<_, _>>()?;
+    let track_ids = resolve_tracks(library, &args.tracks)?;
     Ok((profile, UsbSelection { vibe_id, track_ids }))
 }
 
@@ -184,11 +178,7 @@ pub fn run(library: &Library, command: &UsbCommand, out: &Output) -> Result<(), 
                 UsbProfile {
                     name: args.name.clone(),
                     folder: args.to.display().to_string(),
-                    players: args
-                        .player
-                        .iter()
-                        .filter_map(|player| Player::parse(player))
-                        .collect(),
+                    players: args.player.clone(),
                     recursive: args.recursive,
                     layout: match args.layout {
                         Layout::Flat => UsbLayout::Flat,
@@ -210,25 +200,23 @@ pub fn run(library: &Library, command: &UsbCommand, out: &Output) -> Result<(), 
         }
         UsbCommand::Preview(args) => {
             let (profile, selection) = selection(library, args)?;
-            let plan = usb::preview(library, &profile, &selection)?;
+            let plan = usb::preview(
+                library,
+                &profile,
+                &selection,
+                overtone_core::fs::ProtectedRoots::global(),
+            )?;
             out.emit(&plan, || print_plan(&plan));
         }
         UsbCommand::Export(args) => {
             let (profile, selection) = selection(library, args)?;
-            let bar = if out.is_json() {
-                ProgressBar::hidden()
-            } else {
-                ProgressBar::with_draw_target(None, ProgressDrawTarget::stderr())
-            };
-            bar.set_style(
-                ProgressStyle::with_template("Exporting {wide_bar} {pos}/{len} {eta}")
-                    .expect("valid template"),
-            );
+            let bar = out.progress("Exporting", None);
             let report = usb::export(
                 library,
                 &profile,
                 &selection,
                 None,
+                overtone_core::fs::ProtectedRoots::global(),
                 &AtomicBool::new(false),
                 &|progress| {
                     bar.set_length(u64::from(progress.total));

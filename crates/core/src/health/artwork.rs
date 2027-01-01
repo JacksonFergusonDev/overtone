@@ -75,6 +75,8 @@ fn inspect(bytes: &[u8]) -> Vec<ArtworkIssue> {
             "oversized_art",
             Severity::Warning,
             "Oversized embedded artwork",
+            // A dismissed finding is matched by its text, so rewording this
+            // brings back every cover someone already dismissed.
             format!(
                 "The embedded cover is {} bytes. Large tags can slow DJ imports.",
                 bytes.len()

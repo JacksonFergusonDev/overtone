@@ -1,6 +1,25 @@
 //! The latest drum hits, and the random numbers that place them.
 
+use crate::frame::WAVEFORM_SAMPLES;
 use crate::gpu::Vec4;
+
+/// A kick's waveform, smoothed and scaled to its own peak, from 0 to 1 as the
+/// page stores it in bytes.
+pub fn shape(waveform: &[f32; WAVEFORM_SAMPLES]) -> [f32; WAVEFORM_SAMPLES] {
+    let at = |i: isize| {
+        let index = i
+            .clamp(0, WAVEFORM_SAMPLES.cast_signed() - 1)
+            .cast_unsigned();
+        let sample = waveform[index];
+        if sample.is_finite() { sample } else { 0.0 }
+    };
+    let smooth = |i: usize| {
+        let i = i.cast_signed();
+        (at(i - 2) + at(i - 1) * 2.0 + at(i) * 3.0 + at(i + 1) * 2.0 + at(i + 2)) / 9.0
+    };
+    let peak = (0..WAVEFORM_SAMPLES).fold(0.02_f32, |peak, i| peak.max(smooth(i).abs()));
+    std::array::from_fn(|i| (127.5 + smooth(i) / peak * 127.5).round() / 255.0)
+}
 
 /// A hit this many seconds old has no effect left.
 pub const SPENT: f32 = 10.0;

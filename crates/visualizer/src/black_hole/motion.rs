@@ -30,7 +30,8 @@ use crate::frame::{Frame, SPECTRUM_BINS, WAVEFORM_SAMPLES};
 use crate::gpu::{Vec3, Vec4};
 use crate::hits::{Hits, Random, SPENT};
 use crate::levels::{Levels, ease, envelope, smoothstep};
-use crate::music::linear;
+use crate::look_blend::LookBlend;
+use crate::music::Palette;
 
 pub const KICKS: usize = 6;
 pub const SNARES: usize = 3;
@@ -47,8 +48,6 @@ const RING_GAP: f32 = 0.2;
 const RIPPLE_RATE: [f64; 2] = [3.6, 6.4];
 /// Frames of bass remembered: the trip across the disk at up to 200 fps.
 const TRAIL: usize = 256;
-/// Seconds a change of look takes, as on the page.
-const CHANGE_SECONDS: f32 = 1.2;
 /// Seconds the drop's light takes to swell in.
 const DROP_RISE: f32 = 0.15;
 /// The latest drop is this old at most, as far as the shaders know.
@@ -82,19 +81,6 @@ const POSES: [Pose; LOOKS] = [
     },
 ];
 
-/// The page's palette for each kind of section: its primary and secondary
-/// colors, which tint the gas a little.
-const fn palette(kind: SectionKind) -> [u32; 2] {
-    match kind {
-        SectionKind::Intro => [0x38_bd_f8, 0x1e_3a_8a],
-        SectionKind::Verse => [0x22_d3_ee, 0x63_66_f1],
-        SectionKind::Buildup => [0xf5_9e_0b, 0xec_48_99],
-        SectionKind::Drop => [0xf4_3f_5e, 0x06_b6_d4],
-        SectionKind::Breakdown => [0xa8_55_f7, 0x14_b8_a6],
-        SectionKind::Outro => [0x60_a5_fa, 0x33_41_55],
-    }
-}
-
 /// The camera's own drift around its pose.
 #[derive(Debug, Clone, Copy, Default)]
 struct Lean {
@@ -106,13 +92,7 @@ struct Lean {
 #[derive(Debug, Clone)]
 pub struct Motion {
     pub time: f32,
-    /// Weights of the three looks, adding up to 1.
-    pub variants: Vec3,
-    look: usize,
-    next_look: usize,
-    change: f32,
-    /// The weights the change started from.
-    from: Vec3,
+    pub blend: LookBlend,
     /// Age, strength, and seed of the last drop.
     pub drop: Vec3,
     /// Per kick: wave radius, brightness (0 when spent), height, and youth.
@@ -169,14 +149,10 @@ pub struct Motion {
 
 impl Default for Motion {
     fn default() -> Self {
-        let [primary, secondary] = palette(SectionKind::Verse).map(linear);
+        let palette = Palette::default();
         Self {
             time: 0.0,
-            variants: Vec3::X,
-            look: 0,
-            next_look: 0,
-            change: 0.0,
-            from: Vec3::X,
+            blend: LookBlend::default(),
             drop: Vec3::new(SPENT, 0.0, 0.0),
             waves: [Vec4::ZERO; KICKS],
             shapes: [[0.5; WAVEFORM_SAMPLES]; KICKS],
@@ -196,8 +172,8 @@ impl Default for Motion {
             tension: 0.0,
             mids: 0.0,
             spectrum: [0.0; SPECTRUM_BINS],
-            primary,
-            secondary,
+            primary: palette.primary,
+            secondary: palette.secondary,
             kicks: Hits::new(),
             snares: Hits::new(),
             hats: Hits::new(),
@@ -220,20 +196,10 @@ impl Motion {
     /// angle near the look's own so that a return differs, or jumps straight
     /// to its own angle.
     pub fn set_look(&mut self, look: usize, jump: bool) {
-        let look = look % LOOKS;
-        if jump {
-            self.look = look;
-            self.change = 1.0;
-        } else {
-            if look != self.next_look {
-                self.look = self.next_look;
-                self.change = 0.0;
-                self.from = self.variants;
-            }
+        self.blend.set(look % LOOKS, jump);
+        if !jump {
             self.reseed();
         }
-        self.next_look = look;
-        self.blend_looks(0.0);
     }
 
     /// Picks a new camera angle near the current look's own.
@@ -242,23 +208,6 @@ impl Motion {
             elevation: self.random.between(-4.0, 4.0),
             roll: self.random.between(-12.0, 12.0),
         };
-    }
-
-    fn blend_looks(&mut self, dt: f32) {
-        if self.next_look != self.look {
-            self.change = (self.change + dt / CHANGE_SECONDS).min(1.0);
-            if self.change >= 1.0 {
-                self.look = self.next_look;
-            }
-        }
-        let blend = smoothstep(0.0, 1.0, self.change);
-        if self.next_look == self.look {
-            self.variants = Vec3::ZERO;
-            self.variants[self.look] = 1.0;
-        } else {
-            self.variants = self.from * (1.0 - blend);
-            self.variants[self.next_look] += blend;
-        }
     }
 
     pub fn update(
@@ -271,7 +220,7 @@ impl Motion {
     ) {
         self.time += dt;
         self.clock += f64::from(dt);
-        self.blend_looks(dt);
+        self.blend.update(dt);
         self.listen(dt, events, levels, frame, section);
         let stored = self.hit(dt, events, frame);
 
@@ -320,7 +269,8 @@ impl Motion {
         let recoil =
             self.drop[1] * (-self.drop[0] / 1.6).exp() * (1.0 - (-self.drop[0] / 0.12).exp());
         let base: f32 = self
-            .variants
+            .blend
+            .weights
             .to_array()
             .iter()
             .zip(&POSES)
@@ -351,10 +301,11 @@ impl Motion {
             let seconds = if level > *smooth { 0.05 } else { 0.22 };
             *smooth = ease(*smooth, level, seconds, dt).clamp(0.0, 1.0);
         }
-        let [primary, secondary] = palette(section.unwrap_or(SectionKind::Verse)).map(linear);
+        // The section's colors only tint the gas a little.
+        let palette = Palette::of(section.unwrap_or(SectionKind::Verse));
         let blend = 1.0 - (-dt * 2.4).exp();
-        self.primary = self.primary.lerp(primary, blend);
-        self.secondary = self.secondary.lerp(secondary, blend);
+        self.primary = self.primary.lerp(palette.primary, blend);
+        self.secondary = self.secondary.lerp(palette.secondary, blend);
     }
 
     /// Stores new drum hits. Returns the slot of a new kick.
@@ -365,7 +316,7 @@ impl Motion {
         let mut stored = None;
         if events.kick.hit {
             let slot = self.kicks.add(events.kick.strength, 0.0);
-            self.shapes[slot] = shape(&frame.waveform);
+            self.shapes[slot] = crate::hits::shape(&frame.waveform);
             stored = Some(slot);
         }
         if events.snare.hit {
@@ -384,7 +335,8 @@ impl Motion {
         self.lean.elevation += (self.lean_target.elevation - self.lean.elevation) * glide;
         self.lean.roll += (self.lean_target.roll - self.lean.roll) * glide;
         let pose = |part: fn(&Pose) -> f32| -> f32 {
-            self.variants
+            self.blend
+                .weights
                 .to_array()
                 .iter()
                 .zip(&POSES)
@@ -488,26 +440,6 @@ impl Motion {
     pub fn shell(&self) -> bool {
         self.drop[1] > 0.01 && self.drop[0] < 20.0
     }
-
-    /// Which look is showing, and which it is heading for.
-    pub const fn looks(&self) -> [usize; 2] {
-        [self.look, self.next_look]
-    }
-}
-
-/// A kick's waveform, smoothed and scaled to its own peak, from 0 to 1 as the
-/// page stores it in bytes.
-fn shape(waveform: &[f32; WAVEFORM_SAMPLES]) -> [f32; WAVEFORM_SAMPLES] {
-    let at = |i: isize| {
-        let sample = waveform[i.clamp(0, WAVEFORM_SAMPLES as isize - 1) as usize];
-        if sample.is_finite() { sample } else { 0.0 }
-    };
-    let smooth = |i: usize| {
-        let i = i as isize;
-        (at(i - 2) + at(i - 1) * 2.0 + at(i) * 3.0 + at(i + 1) * 2.0 + at(i + 2)) / 9.0
-    };
-    let peak = (0..WAVEFORM_SAMPLES).fold(0.02_f32, |peak, i| peak.max(smooth(i).abs()));
-    std::array::from_fn(|i| (127.5 + smooth(i) / peak * 127.5).round() / 255.0)
 }
 
 #[cfg(test)]
@@ -753,18 +685,18 @@ mod tests {
         let mut s = Setup::new();
         s.step(10);
         s.motion.set_look(1, false);
-        let mut last = s.motion.variants;
+        let mut last = s.motion.blend.weights;
         for _ in 0..90 {
             s.step(1);
-            let v = s.motion.variants;
+            let v = s.motion.blend.weights;
             assert!((v.element_sum() - 1.0).abs() < 1e-5);
             assert!(distance(v, last) < 0.05);
             last = v;
         }
-        assert_eq!(s.motion.variants, Vec3::Y);
-        assert_eq!(s.motion.looks(), [1, 1]);
+        assert_eq!(s.motion.blend.weights, Vec3::Y);
+        assert_eq!(s.motion.blend.looks(), [1, 1]);
         s.motion.set_look(2, true);
-        assert_eq!(s.motion.variants, Vec3::Z);
+        assert_eq!(s.motion.blend.weights, Vec3::Z);
     }
 
     #[test]
@@ -787,17 +719,17 @@ mod tests {
         for _ in 0..18 {
             s.step(1);
         }
-        let before = s.motion.variants;
+        let before = s.motion.blend.weights;
         assert!(before[0] > 0.5 && before[1] > 0.05);
         // The same look again carries on with the change.
         s.motion.set_look(1, false);
-        assert_eq!(s.motion.variants, before);
+        assert_eq!(s.motion.blend.weights, before);
         s.motion.set_look(2, false);
-        assert_eq!(s.motion.variants, before);
+        assert_eq!(s.motion.blend.weights, before);
         let mut last = before;
         for _ in 0..90 {
             s.step(1);
-            let v = s.motion.variants;
+            let v = s.motion.blend.weights;
             assert!((v.element_sum() - 1.0).abs() < 1e-5);
             assert!(moved(v, last) < 0.05);
             last = v;

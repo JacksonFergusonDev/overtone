@@ -4,6 +4,8 @@ import { selectedInOrder } from "../lib/selection";
 import type { ReviewStatus, TrackId, VibeId } from "../lib/types";
 import { setReview, toggleVibe, useLibrary } from "./library";
 import {
+  playingSet,
+  playingTrackId,
   playTrack,
   seekBy,
   skip,
@@ -13,8 +15,8 @@ import {
 } from "./player";
 import { enqueue, isPlayable } from "./queue";
 import {
-  currentCandidatesForDeckA,
-  loadDoublePair,
+  findPartner,
+  loadNewPair,
   seekDoubleBy,
   stepCandidateB,
   toggleDoublePlay,
@@ -108,39 +110,13 @@ export function openTracksInQuickDouble(
   setView("double");
 
   if (playableIds.length === 2) {
-    void loadDoublePair(playableIds[0], playableIds[1], {
-      anchorAId: null,
-      anchorBId: null,
-      barOffsetB: 0,
-      nudgeMs: null,
-      autoplay,
-    });
+    loadNewPair(playableIds[0], playableIds[1], autoplay);
     return;
   }
 
   const deckA = playableIds[0];
-  const candidates = currentCandidatesForDeckA(deckA, {
-    harmonicOnly: false,
-    withinSixPct: false,
-    query: "",
-  });
-  const deckB =
-    candidates[0]?.track.id ??
-    lib.order.find((id) => id !== deckA && playable(id)) ??
-    null;
-
-  if (deckB === null) {
-    notify("Quick Double needs at least two playable tracks in your library.");
-    return;
-  }
-
-  void loadDoublePair(deckA, deckB, {
-    anchorAId: null,
-    anchorBId: null,
-    barOffsetB: 0,
-    nudgeMs: null,
-    autoplay,
-  });
+  const deckB = findPartner(deckA);
+  if (deckB !== null) loadNewPair(deckA, deckB, autoplay);
 }
 
 function seedQuickDoubleFromContext(
@@ -158,16 +134,11 @@ function seedQuickDoubleFromContext(
 
   const selectedPlayable = selected.filter(playable);
   if (selectedPlayable.length >= 2) {
-    void loadDoublePair(selectedPlayable[0], selectedPlayable[1], {
-      anchorAId: null,
-      anchorBId: null,
-      barOffsetB: 0,
-      nudgeMs: null,
-      autoplay,
-    });
+    loadNewPair(selectedPlayable[0], selectedPlayable[1], autoplay);
     return;
   }
 
+  const currentTrackId = playingTrackId(usePlayer.getState());
   const focused = key ? ui.tables[key].selection.cursor : null;
   const deckA =
     selectedPlayable[0] ??
@@ -175,9 +146,8 @@ function seedQuickDoubleFromContext(
     (ui.inspectedTrackId !== null && playable(ui.inspectedTrackId)
       ? ui.inspectedTrackId
       : null) ??
-    (usePlayer.getState().currentId !== null &&
-    playable(usePlayer.getState().currentId as TrackId)
-      ? (usePlayer.getState().currentId as TrackId)
+    (currentTrackId !== null && playable(currentTrackId)
+      ? currentTrackId
       : null) ??
     (allowArbitraryFallback ? (lib.order.find(playable) ?? null) : null);
 
@@ -188,28 +158,8 @@ function seedQuickDoubleFromContext(
     return;
   }
 
-  const candidates = currentCandidatesForDeckA(deckA, {
-    harmonicOnly: false,
-    withinSixPct: false,
-    query: "",
-  });
-  const deckB =
-    candidates[0]?.track.id ??
-    lib.order.find((id) => id !== deckA && playable(id)) ??
-    null;
-
-  if (deckB === null) {
-    notify("Quick Double needs at least two playable tracks in your library.");
-    return;
-  }
-
-  void loadDoublePair(deckA, deckB, {
-    anchorAId: null,
-    anchorBId: null,
-    barOffsetB: 0,
-    nudgeMs: null,
-    autoplay,
-  });
+  const deckB = findPartner(deckA);
+  if (deckB !== null) loadNewPair(deckA, deckB, autoplay);
 }
 
 /** Selected tracks in the active table (or the pinned track on the inspect page). */
@@ -237,7 +187,7 @@ export function inspectFocusedOrPlaying(): void {
   const key = activeTable(ui);
   const focused = key ? ui.tables[key].selection.cursor : null;
   const target =
-    focused ?? usePlayer.getState().currentId ?? ui.inspectedTrackId;
+    focused ?? playingTrackId(usePlayer.getState()) ?? ui.inspectedTrackId;
   if (target === null) {
     notify("Select or play a track to inspect.");
     return;
@@ -247,12 +197,14 @@ export function inspectFocusedOrPlaying(): void {
 
 /** Opens the playing track in the inspector, or closes it; or opens the playing set. */
 export function toggleInspectPlaying(): void {
-  const { currentId, currentSet } = usePlayer.getState();
+  const playerState = usePlayer.getState();
+  const currentSet = playingSet(playerState);
   if (currentSet) {
     selectSet(currentSet.path);
     goTo("sets");
     return;
   }
+  const currentId = playingTrackId(playerState);
   if (currentId === null) return;
   const { view, inspectedTrackId } = useUi.getState();
   // On a phone the expanded player covers the page.
@@ -476,5 +428,6 @@ export async function reviewTrack(
     setInspectedTrackId(next);
   }
   const player = usePlayer.getState();
-  if (player.currentId === trackId && player.playing) playTrack(next, key);
+  if (playingTrackId(player) === trackId && player.playing)
+    playTrack(next, key);
 }

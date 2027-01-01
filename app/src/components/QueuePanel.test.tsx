@@ -8,7 +8,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleAndroidBack } from "../lib/androidBack";
 import * as platform from "../lib/platform";
-import { skip, usePlayer } from "../store/player";
+import { playingTrackId, skip, usePlayer } from "../store/player";
 import { useQueue } from "../store/queue";
 import { setView, useUi } from "../store/ui";
 import { resetBackend } from "../test/backendMock";
@@ -116,7 +116,7 @@ describe("Queue panel", () => {
         { name: "Play Alpha" },
       ),
     );
-    expect(usePlayer.getState().currentId).toBe(1);
+    expect(playingTrackId(usePlayer.getState())).toBe(1);
     expect(queuedTitles()).toEqual(["Bravo"]);
 
     await user.click(screen.getByRole("button", { name: "Clear" }));
@@ -225,7 +225,7 @@ describe("Queue panel", () => {
     await user.click(list.getByRole("button", { name: "Play Bravo" }));
     expect(listTitles()).toEqual(["Charlie", "Bravo", "Alpha"]);
     await user.dblClick(list.getByRole("button", { name: "Play Bravo" }));
-    expect(usePlayer.getState().currentId).toBe(2);
+    expect(playingTrackId(usePlayer.getState())).toBe(2);
     expect(listTitles()).toEqual(["Alpha"]);
   });
 
@@ -239,7 +239,7 @@ describe("Queue panel", () => {
         screen.getByRole("list", { name: "Next from All Tracks" }),
       ).getByRole("button", { name: "Play Bravo" }),
     );
-    expect(usePlayer.getState().currentId).toBe(2);
+    expect(playingTrackId(usePlayer.getState())).toBe(2);
   });
 
   it("moves any track by key, and keeps focus on it", async () => {
@@ -284,7 +284,7 @@ describe("Queue panel", () => {
     // The table still has them.
     expect(row("Bravo")).toBeInTheDocument();
     await user.keyboard("j");
-    expect(usePlayer.getState().currentId).toBe(1);
+    expect(playingTrackId(usePlayer.getState())).toBe(1);
   });
 
   it("goes on from the next row after removing one by key", async () => {

@@ -15,9 +15,8 @@ path = "src/main.rs"
 clap = { workspace = true, features = ["env"] }
 comfy-table.workspace = true
 indicatif.workspace = true
-overtone-audio.workspace = true
+overtone-companion = { workspace = true, default-features = false }
 overtone-core.workspace = true
-overtone-sync-serato.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

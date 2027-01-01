@@ -18,7 +18,10 @@ use std::path::Path;
 use std::sync::{Condvar, Mutex, OnceLock};
 
 use lossprint::{Encoder, Scanner};
-use overtone_model::{AudioFormat, ModelOpinion, ModelWindowScore, QualityReport, QualityVerdict};
+use overtone_model::{
+    AudioFormat, MaybeKnown, ModelOpinion, ModelWindowScore, QualityReport, QualityVerdict,
+    SourceCodec,
+};
 
 use super::verdict::HIRES_MIN_RATE_HZ;
 
@@ -42,9 +45,17 @@ const DISPUTED_SUSPECT_SCALE: f32 = 0.8;
 /// about 50 MB and take turns on one shared model instead.
 const MAX_CONCURRENT_RUNS: usize = 2;
 
-/// The model's codec families, in its output order, as our codec ids (AAC
+/// The model's codec families, in its output order, as our codecs (AAC
 /// encoders are one codec here).
-const FAMILIES: [&str; FAMILY_COUNT] = ["mp3", "aac", "vorbis", "opus", "wma", "mp2", "musepack"];
+const FAMILIES: [SourceCodec; FAMILY_COUNT] = [
+    SourceCodec::Mp3,
+    SourceCodec::Aac,
+    SourceCodec::Vorbis,
+    SourceCodec::Opus,
+    SourceCodec::Wma,
+    SourceCodec::Mp2,
+    SourceCodec::Musepack,
+];
 const FAMILY_COUNT: usize = 7;
 /// lossprint's encoder for each family, to read its pooled scores.
 const FAMILY_ENCODERS: [Encoder; FAMILY_COUNT] = [
@@ -300,13 +311,13 @@ fn opinion(score: &WindowScore) -> ModelOpinion {
     ModelOpinion {
         model: MODEL_NAME.to_string(),
         transcode_probability: probability,
-        encoder: transcode.then(|| most_likely_family(score).to_string()),
+        encoder: transcode.then(|| most_likely_family(score).into()),
         bitrate_kbps: transcode.then_some(score.bitrate_kbps),
     }
 }
 
 /// The most likely codec family; the first wins a tie, as in lossprint.
-fn most_likely_family(score: &WindowScore) -> &'static str {
+fn most_likely_family(score: &WindowScore) -> SourceCodec {
     let mut best = 0;
     for (index, &probability) in score.family_probabilities.iter().enumerate() {
         if probability > score.family_probabilities[best] {
@@ -314,19 +325,6 @@ fn most_likely_family(score: &WindowScore) -> &'static str {
         }
     }
     FAMILIES[best]
-}
-
-fn codec_label(id: &str) -> &str {
-    match id {
-        "mp3" => "MP3",
-        "aac" => "AAC",
-        "opus" => "Opus",
-        "vorbis" => "Vorbis",
-        "wma" => "WMA",
-        "mp2" => "MP2",
-        "musepack" => "Musepack",
-        other => other,
-    }
 }
 
 /// A probability as a percentage that doesn't round a near-certain 99.6%
@@ -342,10 +340,11 @@ fn percent(probability: f32) -> String {
 }
 
 fn source_phrase(opinion: &ModelOpinion) -> String {
-    let codec = opinion
-        .encoder
-        .as_deref()
-        .map_or("a lossy codec", codec_label);
+    let codec = match &opinion.encoder {
+        Some(MaybeKnown::Known(codec)) => codec.label(),
+        Some(MaybeKnown::Unknown(name)) => name,
+        None => "a lossy codec",
+    };
     match opinion.bitrate_kbps {
         Some(kbps) => format!("{codec} at about {kbps:.0} kbps"),
         None => codec.to_string(),
@@ -449,6 +448,7 @@ mod tests {
             spectral_verdict: None,
             spectral_confidence: None,
             model: None,
+            bit_depth_padded: false,
         }
     }
 
@@ -457,7 +457,7 @@ mod tests {
         ModelOpinion {
             model: MODEL_NAME.into(),
             transcode_probability: p,
-            encoder: transcode.then(|| "mp3".into()),
+            encoder: transcode.then(|| SourceCodec::Mp3.into()),
             bitrate_kbps: transcode.then_some(283.4),
         }
     }
@@ -536,12 +536,12 @@ mod tests {
             bitrate_kbps: 128.0,
         };
         score.family_probabilities[1] = 0.6;
-        assert_eq!(most_likely_family(&score), "aac");
+        assert_eq!(most_likely_family(&score), SourceCodec::Aac);
         score.family_probabilities[3] = 0.7;
-        assert_eq!(most_likely_family(&score), "opus");
+        assert_eq!(most_likely_family(&score), SourceCodec::Opus);
         // Ties go to the first column, as in lossprint.
         score.family_probabilities = [0.5, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0];
-        assert_eq!(most_likely_family(&score), "mp3");
+        assert_eq!(most_likely_family(&score), SourceCodec::Mp3);
     }
 
     #[cfg(target_os = "macos")]
@@ -557,6 +557,21 @@ mod tests {
         assert!((pooled.family_probabilities[0] - 0.5).abs() < 1e-6);
         // Geometric mean of 128 and 512.
         assert!((pooled.bitrate_kbps - 256.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_source_is_named_as_people_write_it() {
+        let mut opinion = opinion(0.9);
+        for (encoder, phrase) in [
+            (Some("mp2"), "MP2 at about 283 kbps"),
+            (Some("musepack"), "Musepack at about 283 kbps"),
+            // One a newer version stored.
+            (Some("atrac"), "atrac at about 283 kbps"),
+            (None, "a lossy codec at about 283 kbps"),
+        ] {
+            opinion.encoder = encoder.map(|name| MaybeKnown::from_name(name.to_owned()));
+            assert_eq!(source_phrase(&opinion), phrase);
+        }
     }
 
     #[test]

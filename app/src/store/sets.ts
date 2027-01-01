@@ -205,19 +205,18 @@ function warmNextSet(): void {
     })
     .finally(() => {
       warming = null;
-      const current = useSets
-        .getState()
-        .catalog?.recordings.find(
-          (item) => item.path === useSets.getState().selected,
-        );
-      if (
-        current &&
-        useSets.getState().analyses.get(current.path) === "loading"
-      ) {
-        loadSelectedSet(current);
-      }
-      warmNextSet();
+      resumeSetWork();
     });
+}
+
+/** Once a file is done, loads the selected set if it waits, then warms more. */
+function resumeSetWork(): void {
+  const { catalog, selected, analyses } = useSets.getState();
+  const current = catalog?.recordings.find((item) => item.path === selected);
+  if (current && analyses.get(current.path) === "loading") {
+    loadSelectedSet(current);
+  }
+  warmNextSet();
 }
 
 function setReport(path: string, report: SetAnalysis | string): void {
@@ -246,17 +245,7 @@ function loadSelectedSet(set: DjSet): void {
     .then(publish, (error: unknown) => publish(errorMessage(error)))
     .finally(() => {
       loading.delete(set.path);
-      const current = useSets
-        .getState()
-        .catalog?.recordings.find(
-          (item) => item.path === useSets.getState().selected,
-        );
-      if (
-        current &&
-        useSets.getState().analyses.get(current.path) === "loading"
-      )
-        loadSelectedSet(current);
-      warmNextSet();
+      resumeSetWork();
     });
 }
 
@@ -294,4 +283,25 @@ export function parseSetTracklist(
       chapters.set(start, { title, start_sec: start });
   }
   return [...chapters.values()].sort((a, b) => a.start_sec - b.start_sec);
+}
+
+/**
+ * Refreshes the sets catalog immediately, on window focus/visibility changes,
+ * and every 15 seconds while at least one folder is configured.
+ */
+export function subscribeSetsPolling(): () => void {
+  const refresh = () => {
+    if (!document.hidden) void refreshSets();
+  };
+  refresh();
+  window.addEventListener("focus", refresh);
+  document.addEventListener("visibilitychange", refresh);
+  const timer = window.setInterval(() => {
+    if (useSets.getState().catalog?.folders.length) refresh();
+  }, 15_000);
+  return () => {
+    window.removeEventListener("focus", refresh);
+    document.removeEventListener("visibilitychange", refresh);
+    window.clearInterval(timer);
+  };
 }

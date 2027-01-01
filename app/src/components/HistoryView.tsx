@@ -12,7 +12,9 @@ import {
 import {
   importHistory,
   openHistory,
+  openHistoryDataTab,
   setHistoryFilter,
+  setHistoryLevel,
   useHistory,
   type HistoryLevel,
 } from "../store/history";
@@ -21,7 +23,6 @@ import { HistoryData } from "./HistoryData";
 import { HistoryExplore } from "./HistoryExplore";
 import { HistoryOverview } from "./HistoryOverview";
 import { KeptPanels, ShownContext } from "./HistoryPanels";
-import "../history.css";
 
 const LEVELS: Record<HistoryLevel, string> = {
   overview: "Overview",
@@ -107,7 +108,7 @@ function Filters() {
   return (
     <div className="history-filters">
       <select
-        className="qd-select"
+        className="ui-select"
         aria-label="Period"
         value={filter.period}
         onChange={(event) =>
@@ -137,7 +138,7 @@ function Filters() {
         </>
       )}
       <select
-        className="qd-select"
+        className="ui-select"
         aria-label="Sets to count"
         value={filter.sets}
         onChange={(event) =>
@@ -196,9 +197,7 @@ function Problems() {
         <button
           type="button"
           className="link-button"
-          onClick={() =>
-            useHistory.setState({ level: "data", dataTab: "rules" })
-          }
+          onClick={() => openHistoryDataTab("rules")}
         >
           See where history comes from
         </button>
@@ -252,7 +251,7 @@ export function HistoryView() {
               label="Level of detail"
               names={LEVELS}
               current={level}
-              onSelect={(next) => useHistory.setState({ level: next })}
+              onSelect={setHistoryLevel}
             />
             <Filters />
           </>

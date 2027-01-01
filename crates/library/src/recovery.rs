@@ -4,7 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use overtone_model::{MetadataField, ReviewStatus, TrackId, VibePath};
-use rusqlite::{Connection, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, params};
+
+use crate::transaction::ReadTx;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -244,6 +246,15 @@ fn require_lineage(current: &Connection, expected: &str) -> Result<(), LibraryEr
 
 type Diff<'a> = Vec<(Entity<'a>, RecoveryChange)>;
 
+struct RawDiff<'a> {
+    entity: Entity<'a>,
+    label: String,
+    snapshot: Option<String>,
+    current: Option<String>,
+    values: serde_json::Value,
+    unavailable: Option<&'static str>,
+}
+
 fn describe_override(record: &OverrideRow) -> String {
     let value = record.value.as_deref().unwrap_or("(cleared)");
     match &record.provider {
@@ -252,47 +263,65 @@ fn describe_override(record: &OverrideRow) -> String {
     }
 }
 
-fn differences<'a>(
+fn describe_membership(assigned: bool) -> Option<String> {
+    assigned.then(|| "Assigned".to_owned())
+}
+
+fn resolve_unavailable(
+    entity: Entity<'_>,
+    old_track: Option<&TrackIdentity>,
+    new_track: Option<&TrackIdentity>,
+    live: &OrganizationState,
+    base: Option<&'static str>,
+) -> Option<&'static str> {
+    let track = entity.track();
+    if track.is_some_and(|id| live.linked_tracks.contains(&id))
+        || (track.is_none() && live.paired_hosts)
+    {
+        Some("Recover synced organization data from the library that shares it")
+    } else if track.is_some() && (old_track.is_none() || old_track != new_track) {
+        Some("The same track must be present in both libraries")
+    } else {
+        base
+    }
+}
+
+fn describe_change<'a>(
+    raw: RawDiff<'a>,
     past: &'a OrganizationState,
     live: &'a OrganizationState,
-) -> Result<Diff<'a>, LibraryError> {
-    let mut changes = Vec::new();
-    let mut add = |entity: Entity<'a>,
-                   label: String,
-                   snapshot,
-                   current,
-                   values: serde_json::Value,
-                   unavailable| {
-        let track = entity.track();
-        let old_track = track.and_then(|id| past.tracks.get(&id));
-        let new_track = track.and_then(|id| live.tracks.get(&id));
-        let unavailable = if track.is_some_and(|id| live.linked_tracks.contains(&id))
-            || (track.is_none() && live.paired_hosts)
-        {
-            Some("Recover synced organization data from the library that shares it")
-        } else if track.is_some() && (old_track.is_none() || old_track != new_track) {
-            Some("The same track must be present in both libraries")
-        } else {
-            unavailable
-        };
-        let data = serde_json::to_vec(&(entity, old_track, new_track, values))
-            .map_err(|error| recovery_error(error.to_string()))?;
-        let fingerprint = blake3::hash(&data);
-        let id = format!("{}-{}", entity.kind().as_str(), &fingerprint.to_hex()[..24]);
-        changes.push((
-            entity,
-            RecoveryChange {
-                id,
-                kind: entity.kind(),
-                label,
-                track_path: new_track.or(old_track).map(|track| track.path.clone()),
-                snapshot,
-                current,
-                unavailable: unavailable.map(str::to_owned),
-            },
-        ));
-        Ok::<(), LibraryError>(())
-    };
+) -> Result<(Entity<'a>, RecoveryChange), LibraryError> {
+    let track = raw.entity.track();
+    let old_track = track.and_then(|id| past.tracks.get(&id));
+    let new_track = track.and_then(|id| live.tracks.get(&id));
+    let unavailable = resolve_unavailable(raw.entity, old_track, new_track, live, raw.unavailable);
+    let data = serde_json::to_vec(&(raw.entity, old_track, new_track, raw.values))
+        .map_err(|error| recovery_error(error.to_string()))?;
+    let fingerprint = blake3::hash(&data);
+    let id = format!(
+        "{}-{}",
+        raw.entity.kind().as_str(),
+        &fingerprint.to_hex()[..24]
+    );
+    Ok((
+        raw.entity,
+        RecoveryChange {
+            id,
+            kind: raw.entity.kind(),
+            label: raw.label,
+            track_path: new_track.or(old_track).map(|track| track.path.clone()),
+            snapshot: raw.snapshot,
+            current: raw.current,
+            unavailable: unavailable.map(str::to_owned),
+        },
+    ))
+}
+
+fn diff_vibes<'a>(
+    past: &'a OrganizationState,
+    live: &'a OrganizationState,
+    out: &mut Vec<RawDiff<'a>>,
+) {
     let vibe_ids: BTreeSet<_> = past
         .vibes
         .keys()
@@ -316,15 +345,22 @@ fn differences<'a>(
         } else {
             None
         };
-        add(
-            Entity::Vibe(id),
+        out.push(RawDiff {
+            entity: Entity::Vibe(id),
             label,
-            before.map(|row| row.path.clone()),
-            now.map(|row| row.path.clone()),
-            serde_json::json!([before, now]),
+            snapshot: before.map(|row| row.path.clone()),
+            current: now.map(|row| row.path.clone()),
+            values: serde_json::json!([before, now]),
             unavailable,
-        )?;
+        });
     }
+}
+
+fn diff_memberships<'a>(
+    past: &'a OrganizationState,
+    live: &'a OrganizationState,
+    out: &mut Vec<RawDiff<'a>>,
+) {
     for &(track, vibe) in past.memberships.symmetric_difference(&live.memberships) {
         let before_vibe = past.vibes.get(&vibe);
         let now_vibe = live.vibes.get(&vibe);
@@ -338,15 +374,22 @@ fn differences<'a>(
                 .zip(now_vibe)
                 .is_some_and(|(a, b)| a.created_at != b.created_at))
         .then_some("This Vibe was created after the snapshot or has a different identity");
-        add(
-            Entity::Membership(track, vibe),
+        out.push(RawDiff {
+            entity: Entity::Membership(track, vibe),
             label,
-            before.then(|| "Assigned".to_owned()),
-            now.then(|| "Assigned".to_owned()),
-            serde_json::json!([before, now, before_vibe, now_vibe]),
+            snapshot: describe_membership(before),
+            current: describe_membership(now),
+            values: serde_json::json!([before, now, before_vibe, now_vibe]),
             unavailable,
-        )?;
+        });
     }
+}
+
+fn diff_reviews<'a>(
+    past: &'a OrganizationState,
+    live: &'a OrganizationState,
+    out: &mut Vec<RawDiff<'a>>,
+) {
     let review_ids: BTreeSet<_> = past
         .reviews
         .keys()
@@ -364,15 +407,22 @@ fn differences<'a>(
         }
         let unavailable = (before.is_none() || now.is_none())
             .then_some("A quality report is needed in both libraries");
-        add(
-            Entity::Review(track),
-            "Quality review".to_owned(),
-            before.cloned(),
-            now.cloned(),
-            serde_json::json!([before, now]),
+        out.push(RawDiff {
+            entity: Entity::Review(track),
+            label: "Quality review".to_owned(),
+            snapshot: before.cloned(),
+            current: now.cloned(),
+            values: serde_json::json!([before, now]),
             unavailable,
-        )?;
+        });
     }
+}
+
+fn diff_overrides<'a>(
+    past: &'a OrganizationState,
+    live: &'a OrganizationState,
+    out: &mut Vec<RawDiff<'a>>,
+) {
     let override_keys: BTreeSet<_> = past.overrides.keys().chain(live.overrides.keys()).collect();
     for key in override_keys {
         let before = past.overrides.get(key);
@@ -380,16 +430,29 @@ fn differences<'a>(
         if before == now {
             continue;
         }
-        add(
-            Entity::Override(key.0, &key.1),
-            key.1.clone(),
-            before.map(describe_override),
-            now.map(describe_override),
-            serde_json::json!([before, now]),
-            None,
-        )?;
+        out.push(RawDiff {
+            entity: Entity::Override(key.0, &key.1),
+            label: key.1.clone(),
+            snapshot: before.map(describe_override),
+            current: now.map(describe_override),
+            values: serde_json::json!([before, now]),
+            unavailable: None,
+        });
     }
-    Ok(changes)
+}
+
+fn differences<'a>(
+    past: &'a OrganizationState,
+    live: &'a OrganizationState,
+) -> Result<Diff<'a>, LibraryError> {
+    let mut raw = Vec::new();
+    diff_vibes(past, live, &mut raw);
+    diff_memberships(past, live, &mut raw);
+    diff_reviews(past, live, &mut raw);
+    diff_overrides(past, live, &mut raw);
+    raw.into_iter()
+        .map(|entry| describe_change(entry, past, live))
+        .collect()
 }
 
 impl Library {
@@ -441,10 +504,10 @@ impl Library {
 
     pub fn preview_recovery(&self, id: &str) -> Result<Vec<RecoveryChange>, LibraryError> {
         let (identity, past) = self.read_organization_snapshot(id)?;
-        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Deferred)?;
-        require_lineage(&tx, &identity)?;
-        let live = OrganizationState::read(&tx)?;
-        tx.commit()?;
+        let live = self.read_snapshot(|lib| {
+            require_lineage(&lib.conn, &identity)?;
+            OrganizationState::read(&lib.conn)
+        })?;
         Ok(differences(&past, &live)?
             .into_iter()
             .map(|(_, change)| change)
@@ -497,7 +560,7 @@ impl Library {
     ) -> Result<(String, OrganizationState), LibraryError> {
         let store = self.backup_store()?;
         let snapshot = backups::read_only(&store.snapshot_path(id)?)?;
-        let tx = Transaction::new_unchecked(&snapshot, TransactionBehavior::Deferred)?;
+        let tx = ReadTx::begin(&snapshot)?;
         Ok((snapshot_lineage(&tx)?, OrganizationState::read(&tx)?))
     }
 

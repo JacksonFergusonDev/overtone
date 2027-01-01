@@ -1,0 +1,1 @@
+- Overtone's CLI and server now require ffmpeg 9 or newer to match the desktop app's bundled build and avoid missed FLAC damage seen on ffmpeg 6.1; older system binaries are rejected with a message asking you to install a newer ffmpeg on `PATH` or set `OVERTONE_FFMPEG`.

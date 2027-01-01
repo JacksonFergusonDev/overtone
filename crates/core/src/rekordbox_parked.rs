@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use overtone_fs::{Digest, ProtectedRoots};
-use overtone_model::DjApp;
+use overtone_model::{DjApp, ErrorCode};
 use overtone_sync_rekordbox::master_db::{self, MasterDb};
 
 use crate::CoreError;
@@ -135,7 +135,7 @@ pub(crate) fn recover(
         return Ok(None);
     }
     if let Err(err) = closed(DjApp::Rekordbox) {
-        if err.code() != "dj_app_running" {
+        if err.code() != ErrorCode::DjAppRunning {
             return Err(err);
         }
         return Ok(inspect(path, folders)?.map(|(mut found, _)| {
@@ -152,7 +152,7 @@ pub(crate) fn recover(
     };
     // Comparing took a while, so look again right before touching anything.
     if let Err(err) = closed(DjApp::Rekordbox) {
-        if err.code() != "dj_app_running" {
+        if err.code() != ErrorCode::DjAppRunning {
             return Err(err);
         }
         found.state = InterruptedState::WaitingForApp;

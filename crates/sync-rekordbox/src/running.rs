@@ -15,7 +15,7 @@
 
 use std::path::Path;
 
-use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+use overtone_fs::process::{any_process_matches, is_app_bundle_executable, scan_processes};
 
 /// Whether a process executable belongs to the Rekordbox app itself.
 pub fn is_rekordbox_executable(exe: &Path) -> bool {
@@ -29,14 +29,7 @@ pub fn is_rekordbox_executable(exe: &Path) -> bool {
     if file.as_deref() == Some("rekordbox") {
         return true;
     }
-    exe.components().any(|component| {
-        component.as_os_str().to_str().is_some_and(|part| {
-            part.to_lowercase().starts_with("rekordbox")
-                && Path::new(part)
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
-        })
-    })
+    is_app_bundle_executable(exe, "rekordbox")
 }
 
 /// Whether a process executable is a Rekordbox agent helper, such as
@@ -71,45 +64,38 @@ pub fn ensure_closed(state: RunningState) -> Result<(), crate::RekordboxError> {
 /// can't be read at all, both are reported running, so writers refuse
 /// rather than guess.
 pub fn running_state() -> RunningState {
-    let Some(exes) = process_exes() else {
-        return RunningState {
-            app: true,
-            agent: true,
-        };
-    };
-    RunningState {
-        app: exes.iter().any(|exe| is_rekordbox_executable(exe)),
-        agent: exes.iter().any(|exe| is_rekordbox_agent_executable(exe)),
-    }
+    scan_processes(|exes| {
+        let mut state = RunningState::default();
+        for exe in exes {
+            if !state.app && is_rekordbox_executable(exe) {
+                state.app = true;
+            }
+            if !state.agent && is_rekordbox_agent_executable(exe) {
+                state.agent = true;
+            }
+            if state.app && state.agent {
+                break;
+            }
+        }
+        state
+    })
+    .unwrap_or(RunningState {
+        app: true,
+        agent: true,
+    })
 }
 
-fn process_exes() -> Option<Vec<std::path::PathBuf>> {
-    let mut system = System::new().ok()?;
-    system.refresh_processes_specifics(
-        ProcessesToUpdate::All,
-        true,
-        ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
-    );
-    Some(
-        system
-            .processes()
-            .values()
-            .filter_map(sysinfo::Process::exe)
-            .map(Path::to_path_buf)
-            .collect(),
-    )
-}
-
-/// Whether Rekordbox is running now. Reports "not running" only when the
-/// process list can't be read at all.
+/// Whether Rekordbox is running now. Fails closed: reports running when the
+/// process list can't be read at all, so writers refuse rather than guess.
 pub fn rekordbox_running() -> bool {
-    process_exes().is_some_and(|exes| exes.iter().any(|exe| is_rekordbox_executable(exe)))
+    any_process_matches(is_rekordbox_executable)
 }
 
-/// Whether `rekordboxAgent` is running now. Reports "not running" only when
-/// the process list can't be read at all.
+/// Whether `rekordboxAgent` is running now. Fails closed: reports running
+/// when the process list can't be read at all, so writers refuse rather than
+/// guess.
 pub fn rekordbox_agent_running() -> bool {
-    process_exes().is_some_and(|exes| exes.iter().any(|exe| is_rekordbox_agent_executable(exe)))
+    any_process_matches(is_rekordbox_agent_executable)
 }
 
 #[cfg(test)]

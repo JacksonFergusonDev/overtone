@@ -4,6 +4,8 @@ import { addVibeToTracks, openTracksInQuickDouble } from "./actions";
 import { replaceQuickDoubleDeck } from "./quickDouble";
 import { notify } from "./toasts";
 
+export const TRACK_DRAG_TYPE = "application/x-overtone-tracks";
+
 /**
  * Tracks being dragged out of a table. On macOS, Tauri's native drag handler
  * takes every drag that enters the window, so the page never sees `drop`
@@ -84,6 +86,20 @@ export function doubleNavAt(x: number, y: number): boolean {
   return element?.closest('[data-drop-target="quick-double"]') !== null;
 }
 
+/** The tracks dropped by an in-page drag, or the ones being dragged now. */
+export function draggedTrackIds(data: DataTransfer): TrackId[] | null {
+  const dropped = data.getData(TRACK_DRAG_TYPE);
+  if (dropped) {
+    try {
+      const parsed = JSON.parse(dropped) as TrackId[];
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      // Ignore malformed payloads.
+    }
+  }
+  return useTrackDrag.getState().ids;
+}
+
 /** The Quick Double deck card ("a" or "b") at a point in CSS pixels, if any. */
 export function doubleDeckAt(x: number, y: number): DeckSide | null {
   const element = document.elementFromPoint(x, y);
@@ -120,6 +136,11 @@ export function trackDragOver(x: number, y: number): void {
   ) {
     useTrackDrag.setState({ overVibe, overDoubleNav, overDoubleDeck });
   }
+}
+
+/** Clears the highlighted vibe target when a drag leaves the window. */
+export function clearDragOverVibe(): void {
+  useTrackDrag.setState({ overVibe: null });
 }
 
 /** Ends a track drag at Tauri's position: routes to vibe, Quick Double nav, or Quick Double deck. */

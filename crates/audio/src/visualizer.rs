@@ -12,35 +12,17 @@
 use std::f32::consts::PI;
 use std::sync::Arc;
 
+use overtone_model::VisualizerFrame;
+pub use overtone_model::{DECON_BANDS, PARTIALS, SILENT_LUFS, SPECTRUM_BINS, WAVEFORM_SAMPLES};
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex, num_complex::Complex};
 
 /// FFT window size. At 48 kHz this is ~42.7 ms (~23.4 Hz bin spacing),
 /// taking ~2 µs per frame on Apple Silicon NEON.
 pub const FFT_SIZE: usize = 2048;
-/// Number of log-spaced spectrum bins in each frame.
-pub const SPECTRUM_BINS: usize = 128;
-/// Number of time-domain waveform samples in each frame.
-pub const WAVEFORM_SAMPLES: usize = 128;
-/// Number of frequency bands reconstructed via inverse FFT.
-pub const DECON_BANDS: usize = 4;
 /// Number of dominant Fourier sine partials exported (`[cycles, amp, phase]` each).
-pub const FOURIER_PARTIALS: usize = 5;
+pub const FOURIER_PARTIALS: usize = PARTIALS;
 /// Number of floats per Fourier partial (`cycles`, `amplitude`, `phase`).
 pub const PARTIAL_FLOATS: usize = 3;
-/// Number of header floats before the spectrum and waveform arrays.
-pub const HEADER_FLOATS: usize = 23;
-/// Binary frame layout version, stored in header slot 0.
-pub const FRAME_VERSION: f32 = 5.0;
-/// Loudness reported for silence or before the meter has 400 ms of audio.
-pub const SILENT_LUFS: f32 = -70.0;
-/// Total `f32` values in one binary visualizer frame.
-pub const FRAME_FLOATS: usize = HEADER_FLOATS
-    + SPECTRUM_BINS
-    + WAVEFORM_SAMPLES
-    + DECON_BANDS * WAVEFORM_SAMPLES
-    + FOURIER_PARTIALS * PARTIAL_FLOATS;
-/// Total byte length of one binary visualizer frame.
-pub const FRAME_BYTES: usize = FRAME_FLOATS * 4;
 
 /// Kick, snare/clap, and hat ranges (Hz) for [`DrumHits`].
 const DRUM_BANDS_HZ: [(f32, f32); DRUM_VOICES] =
@@ -140,8 +122,6 @@ pub struct VisualizerDsp {
     smoothed_centroid: f32,
     /// K-weighted EBU R128 meter (momentary and short-term windows only).
     meter: Option<ebur128::EbuR128>,
-    /// Reusable output float buffer.
-    frame: [f32; FRAME_FLOATS],
 }
 
 impl std::fmt::Debug for VisualizerDsp {
@@ -199,7 +179,6 @@ impl VisualizerDsp {
             drums: DrumHits::default(),
             smoothed_centroid: 0.0,
             meter: loudness_meter(sr),
-            frame: [0.0; FRAME_FLOATS],
         }
     }
 
@@ -245,9 +224,13 @@ impl VisualizerDsp {
 
     /// Feeds interleaved stereo `f32` samples from the audio tap.
     pub fn push_interleaved_stereo(&mut self, samples: &[f32]) {
+        let mut had_non_finite = false;
         for &[l, r] in samples.as_chunks::<2>().0 {
-            self.ring_l[self.ring_pos] = l;
-            self.ring_r[self.ring_pos] = r;
+            if !l.is_finite() || !r.is_finite() {
+                had_non_finite = true;
+            }
+            self.ring_l[self.ring_pos] = finite_f32(l);
+            self.ring_r[self.ring_pos] = finite_f32(r);
             self.ring_pos = (self.ring_pos + 1) % FFT_SIZE;
             self.until_analysis -= 1;
             if self.until_analysis == 0 {
@@ -256,11 +239,17 @@ impl VisualizerDsp {
             }
         }
         let frames = samples.len() & !1;
-        if let Some(meter) = &mut self.meter
-            && meter.add_frames_f32(&samples[..frames]).is_err()
-        {
-            // A meter error only costs loudness; keep the rest of the frame.
-            self.meter = None;
+        if let Some(meter) = &mut self.meter {
+            let ok = if had_non_finite {
+                let clean: Vec<f32> = samples[..frames].iter().copied().map(finite_f32).collect();
+                meter.add_frames_f32(&clean).is_ok()
+            } else {
+                meter.add_frames_f32(&samples[..frames]).is_ok()
+            };
+            if !ok {
+                // A meter error only costs loudness; keep the rest of the frame.
+                self.meter = None;
+            }
         }
     }
 
@@ -283,7 +272,7 @@ impl VisualizerDsp {
         )
     }
 
-    /// Computes the latest DSP frame and returns it as a little-endian byte slice.
+    /// Computes the latest DSP frame.
     #[allow(clippy::cast_possible_truncation)]
     pub fn compute_frame(
         &mut self,
@@ -291,68 +280,67 @@ impl VisualizerDsp {
         position_sec: f64,
         duration_sec: f64,
         ended: bool,
-    ) -> Vec<u8> {
+    ) -> VisualizerFrame {
         if !playing {
             self.decay_to_idle();
         }
 
-        // Pack header.
-        self.frame[0] = FRAME_VERSION;
-        self.frame[1] = if playing { 1.0 } else { 0.0 };
-        self.frame[2] = position_sec as f32;
-        self.frame[3] = duration_sec as f32;
-        self.frame[4] = self.smoothed_rms[0];
-        self.frame[5] = self.smoothed_rms[1];
-        self.frame[6] = self.smoothed_peak[0];
-        self.frame[7] = self.smoothed_peak[1];
-        self.frame[8] = self.smoothed_corr;
-        self.frame[9] = self.smoothed_bands[0];
-        self.frame[10] = self.smoothed_bands[1];
-        self.frame[11] = self.smoothed_bands[2];
-        self.frame[12] = self.smoothed_bands[3];
-        self.frame[13] = self.smoothed_flux;
-        self.frame[14] = self.smoothed_centroid;
-        self.frame[15] = if ended { 1.0 } else { 0.0 };
-        let (momentary, short_term) = if playing {
+        let (momentary_lufs, short_term_lufs) = if playing {
             self.loudness()
         } else {
             (SILENT_LUFS, SILENT_LUFS)
         };
-        self.frame[16] = momentary;
-        self.frame[17] = short_term;
-
-        self.frame[18..20].copy_from_slice(&self.percussion);
+        let [kick, hi_hat] = self.percussion;
         self.percussion.fill(0.0);
-        self.frame[20..HEADER_FLOATS].copy_from_slice(&self.drums.take());
+        let [kick_hit, snare_hit, hat_hit] = self.drums.take();
 
-        // Pack spectrum (128 floats).
-        self.frame[HEADER_FLOATS..HEADER_FLOATS + SPECTRUM_BINS]
-            .copy_from_slice(&self.smoothed_bins);
-
-        // Pack time-domain waveform (128 floats from the center 1024-sample window,
-        // phase-aligned with the IFFT band waveforms and Fourier partials).
-        let wave_offset = HEADER_FLOATS + SPECTRUM_BINS;
-        let bands_offset = wave_offset + WAVEFORM_SAMPLES;
-        let partials_offset = bands_offset + DECON_BANDS * WAVEFORM_SAMPLES;
-        if playing {
-            self.frame[wave_offset..bands_offset].copy_from_slice(&self.composite_wave);
-            for (b, band) in self.band_waves.iter().enumerate() {
-                let start = bands_offset + b * WAVEFORM_SAMPLES;
-                self.frame[start..start + WAVEFORM_SAMPLES].copy_from_slice(band);
-            }
-            for (p, partial) in self.partials.iter().enumerate() {
-                let start = partials_offset + p * PARTIAL_FLOATS;
-                self.frame[start..start + PARTIAL_FLOATS].copy_from_slice(partial);
-            }
+        let (waveform, band_waves, partials) = if playing {
+            (
+                self.composite_wave.map(finite_f32),
+                self.band_waves.map(|band| band.map(finite_f32)),
+                self.partials.map(|partial| partial.map(finite_f32)),
+            )
         } else {
-            self.frame[wave_offset..FRAME_FLOATS].fill(0.0);
-        }
+            (
+                [0.0; WAVEFORM_SAMPLES],
+                [[0.0; WAVEFORM_SAMPLES]; DECON_BANDS],
+                [[0.0; 3]; PARTIALS],
+            )
+        };
 
-        let mut bytes = Vec::with_capacity(FRAME_BYTES);
-        for &val in &self.frame {
-            bytes.extend_from_slice(&val.to_le_bytes());
+        VisualizerFrame {
+            playing,
+            position: finite_f32(position_sec as f32),
+            duration: finite_f32(duration_sec as f32),
+            sub_bass: finite_f32(self.smoothed_bands[0]),
+            bass: finite_f32(self.smoothed_bands[1]),
+            mids: finite_f32(self.smoothed_bands[2]),
+            highs: finite_f32(self.smoothed_bands[3]),
+            kick_hit: finite_f32(kick_hit),
+            snare_hit: finite_f32(snare_hit),
+            hat_hit: finite_f32(hat_hit),
+            momentary_lufs: finite_f32(momentary_lufs),
+            short_term_lufs: finite_f32(short_term_lufs),
+            rms: [
+                finite_f32(self.smoothed_rms[0]),
+                finite_f32(self.smoothed_rms[1]),
+            ],
+            peak: [
+                finite_f32(self.smoothed_peak[0]),
+                finite_f32(self.smoothed_peak[1]),
+            ],
+            correlation: finite_f32(self.smoothed_corr),
+            onset_flux: finite_f32(self.smoothed_flux),
+            centroid: finite_f32(self.smoothed_centroid),
+            kick: finite_f32(kick),
+            hi_hat: finite_f32(hi_hat),
+            ended,
+            bass_partial: [partials[0][0], partials[0][1]],
+            partials,
+            spectrum: self.smoothed_bins.map(finite_f32),
+            waveform,
+            band_waves,
         }
-        bytes
     }
 
     fn analyze_ring(&mut self) {
@@ -630,6 +618,10 @@ impl VisualizerDsp {
     }
 }
 
+fn finite_f32(v: f32) -> f32 {
+    if v.is_finite() { v } else { 0.0 }
+}
+
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn loudness_meter(sample_rate: f32) -> Option<ebur128::EbuR128> {
     ebur128::EbuR128::new(
@@ -732,38 +724,25 @@ mod tests {
             samples.push(s);
         }
         dsp.push_interleaved_stereo(&samples);
-        let bytes = dsp.compute_frame(true, 1.0, 180.0, false);
-        assert_eq!(bytes.len(), FRAME_BYTES);
+        let frame = dsp.compute_frame(true, 1.0, 180.0, false);
 
-        let floats: Vec<f32> = bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|&c| f32::from_le_bytes(c))
-            .collect();
-        assert!((floats[0] - FRAME_VERSION).abs() < 1e-6);
-        assert!((floats[1] - 1.0).abs() < 1e-6); // playing
-        assert!(floats[4] > 0.25, "rms_left should be strong: {}", floats[4]);
+        assert!(frame.playing);
         assert!(
-            floats[9] > floats[12],
+            frame.rms[0] > 0.25,
+            "rms_left should be strong: {}",
+            frame.rms[0]
+        );
+        assert!(
+            frame.sub_bass > frame.highs,
             "sub_bass ({}) should exceed highs ({})",
-            floats[9],
-            floats[12]
+            frame.sub_bass,
+            frame.highs
         );
         assert!(
-            floats[8] > 0.9,
+            frame.correlation > 0.9,
             "mono sine should have ~1.0 correlation: {}",
-            floats[8]
+            frame.correlation
         );
-    }
-
-    fn frame_floats(bytes: &[u8]) -> Vec<f32> {
-        bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|&c| f32::from_le_bytes(c))
-            .collect()
     }
 
     fn sine(sr: u32, seconds: f32, amplitude: f32) -> Vec<f32> {
@@ -792,13 +771,13 @@ mod tests {
                 .collect::<Vec<f32>>()
         };
         dsp.push_interleaved_stereo(&block(0, 0.0));
-        let kick = frame_floats(&dsp.compute_frame(true, 0.1, 10.0, false));
-        assert!(kick[18] > 0.15 && kick[19] < 0.02);
+        let kick = dsp.compute_frame(true, 0.1, 10.0, false);
+        assert!(kick.kick > 0.15 && kick.hi_hat < 0.02);
         dsp.push_interleaved_stereo(&block(4800, 0.4));
-        let hat = frame_floats(&dsp.compute_frame(true, 0.2, 10.0, false));
-        assert!(hat[19] > 0.15 && hat[18] < 0.03);
-        let repoll = frame_floats(&dsp.compute_frame(true, 0.2, 10.0, false));
-        assert_eq!(&repoll[18..20], &[0.0, 0.0]);
+        let hat = dsp.compute_frame(true, 0.2, 10.0, false);
+        assert!(hat.hi_hat > 0.15 && hat.kick < 0.03);
+        let repoll = dsp.compute_frame(true, 0.2, 10.0, false);
+        assert_eq!([repoll.kick, repoll.hi_hat], [0.0, 0.0]);
     }
 
     #[test]
@@ -818,8 +797,8 @@ mod tests {
                 samples.extend([s, s]);
             }
             dsp.push_interleaved_stereo(&samples);
-            let floats = frame_floats(&dsp.compute_frame(true, 1.0, 10.0, false));
-            [floats[20], floats[21], floats[22]]
+            let frame = dsp.compute_frame(true, 1.0, 10.0, false);
+            [frame.kick_hit, frame.snare_hit, frame.hat_hit]
         };
         // One bar teaches each voice its peak; the second bar is checked.
         for _ in 0..2 {
@@ -844,35 +823,44 @@ mod tests {
         // of a sine).
         let amplitude = 10_f32.powf(-20.0 / 20.0);
         dsp.push_interleaved_stereo(&sine(sr, 3.5, amplitude));
-        let floats = frame_floats(&dsp.compute_frame(true, 3.5, 180.0, false));
-        assert!((floats[16] + 20.0).abs() < 0.5, "momentary: {}", floats[16]);
+        let frame = dsp.compute_frame(true, 3.5, 180.0, false);
         assert!(
-            (floats[17] + 20.0).abs() < 0.5,
+            (frame.momentary_lufs + 20.0).abs() < 0.5,
+            "momentary: {}",
+            frame.momentary_lufs
+        );
+        assert!(
+            (frame.short_term_lufs + 20.0).abs() < 0.5,
             "short-term: {}",
-            floats[17]
+            frame.short_term_lufs
         );
 
         let quieter = 10_f32.powf(-32.0 / 20.0);
         dsp.push_interleaved_stereo(&sine(sr, 0.5, quieter));
-        let floats = frame_floats(&dsp.compute_frame(true, 4.0, 180.0, false));
-        assert!((floats[16] + 32.0).abs() < 0.5, "momentary: {}", floats[16]);
+        let frame = dsp.compute_frame(true, 4.0, 180.0, false);
+        assert!(
+            (frame.momentary_lufs + 32.0).abs() < 0.5,
+            "momentary: {}",
+            frame.momentary_lufs
+        );
     }
 
     #[test]
     fn floors_loudness_for_silence_pauses_and_resets() {
         let sr = 44_100_u32;
         let mut dsp = VisualizerDsp::new(sr);
-        let floats = frame_floats(&dsp.compute_frame(true, 0.0, 180.0, false));
-        assert!((floats[16] - SILENT_LUFS).abs() < 1e-6);
+        let frame = dsp.compute_frame(true, 0.0, 180.0, false);
+        assert!((frame.momentary_lufs - SILENT_LUFS).abs() < 1e-6);
 
         dsp.push_interleaved_stereo(&sine(sr, 1.0, 0.3));
-        let paused = frame_floats(&dsp.compute_frame(false, 1.0, 180.0, false));
-        assert!((paused[16] - SILENT_LUFS).abs() < 1e-6);
+        let paused = dsp.compute_frame(false, 1.0, 180.0, false);
+        assert!((paused.momentary_lufs - SILENT_LUFS).abs() < 1e-6);
 
         dsp.reset();
-        let reset = frame_floats(&dsp.compute_frame(true, 1.0, 180.0, false));
-        assert!((reset[16] - SILENT_LUFS).abs() < 1e-6);
-        assert!(reset.iter().all(|v| v.is_finite()));
+        let reset = dsp.compute_frame(true, 1.0, 180.0, false);
+        assert!((reset.momentary_lufs - SILENT_LUFS).abs() < 1e-6);
+        assert!(reset.short_term_lufs.is_finite());
+        assert!(reset.spectrum.iter().all(|v| v.is_finite()));
     }
 
     #[test]
@@ -890,16 +878,14 @@ mod tests {
             samples.push(s);
         }
         dsp.push_interleaved_stereo(&samples);
-        let floats = frame_floats(&dsp.compute_frame(true, 0.5, 180.0, false));
-        let wave_offset = HEADER_FLOATS + SPECTRUM_BINS;
-        let bands_offset = wave_offset + WAVEFORM_SAMPLES;
+        let frame = dsp.compute_frame(true, 0.5, 180.0, false);
 
         let mut band_energy = [0.0_f32; DECON_BANDS];
         for i in 0..WAVEFORM_SAMPLES {
-            let composite = floats[wave_offset + i];
+            let composite = frame.waveform[i];
             let mut sum = 0.0_f32;
             for b in 0..DECON_BANDS {
-                let v = floats[bands_offset + b * WAVEFORM_SAMPLES + i];
+                let v = frame.band_waves[b][i];
                 sum += v;
                 band_energy[b] += v * v;
             }
@@ -930,13 +916,11 @@ mod tests {
             samples.push(s);
         }
         dsp.push_interleaved_stereo(&samples);
-        let floats = frame_floats(&dsp.compute_frame(true, 0.5, 180.0, false));
-        let wave_offset = HEADER_FLOATS + SPECTRUM_BINS;
-        let partials_offset = wave_offset + WAVEFORM_SAMPLES + DECON_BANDS * WAVEFORM_SAMPLES;
+        let frame = dsp.compute_frame(true, 0.5, 180.0, false);
 
         let read_partial = |p: usize| {
-            let o = partials_offset + p * PARTIAL_FLOATS;
-            (floats[o], floats[o + 1], floats[o + 2])
+            let [c, a, ph] = frame.partials[p];
+            (c, a, ph)
         };
         let (c0, a0, _) = read_partial(0);
         let (c2, a2, _) = read_partial(2);
@@ -965,18 +949,63 @@ mod tests {
         // Verify phase alignment: summing the 3 extracted partials reproduces the composite wave.
         let active = [read_partial(0), read_partial(2), read_partial(3)];
         let mut max_err = 0.0_f32;
-        for i in 0..WAVEFORM_SAMPLES {
+        for (i, &sample) in frame.waveform.iter().enumerate() {
             let u = (i as f32) / (WAVEFORM_SAMPLES as f32);
             let recon: f32 = active
                 .iter()
                 .map(|&(cycles, amp, phase)| amp * (phase + 2.0 * PI * cycles * u).cos())
                 .sum();
-            let err = (recon - floats[wave_offset + i]).abs();
+            let err = (recon - sample).abs();
             max_err = max_err.max(err);
         }
         assert!(
             max_err < 0.06,
             "reconstructed sum drifted from composite: {max_err}"
         );
+    }
+
+    #[test]
+    fn sanitizes_non_finite_samples_across_every_frame_field() {
+        let mut dsp = VisualizerDsp::new(48_000);
+        let mut bad = vec![0.0_f32; FFT_SIZE * 2];
+        for (i, sample) in bad.iter_mut().enumerate() {
+            *sample = match i % 5 {
+                0 => f32::NAN,
+                1 => f32::INFINITY,
+                2 => f32::NEG_INFINITY,
+                _ => 0.25,
+            };
+        }
+        dsp.push_interleaved_stereo(&bad);
+        let frame = dsp.compute_frame(true, f64::NAN, f64::INFINITY, false);
+        let scalars = [
+            frame.position,
+            frame.duration,
+            frame.sub_bass,
+            frame.bass,
+            frame.mids,
+            frame.highs,
+            frame.kick_hit,
+            frame.snare_hit,
+            frame.hat_hit,
+            frame.momentary_lufs,
+            frame.short_term_lufs,
+            frame.rms[0],
+            frame.rms[1],
+            frame.peak[0],
+            frame.peak[1],
+            frame.correlation,
+            frame.onset_flux,
+            frame.centroid,
+            frame.kick,
+            frame.hi_hat,
+            frame.bass_partial[0],
+            frame.bass_partial[1],
+        ];
+        assert!(scalars.iter().all(|v| v.is_finite()), "{scalars:?}");
+        assert!(frame.spectrum.iter().all(|v| v.is_finite()));
+        assert!(frame.waveform.iter().all(|v| v.is_finite()));
+        assert!(frame.band_waves.iter().flatten().all(|v| v.is_finite()));
+        assert!(frame.partials.iter().flatten().all(|v| v.is_finite()));
     }
 }

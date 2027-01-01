@@ -1,9 +1,9 @@
 use clap::Subcommand;
+use overtone_companion::edits;
 use overtone_core::CoreError;
 use overtone_core::library::Library;
-use overtone_core::model::TrackId;
 
-use super::{find_vibe, parse_vibe, resolve_track};
+use super::{find_vibe, parse_vibe, resolve_tracks};
 use crate::output::{Output, table};
 
 #[derive(Debug, Subcommand)]
@@ -60,28 +60,40 @@ pub fn run(library: &mut Library, command: &VibeCommand, out: &Output) -> Result
             });
         }
         VibeCommand::Create { vibe } => {
-            let created = library.create_vibe(&parse_vibe(vibe)?)?;
+            let path = parse_vibe(vibe)?;
+            let created = library.transaction(|library| edits::create_vibe(library, &path))?;
             out.emit(&created, || println!("Vibe {}", created.path));
         }
         VibeCommand::Rename { vibe, new_name } => {
-            let existing = find_vibe(library, &parse_vibe(vibe)?)?;
-            let renamed = library.rename_vibe(existing.id, &parse_vibe(new_name)?)?;
+            let old_path = parse_vibe(vibe)?;
+            let new_path = parse_vibe(new_name)?;
+            let (existing, renamed) = library.transaction(|library| {
+                let existing = find_vibe(library, &old_path)?;
+                let renamed = edits::rename_vibe(library, existing.id, &new_path)?;
+                Ok::<_, CoreError>((existing, renamed))
+            })?;
             out.emit(&renamed, || {
                 println!("Renamed {} to {}", existing.path, renamed.path);
             });
         }
         VibeCommand::Delete { vibe } => {
-            let existing = find_vibe(library, &parse_vibe(vibe)?)?;
-            library.delete_vibe(existing.id)?;
+            let path = parse_vibe(vibe)?;
+            let existing = library.transaction(|library| {
+                let existing = find_vibe(library, &path)?;
+                edits::delete_vibe(library, existing.id)?;
+                Ok::<_, CoreError>(existing)
+            })?;
             out.emit(&existing, || {
                 println!("Deleted {} (tracks are untouched)", existing.path);
             });
         }
         VibeCommand::Add { vibe, tracks } => {
-            let target = library.create_vibe(&parse_vibe(vibe)?)?;
-            let ids = resolve_all(library, tracks)?;
-            library.assign_vibe(&ids, target.id)?;
-            let updated = library.vibe(target.id)?;
+            let path = parse_vibe(vibe)?;
+            let (ids, updated) = library.transaction(|library| {
+                let ids = resolve_tracks(library, tracks)?;
+                let updated = edits::assign_vibe_at_path(library, &ids, &path)?;
+                Ok::<_, CoreError>((ids, updated))
+            })?;
             out.emit(&updated, || {
                 println!(
                     "Added {} track(s) to {} ({} total)",
@@ -92,10 +104,14 @@ pub fn run(library: &mut Library, command: &VibeCommand, out: &Output) -> Result
             });
         }
         VibeCommand::Rm { vibe, tracks } => {
-            let target = find_vibe(library, &parse_vibe(vibe)?)?;
-            let ids = resolve_all(library, tracks)?;
-            library.unassign_vibe(&ids, target.id)?;
-            let updated = library.vibe(target.id)?;
+            let path = parse_vibe(vibe)?;
+            let (ids, updated) = library.transaction(|library| {
+                let target = find_vibe(library, &path)?;
+                let ids = resolve_tracks(library, tracks)?;
+                edits::unassign_vibe(library, &ids, target.id)?;
+                let updated = library.vibe(target.id)?;
+                Ok::<_, CoreError>((ids, updated))
+            })?;
             out.emit(&updated, || {
                 println!(
                     "Removed {} track(s) from {} ({} left)",
@@ -107,11 +123,4 @@ pub fn run(library: &mut Library, command: &VibeCommand, out: &Output) -> Result
         }
     }
     Ok(())
-}
-
-fn resolve_all(library: &Library, selectors: &[String]) -> Result<Vec<TrackId>, CoreError> {
-    selectors
-        .iter()
-        .map(|s| resolve_track(library, s).map(|t| t.id))
-        .collect()
 }

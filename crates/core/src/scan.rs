@@ -25,14 +25,15 @@ use overtone_audio::AudioError;
 use overtone_audio::hash::hash_payload;
 use overtone_audio::tags::{FileMetadata, read_metadata};
 use overtone_library::{Library, LibraryRoot, ScannedTrack, StoredFileState, UpsertOutcome};
-use overtone_model::{AudioFormat, TrackId};
+use overtone_model::{AudioFormat, TrackId, unix_millis};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::CoreError;
-pub(crate) use walk::FoundFile;
-pub(crate) use walk::unix_millis;
+#[cfg(feature = "desktop-workflows")]
+pub(crate) use walk::is_skipped;
+pub(crate) use walk::{FoundFile, has_audio_extension};
 use walk::{RootWalk, is_at_or_under};
 
 /// Files read and hashed between database saves. Large enough that the
@@ -277,6 +278,7 @@ pub fn scan_roots_with(
     Ok(report)
 }
 
+#[cfg(feature = "desktop-workflows")]
 #[derive(Clone)]
 pub(crate) struct CollectionFiles {
     pub root: String,
@@ -285,6 +287,7 @@ pub(crate) struct CollectionFiles {
     pub failures: Vec<ScanFailure>,
 }
 
+#[cfg(feature = "desktop-workflows")]
 pub(crate) fn walk_collection(
     path: &Path,
     excluded: &[String],
@@ -314,16 +317,11 @@ pub(crate) fn walk_collection(
     })
 }
 
-fn audio_path(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(overtone_model::is_audio_extension)
-}
-
+#[cfg(feature = "desktop-workflows")]
 pub(crate) fn inspect_audio_file(path: &Path) -> Result<FoundFile, ScanFailure> {
     let canonical =
         std::fs::canonicalize(path).map_err(|err| ScanFailure::new(path, &err.to_string()))?;
-    if !audio_path(&canonical) {
+    if !has_audio_extension(&canonical) {
         return Err(ScanFailure::new(path, "unsupported audio file type"));
     }
     inspect_canonical_audio(&canonical)
@@ -340,7 +338,7 @@ fn inspect_canonical_audio(path: &Path) -> Result<FoundFile, ScanFailure> {
     Ok(FoundFile {
         path: text.to_owned(),
         file_size: meta.len(),
-        modified_at: meta.modified().ok().map_or(0, unix_millis),
+        modified_at: crate::modified_millis(&meta),
     })
 }
 
@@ -394,7 +392,7 @@ pub fn import_paths(library: &mut Library, paths: &[PathBuf]) -> Result<ScanRepo
                 }
             }
         } else if canonical.is_file() {
-            if !audio_path(&canonical) {
+            if !has_audio_extension(&canonical) {
                 continue;
             }
             match inspect_canonical_audio(&canonical) {

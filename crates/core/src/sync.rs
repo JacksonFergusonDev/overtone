@@ -11,37 +11,76 @@ use std::path::{Path, PathBuf};
 use overtone_fs::journal::{FileRole, NewContent, WriteFile, WriteSet};
 use overtone_fs::{Digest, FsError, ProtectedRoots};
 use overtone_library::Library;
-use overtone_model::{DjApp, Track, VibePath};
+use overtone_model::{DjApp, Track};
 use overtone_sync_rekordbox::{self as rekordbox, PlaylistNode, RekordboxXml, XmlTrack};
 use overtone_sync_serato as serato;
+pub use overtone_sync_serato::{FileAction, SeratoSyncPlan, SeratoTags, SmartCrateSummary};
 use serde::Serialize;
 use ts_rs::TS;
 
 use crate::CoreError;
 use crate::dj_write::{ClosedCheck, SyncFolders, WriteKind, Writer, ensure_app_closed};
+use crate::vibe_tree::{VibeTree, VibeTreeNode};
 
 /// Name of the top-level crate or playlist folder Overtone manages.
 pub const ROOT_FOLDER: &str = serato::DEFAULT_ROOT_CRATE;
 
+/// Which DJ applications are currently running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+pub struct DjAppsRunning {
+    pub serato: bool,
+    pub rekordbox: bool,
+    pub rekordbox_agent: bool,
+    pub traktor: bool,
+}
+
+/// Checks which DJ applications are currently running.
+#[must_use]
+pub fn dj_apps_running() -> DjAppsRunning {
+    let rb = rekordbox::running_state();
+    DjAppsRunning {
+        serato: serato::serato_running(),
+        rekordbox: rb.app,
+        rekordbox_agent: rb.agent,
+        traktor: overtone_sync_traktor::traktor_running(),
+    }
+}
+
+/// Reads Serato smart crates from `explicit` (or `~/Music/_Serato_` when
+/// `None`). Returns the resolved `_Serato_` directory and its smart crates.
+pub fn read_serato_smart_crates(
+    explicit: Option<&Path>,
+) -> Result<(PathBuf, Vec<SmartCrateSummary>), CoreError> {
+    let dir = match explicit {
+        Some(dir) => dir.to_path_buf(),
+        None => overtone_fs::paths::home_dir()
+            .ok_or(CoreError::NoDataDir)?
+            .join("Music")
+            .join(serato::SERATO_DIR_NAME),
+    };
+    let smart_crates = serato::read_smart_crates(&dir)?;
+    Ok((dir, smart_crates))
+}
+
+/// Reads Serato cue, loop, and beatgrid tags embedded in an audio file.
+pub fn read_serato_tags(path: &Path) -> Result<SeratoTags, CoreError> {
+    Ok(serato::read_serato_tags(path)?)
+}
+
 /// One desired crate per vibe, with the vibe's present (not missing) tracks
 /// in library path order.
 pub fn desired_crates(library: &Library) -> Result<Vec<serato::DesiredCrate>, CoreError> {
-    let tracks = library.tracks()?;
-    let mut by_vibe: BTreeMap<i64, Vec<PathBuf>> = BTreeMap::new();
-    for track in tracks.iter().filter(|t| t.missing_since.is_none()) {
-        for vibe in &track.vibes {
-            by_vibe
-                .entry(vibe.0)
-                .or_default()
-                .push(PathBuf::from(&track.path));
-        }
-    }
-    Ok(library
-        .vibes()?
-        .into_iter()
-        .map(|vibe| serato::DesiredCrate {
-            segments: vibe.path.segments().to_vec(),
-            tracks: by_vibe.remove(&vibe.id.0).unwrap_or_default(),
+    let tree = VibeTree::from_library(library)?;
+    Ok(tree
+        .flat_vibes()
+        .iter()
+        .map(|entry| serato::DesiredCrate {
+            segments: entry.path.segments().to_vec(),
+            tracks: entry
+                .tracks
+                .iter()
+                .filter_map(|id| tree.track(*id).map(|track| PathBuf::from(&track.path)))
+                .collect(),
         })
         .collect())
 }
@@ -248,68 +287,16 @@ pub(crate) fn serato_changed(err: CoreError) -> CoreError {
     }
 }
 
-/// What makes two spellings of a vibe's name the same vibe.
-fn slug(name: &str) -> String {
-    VibePath::parse(name).map_or_else(|_| name.to_string(), |path| path.slug())
-}
-
-/// One vibe in the tree under construction.
-struct VibeNode {
-    name: String,
-    slug: String,
-    /// Tracks assigned directly to this vibe.
-    track_ids: Vec<u32>,
-    children: Vec<VibeNode>,
-}
-
-impl VibeNode {
-    fn new(name: &str) -> Self {
-        Self {
-            name: name.to_string(),
-            slug: slug(name),
-            track_ids: Vec::new(),
-            children: Vec::new(),
-        }
-    }
-
-    /// The node at `segments` below this one, created as needed. A name
-    /// matches in any spelling, since older libraries hold children whose
-    /// path spells the parent differently.
-    fn descend(&mut self, segments: &[String]) -> &mut VibeNode {
-        let Some((first, rest)) = segments.split_first() else {
-            return self;
-        };
-        let wanted = slug(first);
-        let existing = self.children.iter().position(|c| c.slug == wanted);
-        let index = existing.unwrap_or(self.children.len());
-        if existing.is_none() {
-            self.children.push(VibeNode::new(first));
-        }
-        self.children[index].descend(rest)
-    }
-
-    /// A vibe with child vibes becomes a folder holding a playlist of its
-    /// own direct tracks (only if it has any) followed by its children, so
-    /// those tracks stay reachable. A vibe without children is a playlist.
-    fn into_playlist_node(self) -> PlaylistNode {
-        if self.children.is_empty() {
-            return PlaylistNode::Playlist {
-                name: self.name,
-                track_ids: self.track_ids,
-            };
-        }
-        let mut children = Vec::with_capacity(self.children.len() + 1);
-        if !self.track_ids.is_empty() {
-            children.push(PlaylistNode::Playlist {
-                name: self.name.clone(),
-                track_ids: self.track_ids,
-            });
-        }
-        children.extend(self.children.into_iter().map(Self::into_playlist_node));
-        PlaylistNode::Folder {
-            name: self.name,
-            children,
-        }
+fn to_rekordbox_node(node: VibeTreeNode<u32>) -> PlaylistNode {
+    match node {
+        VibeTreeNode::Folder { name, children } => PlaylistNode::Folder {
+            name,
+            children: children.into_iter().map(to_rekordbox_node).collect(),
+        },
+        VibeTreeNode::Playlist { name, tracks } => PlaylistNode::Playlist {
+            name,
+            track_ids: tracks,
+        },
     }
 }
 
@@ -359,38 +346,20 @@ fn xml_track(track: &Track, id: u32) -> XmlTrack {
 /// playlist of the same name holding its direct tracks (left out when it has
 /// none), followed by its child vibes.
 pub fn rekordbox_document(library: &Library) -> Result<RekordboxXml, CoreError> {
-    let mut root = VibeNode::new(ROOT_FOLDER);
-    let mut segments_by_vibe = BTreeMap::new();
-    for vibe in library.vibes()? {
-        root.descend(vibe.path.segments());
-        segments_by_vibe.insert(vibe.id.0, vibe.path.segments().to_vec());
-    }
-
-    let mut tracks = Vec::new();
-    for track in library
-        .tracks()?
+    let tree = VibeTree::from_library(library)?;
+    let tracks = tree
+        .tracks_in_vibes()
         .iter()
-        .filter(|t| t.missing_since.is_none())
-    {
-        let Ok(id) = u32::try_from(track.id.0) else {
-            continue;
-        };
-        let mut in_vibe = false;
-        for vibe in &track.vibes {
-            if let Some(segments) = segments_by_vibe.get(&vibe.0) {
-                root.descend(segments).track_ids.push(id);
-                in_vibe = true;
-            }
-        }
-        if in_vibe {
-            tracks.push(xml_track(track, id));
-        }
-    }
-
-    let children = root
-        .children
+        .filter_map(|track| Some(xml_track(track, u32::try_from(track.id.0).ok()?)))
+        .collect();
+    let children = tree
+        .project_playlists(|_, ids| {
+            ids.iter()
+                .filter_map(|id| u32::try_from(id.0).ok())
+                .collect()
+        })
         .into_iter()
-        .map(VibeNode::into_playlist_node)
+        .map(to_rekordbox_node)
         .collect();
     Ok(RekordboxXml {
         product_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -616,13 +585,13 @@ pub(crate) fn backed_up_file(folder: &Path, path: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use overtone_library::{ScannedTrack, SyncStatus};
-    use overtone_model::{AudioFormat, AudioProperties, TrackTags};
+    use overtone_model::{AudioFormat, AudioProperties, ErrorCode, TrackTags};
     use tempfile::TempDir;
 
     use super::*;
 
     fn rekordbox_library(dir: &TempDir) -> Library {
-        let mut library = Library::open_in_memory().expect("open");
+        let library = Library::open_in_memory().expect("open");
         let music = dir.path().join("music");
         let mut ids = Vec::new();
         for (name, title) in [
@@ -747,7 +716,7 @@ mod tests {
     #[test]
     fn plans_and_applies_vibes_into_a_serato_folder() {
         let dir = TempDir::new().expect("tempdir");
-        let mut library = Library::open_in_memory().expect("open");
+        let library = Library::open_in_memory().expect("open");
         let music = dir.path().join("music");
         let (a, _) = library
             .upsert_scanned(&ScannedTrack {
@@ -799,21 +768,9 @@ mod tests {
         assert_eq!(crate_file.track_paths().expect("paths").len(), 1);
     }
 
-    #[test]
-    fn a_parent_spelled_differently_is_one_folder() {
-        // As stored before new vibes took their parents' spelling.
-        let mut root = VibeNode::new(ROOT_FOLDER);
-        for path in ["deep-cuts", "Deep Cuts/Late"] {
-            root.descend(path.parse::<VibePath>().expect("path").segments());
-        }
-        let names: Vec<_> = root.children.iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["deep-cuts"]);
-        assert_eq!(root.children[0].children[0].name, "Late");
-    }
-
     /// A library with one track, at `path`, in `Dubs`.
     fn library_with_track_at(path: &str) -> (Library, overtone_model::TrackId) {
-        let mut library = Library::open_in_memory().expect("open");
+        let library = Library::open_in_memory().expect("open");
         let (id, _) = library
             .upsert_scanned(&ScannedTrack {
                 path: path.to_string(),
@@ -922,7 +879,7 @@ mod tests {
             &|_| Ok(()),
         )
         .expect_err("the first is protected");
-        assert_eq!(err.code(), "protected_path");
+        assert_eq!(err.code(), ErrorCode::ProtectedPath);
         assert!(folders[1].join("Subcrates/Overtone%%Dubs.crate").exists());
 
         let checks = std::cell::Cell::new(0);
@@ -940,7 +897,7 @@ mod tests {
             },
         )
         .expect_err("Serato started");
-        assert_eq!(err.code(), "dj_app_running");
+        assert_eq!(err.code(), ErrorCode::DjAppRunning);
         assert!(!folders[0].exists());
     }
 }

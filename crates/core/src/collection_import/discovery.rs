@@ -175,13 +175,7 @@ fn music(root: &Path, results: &mut Vec<CollectionCandidate>) {
                 } else {
                     limited = true;
                 }
-            } else if kind.is_file()
-                && entry
-                    .path()
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(overtone_model::is_audio_extension)
-            {
+            } else if kind.is_file() && crate::scan::has_audio_extension(&entry.path()) {
                 audio_files += 1;
                 if audio_files == 1000 {
                     limited = true;

@@ -7,7 +7,7 @@ use overtone_core::model::{
     AudioFormat, ImportCheck, ImportIssue, KeyBpmSource, QualityVerdict, ReviewStatus, Track, Vibe,
     VibeId,
 };
-use overtone_sync_serato::SeratoTags;
+use overtone_core::sync::{self, SeratoTags};
 use serde::Serialize;
 
 use super::{find_vibe, parse_vibe, resolve_track};
@@ -27,6 +27,10 @@ pub struct LsArgs {
     /// Only tracks whose integrity check (`audit --integrity`) found errors.
     #[arg(long)]
     damaged: bool,
+    /// Only files declaring more than 16 bits whose audio is zero-padded
+    /// (either the whole file or whole passages).
+    #[arg(long)]
+    padded: bool,
     /// Only tracks whose import check found something DJ apps are likely
     /// to refuse (wrong extension, truncation, broken tags).
     #[arg(long)]
@@ -93,6 +97,7 @@ pub fn ls(library: &Library, args: &LsArgs, out: &Output) -> Result<(), CoreErro
         .filter(|t| args.missing || t.missing_since.is_none())
         .filter(|t| !args.needs_review || needs_review(t))
         .filter(|t| !args.damaged || damaged.contains(&t.id))
+        .filter(|t| !args.padded || is_padded(t))
         .filter(|t| import_filter.as_ref().is_none_or(|ids| ids.contains(&t.id)))
         .filter(|t| vibe_filter.as_ref().is_none_or(|v| t.vibes.contains(&v.id)))
         .collect();
@@ -175,7 +180,7 @@ fn serato_tags(track: &Track) -> Option<SeratoTags> {
     if track.missing_since.is_some() {
         return None;
     }
-    overtone_sync_serato::read_serato_tags(std::path::Path::new(&track.path))
+    sync::read_serato_tags(std::path::Path::new(&track.path))
         .ok()
         .filter(SeratoTags::has_serato_data)
 }
@@ -347,6 +352,10 @@ fn needs_review(track: &Track) -> bool {
         .quality
         .as_ref()
         .is_some_and(|q| q.verdict.needs_review() && q.review == ReviewStatus::Unreviewed)
+}
+
+fn is_padded(track: &Track) -> bool {
+    track.quality.as_ref().is_some_and(|q| q.bit_depth_padded)
 }
 
 fn quality_label(track: &Track) -> String {

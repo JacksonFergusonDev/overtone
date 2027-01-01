@@ -1,3 +1,5 @@
+use overtone_model::{HostId, RemoteTrackId, Secret};
+
 use super::*;
 use tempfile::TempDir;
 
@@ -237,7 +239,7 @@ fn failed_recovery_rolls_back_earlier_changes_and_their_events() {
 
 #[test]
 fn cascade_history_keeps_the_original_vibe_and_track_labels() {
-    let (_dir, mut library) = fixture();
+    let (_dir, library) = fixture();
     let vibe = library.create_vibe(&"Warmup".parse().unwrap()).unwrap();
     library.assign_vibe(&[TrackId(1)], vibe.id).unwrap();
     library.delete_vibe(vibe.id).unwrap();
@@ -266,10 +268,17 @@ fn linked_catalog_changes_are_unavailable_but_local_track_edits_can_be_recovered
     let (_dir, library) = fixture();
     let vibe = library.create_vibe(&"Shared".parse().unwrap()).unwrap();
     library
-        .upsert_companion_host("host", "Server", "http://host", "fixture")
+        .companion_client()
+        .upsert_companion_host(
+            &HostId::new("host"),
+            "Server",
+            "http://host",
+            &Secret::new("fixture"),
+        )
         .unwrap();
     library
-        .upsert_companion_track(TrackId(1), "host", 4, None)
+        .companion_client()
+        .upsert_companion_track(TrackId(1), &HostId::new("host"), RemoteTrackId(4), None)
         .unwrap();
     library
         .conn

@@ -1,13 +1,18 @@
 import type {
   Conversion,
+  ConvertProgress,
   ConvertReport,
+  ErrorCode,
+  ExportProgress,
   ExportReport,
   ExportSettings,
   FieldSource,
   FieldValue,
   ImportCheck,
   IntegrityCheck,
+  IntegrityProgress,
   IntegrityRunReport,
+  LookupProgress,
   LookupReport,
   LookupSettings,
   LoudnessReport,
@@ -21,6 +26,7 @@ import type {
   Provider,
   RepairReport,
   TagWritePlan,
+  TagWriteProgress,
   Track,
   TrackDetails,
   TrackId,
@@ -29,6 +35,7 @@ import type {
   UsbReport,
   UsbSelection,
 } from "../api";
+import type { Backend } from "../lib/backend";
 import type { Vibe } from "../lib/types";
 
 /**
@@ -56,8 +63,6 @@ export const METADATA_FIELDS: MetadataField[] = [
   "disc_number",
   "store_genre",
 ];
-
-const PERSONAL: MetadataField[] = ["comment", "grouping"];
 
 /** Fields the real backend can write into files. */
 const WRITABLE: MetadataField[] = [
@@ -120,15 +125,48 @@ export interface MockJobs {
 export interface MockContext {
   tracks: () => Track[];
   vibes: () => Vibe[];
-  find: (id: unknown) => Track;
-  fail: (code: string, message: string) => never;
+  find: (id: TrackId) => Track;
+  fail: (code: ErrorCode, message: string) => never;
   sleep: (ms: number) => Promise<void>;
-  send: (channel: unknown, message: unknown) => void;
   jobs: MockJobs;
   now: () => number;
 }
 
-type Args = Record<string, unknown>;
+export type MetadataMockCommands = Pick<
+  Backend,
+  | "trackDetails"
+  | "importProblemTracks"
+  | "syncPreflight"
+  | "showInfoFrameCaution"
+  | "setShowInfoFrameCaution"
+  | "planRepair"
+  | "damagedTracks"
+  | "planTagWrites"
+  | "setTrackField"
+  | "resetTrackField"
+  | "listSuggestions"
+  | "acceptSuggestion"
+  | "rejectSuggestion"
+  | "lookupSettings"
+  | "setLookupSettings"
+  | "planConversion"
+  | "discardConversion"
+  | "writeTags"
+  | "restoreOriginalTags"
+  | "lookupTracks"
+  | "checkIntegrity"
+  | "usbProfiles"
+  | "saveUsbProfile"
+  | "deleteUsbProfile"
+  | "previewUsbExport"
+  | "runUsbExport"
+  | "playerProfiles"
+  | "planPlayerExport"
+  | "exportForPlayers"
+  | "exportTracks"
+  | "repairTracks"
+  | "convertTracks"
+>;
 
 /** A copy of the Rust profiles for the browser mock (see `players.rs`). */
 const PLAYER_PROFILES: PlayerProfile[] = (
@@ -243,7 +281,8 @@ function fileValue(track: Track, field: MetadataField): string | null {
   }
 }
 
-export function createMetadataMock(ctx: MockContext) {
+export function createMetadataMock(ctx: MockContext): MetadataMockCommands {
+  const clone = <T>(value: T): T => structuredClone(value);
   const usbProfiles = new Map<string, UsbProfile>();
   const usbCopies = new Map<string, string>();
   const previewUsb = (
@@ -639,10 +678,21 @@ export function createMetadataMock(ctx: MockContext) {
     return report;
   };
 
-  const sync: Record<string, (args: Args) => unknown> = {
-    track_details: (args): TrackDetails => {
-      const track = ctx.find(args.trackId);
-      return {
+  const job = async <T>(work: () => Promise<T>): Promise<T> => {
+    if (ctx.jobs.running())
+      ctx.fail("busy", "another background job is running");
+    ctx.jobs.start();
+    try {
+      return clone(await work());
+    } finally {
+      ctx.jobs.stop();
+    }
+  };
+
+  return {
+    trackDetails: async (trackId): Promise<TrackDetails> => {
+      const track = ctx.find(trackId);
+      return clone({
         track_id: track.id,
         fields: METADATA_FIELDS.map((f) => fieldValue(track, f)),
         suggestions: pending(track.id),
@@ -652,43 +702,46 @@ export function createMetadataMock(ctx: MockContext) {
         conversion: conversions.get(track.id) ?? null,
         unwritten: tagPlan(track)?.changes.map((c) => c.field) ?? [],
         restorable: originals.has(track.id),
-      };
+      });
     },
-    import_problem_tracks: () =>
-      ctx
-        .tracks()
-        .filter((t) =>
-          importCheck(t).findings.some((f) => PROBLEMS.has(f.issue)),
-        )
-        .map((t) => t.id),
-    sync_preflight: () =>
-      ctx
-        .tracks()
-        .filter((t) => t.vibes.length > 0)
-        .map(importCheck)
-        .filter((c) => c.findings.length > 0),
-    show_info_frame_caution: () => showInfoFrame,
-    set_show_info_frame_caution: (args) => {
-      showInfoFrame = Boolean(args.show);
+    importProblemTracks: async () =>
+      clone(
+        ctx
+          .tracks()
+          .filter((t) =>
+            importCheck(t).findings.some((f) => PROBLEMS.has(f.issue)),
+          )
+          .map((t) => t.id),
+      ),
+    syncPreflight: async () =>
+      clone(
+        ctx
+          .tracks()
+          .filter((t) => t.vibes.length > 0)
+          .map(importCheck)
+          .filter((c) => c.findings.length > 0),
+      ),
+    showInfoFrameCaution: async () => showInfoFrame,
+    setShowInfoFrameCaution: async (show) => {
+      showInfoFrame = Boolean(show);
       return showInfoFrame;
     },
-    plan_repair: (args) =>
-      planRepair((args.trackIds as TrackId[] | null) ?? null),
-    damaged_tracks: () =>
-      [...integrity.values()]
-        .filter((check) => !check.clean && !check.edge_only)
-        .map((check) => check.track_id),
-    plan_tag_writes: (args) =>
-      tagPlans((args.trackIds as TrackId[] | null) ?? null),
-    set_track_field: (args) => {
-      const track = ctx.find(args.trackId);
-      const field = args.field as MetadataField;
+    planRepair: async (trackIds) => clone(planRepair(trackIds)),
+    damagedTracks: async () =>
+      clone(
+        [...integrity.values()]
+          .filter((check) => !check.clean && !check.edge_only)
+          .map((check) => check.track_id),
+      ),
+    planTagWrites: async (trackIds) => clone(tagPlans(trackIds)),
+    setTrackField: async (trackId, field, value) => {
+      const track = ctx.find(trackId);
       if (field === "comment")
         ctx.fail(
           "field_not_allowed",
           "comment changes only through vibe mirroring",
         );
-      const raw = typeof args.value === "string" ? args.value.trim() : "";
+      const raw = typeof value === "string" ? value.trim() : "";
       const map = overrides.get(track.id) ?? new Map<MetadataField, Override>();
       map.set(field, {
         value: raw === "" ? null : raw,
@@ -697,18 +750,18 @@ export function createMetadataMock(ctx: MockContext) {
         set_at: ctx.now(),
       });
       overrides.set(track.id, map);
-      return fieldValue(track, field);
+      return clone(fieldValue(track, field));
     },
-    reset_track_field: (args) => {
-      const track = ctx.find(args.trackId);
-      overrides.get(track.id)?.delete(args.field as MetadataField);
-      return fieldValue(track, args.field as MetadataField);
+    resetTrackField: async (trackId, field) => {
+      const track = ctx.find(trackId);
+      overrides.get(track.id)?.delete(field);
+      return clone(fieldValue(track, field));
     },
-    list_suggestions: () => pending(-1),
-    accept_suggestion: (args) => {
+    listSuggestions: async () => clone(pending(-1)),
+    acceptSuggestion: async (suggestionId, replace) => {
       const s =
-        suggestions.find((x) => x.id === args.suggestionId) ??
-        ctx.fail("not_found", `no suggestion ${String(args.suggestionId)}`);
+        suggestions.find((x) => x.id === suggestionId) ??
+        ctx.fail("not_found", `no suggestion ${String(suggestionId)}`);
       if (s.status !== "pending")
         ctx.fail(
           "already_decided",
@@ -716,7 +769,7 @@ export function createMetadataMock(ctx: MockContext) {
         );
       const track = ctx.find(s.track_id);
       const current = fieldValue(track, s.field);
-      if (current.value && current.value !== s.value && args.replace !== true)
+      if (current.value && current.value !== s.value && !replace)
         ctx.fail(
           "would_replace",
           `accepting would replace the current ${s.field} "${current.value}"; choose to replace it explicitly`,
@@ -738,46 +791,31 @@ export function createMetadataMock(ctx: MockContext) {
           other.status = "rejected";
       }
       s.status = "accepted";
-      return fieldValue(track, s.field);
+      return clone(fieldValue(track, s.field));
     },
-    reject_suggestion: (args) => {
+    rejectSuggestion: async (suggestionId) => {
       const s =
-        suggestions.find((x) => x.id === args.suggestionId) ??
-        ctx.fail("not_found", `no suggestion ${String(args.suggestionId)}`);
+        suggestions.find((x) => x.id === suggestionId) ??
+        ctx.fail("not_found", `no suggestion ${String(suggestionId)}`);
       s.status = "rejected";
       return null;
     },
-    lookup_settings: lookupSettings,
-    set_lookup_settings: (args) => {
-      if (typeof args.acoustidKey === "string")
-        settings.acoustid = args.acoustidKey.trim() !== "";
-      if (typeof args.discogsToken === "string")
-        settings.discogs = args.discogsToken.trim() !== "";
-      if (typeof args.contact === "string")
-        settings.contact =
-          args.contact.trim() === "" ? null : args.contact.trim();
-      return lookupSettings();
+    lookupSettings: async () => clone(lookupSettings()),
+    setLookupSettings: async (acoustidKey, discogsToken, contact) => {
+      if (typeof acoustidKey === "string")
+        settings.acoustid = acoustidKey.trim() !== "";
+      if (typeof discogsToken === "string")
+        settings.discogs = discogsToken.trim() !== "";
+      if (typeof contact === "string")
+        settings.contact = contact.trim() === "" ? null : contact.trim();
+      return clone(lookupSettings());
     },
-    plan_conversion: (args) =>
-      planConversion((args.trackIds as TrackId[] | null) ?? null),
-    discard_conversion: (args) => conversions.delete(ctx.find(args.trackId).id),
-  };
-
-  const job = async <T>(work: () => Promise<T>): Promise<T> => {
-    if (ctx.jobs.running())
-      ctx.fail("busy", "another background job is running");
-    ctx.jobs.start();
-    try {
-      return await work();
-    } finally {
-      ctx.jobs.stop();
-    }
-  };
-
-  const async: Record<string, (args: Args) => Promise<unknown>> = {
-    write_tags: (args) =>
+    planConversion: async (trackIds) => clone(planConversion(trackIds)),
+    discardConversion: async (trackId) =>
+      conversions.delete(ctx.find(trackId).id),
+    writeTags: (trackIds, onProgress?: (progress: TagWriteProgress) => void) =>
       job(async (): Promise<MirrorReport> => {
-        const plans = tagPlans((args.trackIds as TrackId[] | null) ?? null);
+        const plans = tagPlans(trackIds);
         const report: MirrorReport = { written: [], unchanged: [], failed: [] };
         for (const [index, plan] of plans.entries()) {
           if (ctx.jobs.cancelled()) break;
@@ -791,7 +829,7 @@ export function createMetadataMock(ctx: MockContext) {
           }
           originals.set(track.id, saved);
           report.written.push(track.id);
-          ctx.send(args.onProgress, {
+          onProgress?.({
             done: index + 1,
             total: plans.length,
             track_id: track.id,
@@ -799,11 +837,9 @@ export function createMetadataMock(ctx: MockContext) {
         }
         return report;
       }),
-    restore_original_tags: (args) =>
+    restoreOriginalTags: (trackIds) =>
       job(async (): Promise<MirrorReport> => {
-        const ids = (args.trackIds as TrackId[] | null) ?? [
-          ...originals.keys(),
-        ];
+        const ids = trackIds ?? [...originals.keys()];
         const report: MirrorReport = { written: [], unchanged: [], failed: [] };
         for (const id of ids) {
           const saved = originals.get(id);
@@ -818,10 +854,10 @@ export function createMetadataMock(ctx: MockContext) {
         }
         return report;
       }),
-    lookup_tracks: (args) =>
+    lookupTracks: (trackIds, onProgress?: (progress: LookupProgress) => void) =>
       job(async (): Promise<LookupReport> => {
         const ids =
-          (args.trackIds as TrackId[] | null) ??
+          trackIds ??
           ctx
             .tracks()
             .filter((t) => !looked.has(t.id))
@@ -850,7 +886,7 @@ export function createMetadataMock(ctx: MockContext) {
               suggest(track, "release_date", "2021-06-04", "musicbrainz") +
               suggest(track, "label", "Critical Music", "musicbrainz");
           }
-          ctx.send(args.onProgress, {
+          onProgress?.({
             done: report.looked_up,
             total: ids.length,
             track_id: id,
@@ -859,10 +895,13 @@ export function createMetadataMock(ctx: MockContext) {
         }
         return report;
       }),
-    check_integrity: (args) =>
+    checkIntegrity: (
+      trackIds,
+      onProgress?: (progress: IntegrityProgress) => void,
+    ) =>
       job(async (): Promise<IntegrityRunReport> => {
         const ids =
-          (args.trackIds as TrackId[] | null) ??
+          trackIds ??
           ctx
             .tracks()
             .filter((t) => t.missing_since === null && !integrity.has(t.id))
@@ -898,7 +937,7 @@ export function createMetadataMock(ctx: MockContext) {
           report.checked += 1;
           if (damaged) report.damaged.push(id);
           if (edge) report.edge_only += 1;
-          ctx.send(args.onProgress, {
+          onProgress?.({
             done: report.checked,
             total: ids.length,
             track_id: id,
@@ -908,22 +947,25 @@ export function createMetadataMock(ctx: MockContext) {
         report.skipped = ids.length - report.checked;
         return report;
       }),
-    usb_profiles: async () => [...usbProfiles.values()],
-    save_usb_profile: async (args) => {
-      const profile = args.profile as UsbProfile;
-      usbProfiles.set(profile.name.toLowerCase(), profile);
-      return profile;
+    usbProfiles: async () => clone([...usbProfiles.values()]),
+    saveUsbProfile: async (profile) => {
+      usbProfiles.set(profile.name.toLowerCase(), clone(profile));
+      return clone(profile);
     },
-    delete_usb_profile: async (args) => {
-      usbProfiles.delete(String(args.name).toLowerCase());
+    deleteUsbProfile: async (name) => {
+      usbProfiles.delete(name.toLowerCase());
     },
-    preview_usb_export: async (args) =>
-      previewUsb(args.profile as UsbProfile, args.selection as UsbSelection),
-    run_usb_export: (args) =>
+    previewUsbExport: async (profile, selection) =>
+      clone(previewUsb(profile, selection)),
+    runUsbExport: (
+      profile,
+      selection,
+      token,
+      onProgress?: (progress: ExportProgress) => void,
+    ) =>
       job(async (): Promise<UsbReport> => {
-        const profile = args.profile as UsbProfile;
-        const plan = previewUsb(profile, args.selection as UsbSelection);
-        if (plan.token !== args.token)
+        const plan = previewUsb(profile, selection);
+        if (plan.token !== token)
           ctx.fail("export_refused", "The export changed since the preview.");
         const changes = plan.entries.filter(
           (entry) => entry.action === "add" || entry.action === "update",
@@ -944,7 +986,7 @@ export function createMetadataMock(ctx: MockContext) {
           const path = `${profile.folder}/${entry.path}`;
           usbCopies.set(path, ctx.find(entry.track_id).tags.title ?? "");
           tracks.exported.push({ track_id: entry.track_id, path });
-          ctx.send(args.onProgress, {
+          onProgress?.({
             done: tracks.exported.length,
             total: changes.length,
             track_id: entry.track_id,
@@ -976,19 +1018,26 @@ export function createMetadataMock(ctx: MockContext) {
           device_library_error: null,
         };
       }),
-    player_profiles: async () => PLAYER_PROFILES,
-    plan_player_export: async (args) =>
-      mockPlayerPlan(
-        (args.trackIds as TrackId[]).map((id) => ctx.find(id)),
-        args.players as Player[],
-        String(args.folder),
+    playerProfiles: async () => clone(PLAYER_PROFILES),
+    planPlayerExport: async (trackIds, folder, players) =>
+      clone(
+        mockPlayerPlan(
+          trackIds.map((id) => ctx.find(id)),
+          players,
+          folder,
+        ),
       ),
-    export_for_players: (args) =>
+    exportForPlayers: (
+      trackIds,
+      folder,
+      players,
+      onProgress?: (progress: ExportProgress) => void,
+    ) =>
       job(async (): Promise<ExportReport> => {
         const plan = mockPlayerPlan(
-          (args.trackIds as TrackId[]).map((id) => ctx.find(id)),
-          args.players as Player[],
-          String(args.folder),
+          trackIds.map((id) => ctx.find(id)),
+          players,
+          folder,
         );
         const report: ExportReport = {
           exported: [],
@@ -1007,7 +1056,7 @@ export function createMetadataMock(ctx: MockContext) {
             track_id: t.track_id,
             path: `${plan.folder}/${out}`,
           });
-          ctx.send(args.onProgress, {
+          onProgress?.({
             done: index + 1,
             total: plan.tracks.length,
             track_id: t.track_id,
@@ -1015,10 +1064,13 @@ export function createMetadataMock(ctx: MockContext) {
         }
         return report;
       }),
-    export_tracks: (args) =>
+    exportTracks: (
+      trackIds,
+      folder,
+      settings: ExportSettings,
+      onProgress?: (progress: ExportProgress) => void,
+    ) =>
       job(async (): Promise<ExportReport> => {
-        const ids = args.trackIds as TrackId[];
-        const settings = args.settings as ExportSettings;
         const ext = {
           aac: "m4a",
           mp3: "mp3",
@@ -1032,7 +1084,7 @@ export function createMetadataMock(ctx: MockContext) {
           skipped: [],
           cancelled: false,
         };
-        for (const [index, id] of ids.entries()) {
+        for (const [index, id] of trackIds.entries()) {
           await ctx.sleep(4);
           const track = ctx.find(id);
           const name =
@@ -1042,19 +1094,19 @@ export function createMetadataMock(ctx: MockContext) {
               ?.replace(/\.[^.]+$/, "") ?? "track";
           report.exported.push({
             track_id: id,
-            path: `${String(args.folder)}/${name}.${ext}`,
+            path: `${folder}/${name}.${ext}`,
           });
-          ctx.send(args.onProgress, {
+          onProgress?.({
             done: index + 1,
-            total: ids.length,
+            total: trackIds.length,
             track_id: id,
           });
         }
         return report;
       }),
-    repair_tracks: (args) =>
+    repairTracks: (trackIds) =>
       job(async (): Promise<RepairReport> => {
-        const report = planRepair((args.trackIds as TrackId[] | null) ?? null);
+        const report = planRepair(trackIds);
         report.written = true;
         for (const plan of report.planned) {
           await ctx.sleep(6);
@@ -1074,11 +1126,12 @@ export function createMetadataMock(ctx: MockContext) {
         }
         return report;
       }),
-    convert_tracks: (args) =>
+    convertTracks: (
+      trackIds,
+      onProgress?: (progress: ConvertProgress) => void,
+    ) =>
       job(async (): Promise<ConvertReport> => {
-        const report = planConversion(
-          (args.trackIds as TrackId[] | null) ?? null,
-        );
+        const report = planConversion(trackIds);
         report.written = true;
         for (const [index, plan] of report.planned.entries()) {
           if (ctx.jobs.cancelled()) {
@@ -1098,7 +1151,7 @@ export function createMetadataMock(ctx: MockContext) {
             created_at: ctx.now(),
           });
           report.converted.push(plan.track_id);
-          ctx.send(args.onProgress, {
+          onProgress?.({
             done: index + 1,
             total: report.planned.length,
             track_id: plan.track_id,
@@ -1107,6 +1160,4 @@ export function createMetadataMock(ctx: MockContext) {
         return report;
       }),
   };
-
-  return { sync, async, personal: PERSONAL };
 }

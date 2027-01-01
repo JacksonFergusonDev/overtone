@@ -2,10 +2,11 @@
 
 use overtone_library::CompanionAudioQuality;
 use overtone_model::{
-    AudioProperties, GridReview, KeyBpmReading, LoudnessReport, MetadataField, MusicSummary,
-    QualityReport, ReviewStatus, TrackTags, UnixMillis,
+    AudioProperties, CompanionOpKind, DeviceId, GridReview, HostId, KeyBpmReading, LoudnessReport,
+    MetadataField, MusicSummary, OpId, QualityReport, RemoteTrackId, RemoteVibeId, ReviewStatus,
+    Secret, TrackTags, UnixMillis,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use ts_rs::TS;
 
 /// Companion HTTP protocol version.
@@ -16,7 +17,7 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// there. The ID is random and says nothing about the host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IdentityResponse {
-    pub host_id: String,
+    pub host_id: HostId,
 }
 
 /// Response from `GET /v1/health`.
@@ -24,7 +25,7 @@ pub struct IdentityResponse {
 #[ts(export)]
 pub struct HealthResponse {
     pub protocol_version: u32,
-    pub host_id: String,
+    pub host_id: HostId,
     pub host_name: String,
     pub server_rev: u64,
     pub track_count: u64,
@@ -37,7 +38,7 @@ pub struct HealthResponse {
 #[ts(export)]
 pub struct PairingPayload {
     pub protocol_version: u32,
-    pub host_id: String,
+    pub host_id: HostId,
     pub host_name: String,
     /// Reachable `http://<ip>:<port>` URLs (LAN IPv4 and Tailscale if present).
     pub urls: Vec<String>,
@@ -62,7 +63,7 @@ impl PairingPayload {
     pub fn to_link(&self) -> String {
         let mut link = format!(
             "{PAIRING_LINK_PREFIX}host={}&code={}",
-            encode_query_value(&self.host_id),
+            encode_query_value(self.host_id.as_str()),
             encode_query_value(&self.code)
         );
         for url in &self.urls {
@@ -95,27 +96,45 @@ pub struct PairRequest {
     /// The desktop the phone means to pair with, when it knows. Any other
     /// desktop refuses without using up its code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub host_id: Option<String>,
+    pub host_id: Option<HostId>,
     /// The phone's token from an earlier pairing with this desktop, which the
     /// new one replaces.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub previous_token: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "send_optional_token"
+    )]
+    pub previous_token: Option<Secret>,
 }
 
 /// Response body from `POST /v1/pair`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairResponse {
-    pub host_id: String,
+    pub host_id: HostId,
     pub host_name: String,
-    pub device_id: String,
-    pub token: String,
+    pub device_id: DeviceId,
+    #[serde(serialize_with = "send_token")]
+    pub token: Secret,
+}
+
+/// Pairing is the one exchange that puts a token in a JSON body.
+fn send_token<S: Serializer>(token: &Secret, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(token.expose())
+}
+
+#[allow(clippy::ref_option)] // The signature serde calls.
+fn send_optional_token<S: Serializer>(
+    token: &Option<Secret>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    token.as_ref().map(Secret::expose).serialize(serializer)
 }
 
 /// A Vibe exported in the catalog snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogVibe {
     /// The desktop's ID for the Vibe, which stays the same when it is renamed.
-    pub remote_vibe_id: i64,
+    pub remote_vibe_id: RemoteVibeId,
     pub path: String,
     pub slug: String,
     pub created_at: UnixMillis,
@@ -131,7 +150,7 @@ pub struct CatalogFieldOverride {
 /// A desktop track exported in the catalog snapshot.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CatalogTrack {
-    pub remote_track_id: i64,
+    pub remote_track_id: RemoteTrackId,
     pub file_name: String,
     pub file_size: u64,
     pub modified_at: UnixMillis,
@@ -183,7 +202,7 @@ pub const CATALOG_FORMATS: &str = "opus,vorbis";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CatalogResponse {
     pub protocol_version: u32,
-    pub host_id: String,
+    pub host_id: HostId,
     pub server_rev: u64,
     /// Names this database's history of revisions. Revision numbers only
     /// compare within one epoch, so a client that sees a new one takes a full
@@ -210,36 +229,36 @@ pub enum CompanionOp {
         old_slug: String,
         new_path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        vibe_id: Option<i64>,
+        vibe_id: Option<RemoteVibeId>,
     },
     VibeDelete {
         slug: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        vibe_id: Option<i64>,
+        vibe_id: Option<RemoteVibeId>,
     },
     VibeAssign {
-        remote_track_id: i64,
+        remote_track_id: RemoteTrackId,
         vibe_slug: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        vibe_id: Option<i64>,
+        vibe_id: Option<RemoteVibeId>,
     },
     VibeUnassign {
-        remote_track_id: i64,
+        remote_track_id: RemoteTrackId,
         vibe_slug: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        vibe_id: Option<i64>,
+        vibe_id: Option<RemoteVibeId>,
     },
     SetReview {
-        remote_track_id: i64,
+        remote_track_id: RemoteTrackId,
         review: ReviewStatus,
     },
     SetFieldOverride {
-        remote_track_id: i64,
+        remote_track_id: RemoteTrackId,
         field: MetadataField,
         value: Option<String>,
     },
     ClearFieldOverride {
-        remote_track_id: i64,
+        remote_track_id: RemoteTrackId,
         field: MetadataField,
     },
 }
@@ -248,7 +267,7 @@ impl CompanionOp {
     /// This op with the host's ID for the Vibe it names. Ops that name no Vibe
     /// are returned as they are.
     #[must_use]
-    pub fn with_vibe_id(mut self, id: Option<i64>) -> Self {
+    pub fn with_vibe_id(mut self, id: Option<RemoteVibeId>) -> Self {
         match &mut self {
             Self::VibeRename { vibe_id, .. }
             | Self::VibeDelete { vibe_id, .. }
@@ -259,16 +278,40 @@ impl CompanionOp {
         self
     }
 
-    pub const fn kind_str(&self) -> &'static str {
+    #[must_use]
+    pub const fn kind(&self) -> CompanionOpKind {
         match self {
-            Self::VibeCreate { .. } => "vibe_create",
-            Self::VibeRename { .. } => "vibe_rename",
-            Self::VibeDelete { .. } => "vibe_delete",
-            Self::VibeAssign { .. } => "vibe_assign",
-            Self::VibeUnassign { .. } => "vibe_unassign",
-            Self::SetReview { .. } => "set_review",
-            Self::SetFieldOverride { .. } => "set_field_override",
-            Self::ClearFieldOverride { .. } => "clear_field_override",
+            Self::VibeCreate { .. } => CompanionOpKind::VibeCreate,
+            Self::VibeRename { .. } => CompanionOpKind::VibeRename,
+            Self::VibeDelete { .. } => CompanionOpKind::VibeDelete,
+            Self::VibeAssign { .. } => CompanionOpKind::VibeAssign,
+            Self::VibeUnassign { .. } => CompanionOpKind::VibeUnassign,
+            Self::SetReview { .. } => CompanionOpKind::SetReview,
+            Self::SetFieldOverride { .. } => CompanionOpKind::SetFieldOverride,
+            Self::ClearFieldOverride { .. } => CompanionOpKind::ClearFieldOverride,
+        }
+    }
+
+    /// The host's track ID this op targets, if it is track-scoped.
+    #[must_use]
+    pub const fn remote_track_id(&self) -> Option<RemoteTrackId> {
+        match self {
+            Self::VibeCreate { .. } | Self::VibeRename { .. } | Self::VibeDelete { .. } => None,
+            Self::VibeAssign {
+                remote_track_id, ..
+            }
+            | Self::VibeUnassign {
+                remote_track_id, ..
+            }
+            | Self::SetReview {
+                remote_track_id, ..
+            }
+            | Self::SetFieldOverride {
+                remote_track_id, ..
+            }
+            | Self::ClearFieldOverride {
+                remote_track_id, ..
+            } => Some(*remote_track_id),
         }
     }
 }
@@ -276,7 +319,7 @@ impl CompanionOp {
 /// Envelope around a [`CompanionOp`] with its idempotency ID and client timestamp.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompanionOpEnvelope {
-    pub op_id: String,
+    pub op_id: OpId,
     pub created_at: UnixMillis,
     pub op: CompanionOp,
 }
@@ -305,14 +348,14 @@ pub struct OpsBatchRequest {
 /// longer exists there, or the desktop has a newer edit), so the mobile client can still clear it from its outbox.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkippedOp {
-    pub op_id: String,
+    pub op_id: OpId,
     pub reason: String,
 }
 
 /// Response body from `POST /v1/ops`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpsBatchResponse {
-    pub applied: Vec<String>,
+    pub applied: Vec<OpId>,
     pub skipped: Vec<SkippedOp>,
     pub server_rev: u64,
 }
@@ -339,12 +382,35 @@ mod tests {
     fn payload(urls: &[&str]) -> PairingPayload {
         PairingPayload {
             protocol_version: PROTOCOL_VERSION,
-            host_id: "3f9c2a1e-7b44-4d0e-9a51-0c2e6d7a8b19".to_owned(),
+            host_id: HostId::new("3f9c2a1e-7b44-4d0e-9a51-0c2e6d7a8b19"),
             host_name: "Pi".to_owned(),
             urls: urls.iter().map(ToString::to_string).collect(),
             code: "654321".to_owned(),
             expires_at: 0,
         }
+    }
+
+    /// The name stored in the queue is the one the edit is sent with.
+    #[test]
+    fn an_edits_kind_matches_its_json() {
+        let track = r#""remote_track_id":1"#;
+        let ops = [
+            r#"{"kind":"vibe_create","path":"a"}"#.to_owned(),
+            r#"{"kind":"vibe_rename","old_slug":"a","new_path":"b"}"#.to_owned(),
+            r#"{"kind":"vibe_delete","slug":"a"}"#.to_owned(),
+            format!(r#"{{"kind":"vibe_assign",{track},"vibe_slug":"a"}}"#),
+            format!(r#"{{"kind":"vibe_unassign",{track},"vibe_slug":"a"}}"#),
+            format!(r#"{{"kind":"set_review",{track},"review":"verified_ok"}}"#),
+            format!(r#"{{"kind":"set_field_override",{track},"field":"title","value":null}}"#),
+            format!(r#"{{"kind":"clear_field_override",{track},"field":"title"}}"#),
+        ];
+        let kinds = ops.each_ref().map(|json| {
+            let op: CompanionOp = serde_json::from_str(json).expect("op");
+            let sent = serde_json::to_value(&op).expect("json");
+            assert_eq!(sent["kind"], op.kind().as_str());
+            op.kind()
+        });
+        assert_eq!(kinds, CompanionOpKind::ALL);
     }
 
     #[test]
@@ -357,5 +423,125 @@ mod tests {
     fn odd_characters_in_a_link_are_percent_encoded() {
         let link = payload(&["http://a b&c:1"]).to_link();
         assert!(link.ends_with("&url=a%20b%26c:1"), "{link}");
+    }
+
+    /// Parses `json` as `T`, checks that it is `value`, and checks that it is
+    /// written back byte for byte.
+    fn assert_wire<T>(json: &str, value: &T)
+    where
+        T: Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+    {
+        assert_eq!(&serde_json::from_str::<T>(json).expect("parse"), value);
+        assert_eq!(serde_json::to_string(value).expect("json"), json);
+    }
+
+    #[test]
+    fn debug_output_hides_tokens() {
+        let response = PairResponse {
+            host_id: HostId::new("mac"),
+            host_name: "Mac".to_owned(),
+            device_id: DeviceId::new("d-1"),
+            token: Secret::new("new-hunter2"),
+        };
+        let request = PairRequest {
+            code: "654321".to_owned(),
+            device_name: "Phone".to_owned(),
+            host_id: None,
+            previous_token: Some(Secret::new("old-hunter2")),
+        };
+        let debug = format!("{response:?} {request:?}");
+        assert!(!debug.contains("hunter2"), "{debug}");
+    }
+
+    /// Phones and hosts on older versions read and write exactly this text.
+    #[test]
+    fn ids_are_plain_numbers_and_strings_on_the_wire() {
+        assert_wire(
+            r#"{"code":"654321","device_name":"Phone","host_id":"mac"}"#,
+            &PairRequest {
+                code: "654321".to_owned(),
+                device_name: "Phone".to_owned(),
+                host_id: Some(HostId::new("mac")),
+                previous_token: None,
+            },
+        );
+        assert_wire(
+            r#"{"code":"654321","device_name":"Phone","previous_token":"old"}"#,
+            &PairRequest {
+                code: "654321".to_owned(),
+                device_name: "Phone".to_owned(),
+                host_id: None,
+                previous_token: Some(Secret::new("old")),
+            },
+        );
+        assert_wire(
+            r#"{"host_id":"mac","host_name":"Mac","device_id":"d-1","token":"t"}"#,
+            &PairResponse {
+                host_id: HostId::new("mac"),
+                host_name: "Mac".to_owned(),
+                device_id: DeviceId::new("d-1"),
+                token: Secret::new("t"),
+            },
+        );
+        assert_wire(
+            r#"{"remote_vibe_id":7,"path":"Dubs","slug":"dubs","created_at":1}"#,
+            &CatalogVibe {
+                remote_vibe_id: RemoteVibeId(7),
+                path: "Dubs".to_owned(),
+                slug: "dubs".to_owned(),
+                created_at: 1,
+            },
+        );
+        assert_wire(
+            r#"{"sent_at":9,"ops":[{"op_id":"op-1","created_at":8,"op":{"kind":"vibe_assign","remote_track_id":42,"vibe_slug":"dubs","vibe_id":7}},{"op_id":"op-2","created_at":8,"op":{"kind":"vibe_delete","slug":"dubs"}}]}"#,
+            &OpsBatchRequest {
+                sent_at: 9,
+                ops: vec![
+                    CompanionOpEnvelope {
+                        op_id: OpId::new("op-1"),
+                        created_at: 8,
+                        op: CompanionOp::VibeAssign {
+                            remote_track_id: RemoteTrackId(42),
+                            vibe_slug: "dubs".to_owned(),
+                            vibe_id: Some(RemoteVibeId(7)),
+                        },
+                    },
+                    CompanionOpEnvelope {
+                        op_id: OpId::new("op-2"),
+                        created_at: 8,
+                        op: CompanionOp::VibeDelete {
+                            slug: "dubs".to_owned(),
+                            vibe_id: None,
+                        },
+                    },
+                ],
+                catalog_epoch: None,
+                last_rev: None,
+            },
+        );
+        // An ID is never checked, so an odd one from another version gets through.
+        assert_wire(
+            r#"{"applied":["op-1",""],"skipped":[{"op_id":"op 2/é","reason":"gone"}],"server_rev":3}"#,
+            &OpsBatchResponse {
+                applied: vec![OpId::new("op-1"), OpId::new("")],
+                skipped: vec![SkippedOp {
+                    op_id: OpId::new("op 2/é"),
+                    reason: "gone".to_owned(),
+                }],
+                server_rev: 3,
+            },
+        );
+    }
+
+    /// The host's catalog names tracks by its own IDs, as plain numbers.
+    #[test]
+    fn a_catalog_track_keeps_its_wire_form() {
+        let json = r#"{"protocol_version":1,"host_id":"mac","server_rev":5,"catalog_epoch":"e","unchanged":false,"vibes":[],"tracks":[{"remote_track_id":42,"file_name":"a.flac","file_size":1,"modified_at":2,"audio_hash":null,"properties":PROPS,"tags":TAGS,"key_bpm":[],"grid_review":null,"vibe_slugs":["dubs"],"quality":null,"loudness":null,"field_overrides":[],"waveform_at":null,"music_map_at":null,"added_at":3,"missing_since":null}]}"#
+            .replace("PROPS", &serde_json::to_string(&AudioProperties::default()).expect("json"))
+            .replace("TAGS", &serde_json::to_string(&TrackTags::default()).expect("json"));
+        let catalog: CatalogResponse = serde_json::from_str(&json).expect("parse");
+        assert_eq!(catalog.host_id, HostId::new("mac"));
+        assert_eq!(catalog.tracks[0].remote_track_id, RemoteTrackId(42));
+        assert_eq!(serde_json::to_string(&catalog).expect("json"), json);
     }
 }

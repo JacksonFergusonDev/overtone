@@ -53,6 +53,7 @@ use ts_rs::TS;
 use crate::CoreError;
 use crate::dj_write::{ClosedCheck, SyncFolders, WriteKind, Writer, Written, ensure_app_closed};
 use crate::sync::{file_name, link_target};
+use crate::vibe_tree::VibeTree;
 
 /// Where Rekordbox 6 and 7 keep `master.db`, relative to the home folder.
 pub const MASTER_DB_RELATIVE: &str = "Library/Pioneer/rekordbox/master.db";
@@ -78,11 +79,17 @@ fn master_db_path(explicit: Option<&Path>) -> Result<PathBuf, CoreError> {
 /// One tag per vibe, named by its full path such as `Dubs/Deep`, holding
 /// the tracks assigned directly to that vibe that aren't missing.
 pub fn desired_tags(library: &Library) -> Result<Vec<DesiredTag>, CoreError> {
-    Ok(crate::sync::desired_crates(library)?
-        .into_iter()
-        .map(|desired| DesiredTag {
-            name: desired.segments.join("/"),
-            tracks: desired.tracks,
+    let tree = VibeTree::from_library(library)?;
+    Ok(tree
+        .flat_vibes()
+        .iter()
+        .map(|entry| DesiredTag {
+            name: entry.path.to_string(),
+            tracks: entry
+                .tracks
+                .iter()
+                .filter_map(|id| tree.track(*id).map(|track| PathBuf::from(&track.path)))
+                .collect(),
         })
         .collect())
 }
@@ -447,7 +454,7 @@ fn write_tags(
     let (work, copy) = live.working_copy(path)?;
 
     // 2. Plan on the copy.
-    let db = MasterDb::open(&copy)?;
+    let db = MasterDb::open_guarded(writer.roots, &copy)?;
     let plan = master_db::plan(&db, &desired)?;
     let mut report = RekordboxTagReport {
         db_path: path.to_path_buf(),
@@ -471,10 +478,10 @@ fn write_tags(
     copy_writable(&copy, &folded)?;
 
     // 4. Apply and verify.
-    let mut db = MasterDb::open(&copy)?;
+    let mut db = MasterDb::open_guarded(writer.roots, &copy)?;
     let outcome = master_db::apply(&mut db, &plan)?;
     finish_single_file(db, &copy)?;
-    let reopened = MasterDb::open(&copy)?;
+    let reopened = MasterDb::open_guarded(writer.roots, &copy)?;
     let replan = master_db::plan(&reopened, &desired)?;
     if !replan.is_empty() {
         return Err(RekordboxError::VerifyFailed(
@@ -530,6 +537,7 @@ pub(crate) fn finish_single_file(db: MasterDb, copy: &Path) -> Result<(), CoreEr
 #[cfg(test)]
 mod tests {
     use overtone_library::{ScannedTrack, SyncStatus};
+    use overtone_model::ErrorCode;
     use overtone_sync_rekordbox::master_db::fixture;
     use tempfile::TempDir;
 
@@ -560,7 +568,7 @@ mod tests {
         )
         .expect("fixture");
         std::fs::write(db.with_file_name(PLAYLISTS_XML), b"<playlists/>").expect("xml");
-        let mut library = Library::open_in_memory().expect("library");
+        let library = Library::open_in_memory().expect("library");
         let mut ids = Vec::new();
         for track in [&a, &unknown] {
             let (id, _) = library
@@ -714,14 +722,14 @@ mod tests {
                     app: true,
                     agent: false,
                 },
-                "dj_app_running",
+                ErrorCode::DjAppRunning,
             ),
             (
                 RunningState {
                     app: false,
                     agent: true,
                 },
-                "dj_app_running",
+                ErrorCode::DjAppRunning,
             ),
         ] {
             let err = apply_rekordbox_tags_with(
@@ -768,7 +776,7 @@ mod tests {
             },
         )
         .expect_err("stale");
-        assert_eq!(err.code(), "rekordbox_db_changed");
+        assert_eq!(err.code(), ErrorCode::RekordboxDbChanged);
         assert!(sidecar(&setup.db, "-wal").exists(), "live WAL untouched");
         assert!(sidecar(&setup.db, "-shm").exists());
         assert!(tag_names(&setup.db).is_empty(), "live db unchanged");
@@ -786,7 +794,7 @@ mod tests {
                 Ok(())
             })
             .expect_err("protected");
-        assert_eq!(err.code(), "protected_path");
+        assert_eq!(err.code(), ErrorCode::ProtectedPath);
         assert!(!folders.backups.exists());
     }
 

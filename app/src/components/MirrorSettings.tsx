@@ -10,7 +10,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { backend, errorMessage } from "../lib/backend";
 import { parsePairingLink } from "../lib/companion";
-import { formatBytes } from "../lib/format";
+import { formatBytes, plural } from "../lib/format";
 import { isAndroid } from "../lib/platform";
 import type {
   MirrorPreview,
@@ -26,10 +26,6 @@ import { useUi } from "../store/ui";
 import { RejectedEdits } from "./RejectedEdits";
 
 const DEVICE_NAME = "Mac mirror";
-
-function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`;
-}
 
 function missingVibeSentence(name: string): string {
   const sentence = name.charAt(0).toUpperCase() + name.slice(1);
@@ -600,14 +596,14 @@ function Mirror({
         <p role="status">
           {toDownload === 0
             ? "Nothing to download."
-            : `${plural(toDownload, "track")} to download (${formatBytes(preview.download_bytes)}).`}{" "}
+            : `${plural(toDownload, "track")} to download (${formatBytes(preview.download_bytes, Math.ceil)}).`}{" "}
           {toLink > 0 &&
             `${plural(toLink, "track")} you already have will be linked. `}
           {plan.moved.length > 0 &&
             `${plural(plan.moved.length, "track")} moved on the server will keep ${plan.moved.length === 1 ? "its" : "their"} file. `}
           {`${plan.already} already mirrored.`}
           {preview.free_bytes != null &&
-            ` ${formatBytes(preview.free_bytes)} free.`}
+            ` ${formatBytes(preview.free_bytes, Math.floor)} free.`}
           {tooBig &&
             " That does not fit with the space a pass leaves free. Choose fewer Vibes or free up space."}
         </p>

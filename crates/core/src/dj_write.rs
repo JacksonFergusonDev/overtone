@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use overtone_fs::journal::{self, JournalLock, OpenWrite, Pending, Settled, WriteSet};
 use overtone_fs::{FsError, ProtectedRoots};
 use overtone_library::{Library, SyncStatus};
-use overtone_model::{DjApp, UnixMillis};
+use overtone_model::{DjApp, ErrorCode, UnixMillis};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -335,7 +335,7 @@ impl<'a> Writer<'a> {
             Ok(settled) => settled,
             Err(err @ FsError::InUse(_)) => {
                 let err = idle.refusal(err);
-                if err.code() != "dj_app_running" {
+                if err.code() != ErrorCode::DjAppRunning {
                     return Err(err);
                 }
                 found.state = InterruptedState::WaitingForApp;

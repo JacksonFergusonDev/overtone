@@ -139,6 +139,7 @@ tokio-util = { version = "0.7", default-features = false, features = ["io"] }
 # Default features off so headless crates (the server) need no ALSA. The desktop
 # app and the visualizer enable `playback` themselves.
 overtone-audio = { path = "crates/audio", default-features = false }
+overtone-audio-format = { path = "crates/audio-format" }
 overtone-companion = { path = "crates/companion" }
 overtone-library = { path = "crates/library" }
 overtone-sync-serato = { path = "crates/sync-serato" }

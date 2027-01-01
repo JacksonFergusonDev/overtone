@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { errorMessage, imageSrc } from "../lib/backend";
+import { isFlaggedVerdict } from "../lib/filter";
 import { formatClock, formatHz, trackTitle } from "../lib/format";
 import { frequencyFraction, nyquist } from "../lib/frequency";
 import {
@@ -16,7 +17,12 @@ import {
 import type { SpectrogramImage, Track, TrackForensics } from "../lib/types";
 import { clamp } from "../lib/waveform";
 import { loadSpectrogram, spectrogramKey, useLibrary } from "../store/library";
-import { playbackClock, playTrackAt, usePlayer } from "../store/player";
+import {
+  playbackClock,
+  playingTrackId,
+  playTrackAt,
+  usePlayer,
+} from "../store/player";
 import { LevelScale, useElementSize } from "./Inspector";
 import { SpectrumProfile } from "./SpectrumProfile";
 
@@ -119,7 +125,7 @@ export function InteractiveSpectrogram({
   const [hoverY, setHoverY] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
 
-  const currentId = usePlayer((s) => s.currentId);
+  const currentId = usePlayer(playingTrackId);
   const playing = usePlayer((s) => s.playing);
   const playerPos = usePlayer((s) => s.position);
   const playerDur = usePlayer((s) => s.duration);
@@ -257,9 +263,7 @@ export function InteractiveSpectrogram({
   }, [showGuides, topHz, sampleRate, log, viewport.freqStart, freqSpan]);
 
   // Forensic frequency-band overlays.
-  const isFlagged =
-    track.quality?.verdict === "warning" ||
-    track.quality?.verdict === "suspect";
+  const isFlagged = isFlaggedVerdict(track.quality?.verdict);
   const allowMissingBand = showEvidence && (wall !== null || isFlagged);
   const expectedCutoff = allowMissingBand
     ? (forensics?.expected_cutoff_hz ?? null)

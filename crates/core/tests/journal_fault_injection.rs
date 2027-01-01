@@ -117,7 +117,7 @@ impl Harness {
         let root = dir.path().canonicalize().expect("canonical");
         let data = root.join("data");
         fs::create_dir_all(&data).expect("mkdir data");
-        let mut library = Library::open(&root.join("library.sqlite")).expect("library");
+        let library = Library::open(&root.join("library.sqlite")).expect("library");
 
         let music = Path::new("/Overtone fault test");
         let tracks = [

@@ -36,4 +36,9 @@ spectral_confidence: number | null,
 /**
  * The trained model's opinion, for lossless files it could read.
  */
-model: ModelOpinion | null, };
+model: ModelOpinion | null, 
+/**
+ * Whether a file declaring more than 16 bits holds zero-padded audio
+ * (either the whole file or whole passages).
+ */
+bit_depth_padded: boolean, };

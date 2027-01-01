@@ -4,7 +4,7 @@ import { open } from "../lib/fileDialog";
 import type { LibraryRoot } from "../lib/types";
 import { useApple } from "./apple";
 import { chooseAction } from "./confirm";
-import { runMusicMap } from "./details";
+import { runMusicMap } from "./jobRunners";
 import { runAudit, runScan, useJobs } from "./jobs";
 import { useLibrary } from "./library";
 import { notify, notifyError } from "./toasts";

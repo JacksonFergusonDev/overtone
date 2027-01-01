@@ -7,41 +7,57 @@ publish.workspace = true
 license.workspace = true
 
 [features]
-default = ["dj-sync"]
+default = ["dj-sync", "desktop-workflows"]
 dj-sync = [
+    "dep:blake3",
     "dep:jiff",
     "dep:overtone-sync-rekordbox",
     "dep:overtone-sync-serato",
     "dep:overtone-sync-traktor",
+    "dep:tempfile",
+    "dep:unicode-normalization",
+]
+desktop-workflows = [
+    "dep:blake3",
+    "dep:caseless",
+    "dep:image",
+    "dep:overtone-apple-helper",
+    "dep:overtone-metadata",
+    "dep:sevenz-rust2",
+    "dep:strsim",
+    "dep:sysinfo",
+    "dep:tempfile",
+    "dep:unicode-normalization",
+    "dep:zip",
 ]
 
 [dependencies]
-overtone-apple-helper.workspace = true
+overtone-apple-helper = { workspace = true, optional = true }
 overtone-audio.workspace = true
 overtone-ffmpeg.workspace = true
-overtone-metadata.workspace = true
+overtone-metadata = { workspace = true, optional = true }
 overtone-fs.workspace = true
 overtone-library.workspace = true
 overtone-model.workspace = true
 overtone-sync-rekordbox = { workspace = true, optional = true }
 overtone-sync-serato = { workspace = true, optional = true }
 overtone-sync-traktor = { workspace = true, optional = true }
-blake3.workspace = true
-caseless.workspace = true
-image.workspace = true
+blake3 = { workspace = true, optional = true }
+caseless = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
 jiff = { workspace = true, optional = true }
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sevenz-rust2.workspace = true
-tempfile.workspace = true
-strsim.workspace = true
+sevenz-rust2 = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+strsim = { workspace = true, optional = true }
 thiserror.workspace = true
 ts-rs.workspace = true
-unicode-normalization.workspace = true
-sysinfo = { workspace = true, features = ["disk"] }
+unicode-normalization = { workspace = true, optional = true }
+sysinfo = { workspace = true, features = ["disk"], optional = true }
 walkdir.workspace = true
-zip.workspace = true
+zip = { workspace = true, optional = true }
 
 [dev-dependencies]
 overtone-fs = { workspace = true, features = ["fault-injection"] }
@@ -49,7 +65,9 @@ overtone-sync-rekordbox = { workspace = true, features = ["fixture"] }
 overtone-sync-serato = { workspace = true, features = ["fixture"] }
 overtone-testkit.workspace = true
 proptest.workspace = true
+rusqlite.workspace = true
 sevenz-rust2 = { workspace = true, features = ["compress"] }
+tempfile.workspace = true
 
 [lints]
 workspace = true

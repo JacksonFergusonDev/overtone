@@ -1,0 +1,1 @@
+- `overtone-cli spectrogram --json` now reports the error code `io`, not `audio`, when the image can't be saved, for example because the folder is read-only.

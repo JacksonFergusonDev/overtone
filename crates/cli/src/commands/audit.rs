@@ -2,14 +2,13 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use clap::{Args, ValueEnum};
-use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
-use overtone_audio::analysis::{ANALYZER_VERSION, AnalysisOptions, SpectrogramOptions, analyze};
+use overtone_companion::edits;
 use overtone_core::CoreError;
 use overtone_core::audit::{self, AuditOptions, AuditProgress, DEFAULT_AUDIT_THREADS};
 use overtone_core::library::Library;
-use overtone_core::model::{QualityVerdict, ReviewStatus, TrackId};
+use overtone_core::model::{ReviewStatus, TrackId};
 
-use super::resolve_track;
+use super::{resolve_track, resolve_tracks};
 use crate::output::Output;
 
 #[derive(Debug, Args)]
@@ -30,35 +29,34 @@ pub struct AuditArgs {
     integrity: bool,
 }
 
+/// The tracks to work through: all but the missing ones with `--all`, those
+/// named, or else what `pending` finds.
+fn selected(
+    library: &Library,
+    args: &AuditArgs,
+    pending: impl FnOnce(&Library) -> Result<Vec<TrackId>, CoreError>,
+) -> Result<Vec<TrackId>, CoreError> {
+    if args.all {
+        let tracks = library.tracks()?;
+        Ok(tracks
+            .into_iter()
+            .filter(|t| t.missing_since.is_none())
+            .map(|t| t.id)
+            .collect())
+    } else if args.tracks.is_empty() {
+        pending(library)
+    } else {
+        resolve_tracks(library, &args.tracks)
+    }
+}
+
 pub fn audit(library: &mut Library, args: &AuditArgs, out: &Output) -> Result<(), CoreError> {
     if args.integrity {
         return integrity(library, args, out);
     }
-    let ids: Vec<TrackId> = if args.all {
-        library
-            .tracks()?
-            .into_iter()
-            .filter(|t| t.missing_since.is_none())
-            .map(|t| t.id)
-            .collect()
-    } else if args.tracks.is_empty() {
-        audit::pending_ids(library)?
-    } else {
-        args.tracks
-            .iter()
-            .map(|s| resolve_track(library, s).map(|t| t.id))
-            .collect::<Result<_, _>>()?
-    };
+    let ids = selected(library, args, audit::pending_ids)?;
 
-    let bar = if out.is_json() {
-        ProgressBar::hidden()
-    } else {
-        ProgressBar::with_draw_target(Some(ids.len() as u64), ProgressDrawTarget::stderr())
-    };
-    bar.set_style(
-        ProgressStyle::with_template("Analyzing {wide_bar} {pos}/{len} {eta}")
-            .expect("valid template"),
-    );
+    let bar = out.progress("Analyzing", Some(ids.len() as u64));
     let bar = Mutex::new(bar);
     let on_progress = |progress: AuditProgress| {
         if let Ok(bar) = bar.lock() {
@@ -93,9 +91,17 @@ pub fn audit(library: &mut Library, args: &AuditArgs, out: &Output) -> Result<()
             );
         }
         if !report.ffmpeg_available && v.unchecked > 0 {
-            println!(
-                "Install ffmpeg (`brew install ffmpeg`) to analyze files Overtone's own decoder can't read"
-            );
+            if let Err(err) = overtone_core::ffmpeg::Ffmpeg::locate() {
+                println!(
+                    "Couldn't analyze files Overtone's own decoder can't read: {err}"
+                );
+            } else {
+                println!(
+                    "Install ffmpeg {} or newer (`brew install ffmpeg`) or set {} to analyze files Overtone's own decoder can't read",
+                    overtone_core::ffmpeg::MIN_MAJOR_VERSION,
+                    overtone_core::ffmpeg::ENV_VAR,
+                );
+            }
         }
         if !report.flagged.is_empty() {
             println!(
@@ -132,8 +138,7 @@ pub fn review(library: &Library, args: &ReviewArgs, out: &Output) -> Result<(), 
         ReviewChoice::Replace => ReviewStatus::ReplaceWanted,
         ReviewChoice::Clear => ReviewStatus::Unreviewed,
     };
-    library.set_review(track.id, status)?;
-    let updated = library.track(track.id)?;
+    let updated = library.transaction(|library| edits::set_review(library, track.id, status))?;
     out.emit(&updated, || {
         println!(
             "Marked {} as {}",
@@ -166,32 +171,7 @@ pub fn spectrogram(
         .out
         .clone()
         .unwrap_or_else(|| PathBuf::from(format!("{}.png", track.id.0)));
-    let mut options = SpectrogramOptions::new(png.clone());
-    options.log_frequency = args.log;
-    let path = std::path::Path::new(&track.path);
-    let report = match track.quality {
-        Some(report)
-            if report.verdict != QualityVerdict::Unchecked
-                && report.analyzer_version == ANALYZER_VERSION =>
-        {
-            audit::render_spectrogram(path, &options)?;
-            report
-        }
-        _ => {
-            let analysis = analyze(
-                path,
-                &AnalysisOptions {
-                    spectrogram: Some(options),
-                    fallback: overtone_core::ffmpeg::Ffmpeg::locate().ok(),
-                    // Only the image and verdict are shown.
-                    skip_loudness: true,
-                    key: false,
-                    model: true,
-                },
-            )?;
-            analysis.report
-        }
-    };
+    let report = audit::render_track_spectrogram(&track, png.clone(), args.log)?;
     let payload = serde_json::json!({
         "track_id": track.id,
         "png": png,
@@ -207,30 +187,10 @@ pub fn spectrogram(
 }
 
 fn integrity(library: &mut Library, args: &AuditArgs, out: &Output) -> Result<(), CoreError> {
-    let ids: Vec<TrackId> = if args.all {
-        library
-            .tracks()?
-            .into_iter()
-            .filter(|t| t.missing_since.is_none())
-            .map(|t| t.id)
-            .collect()
-    } else if args.tracks.is_empty() {
-        library.tracks_needing_integrity_check()?
-    } else {
-        args.tracks
-            .iter()
-            .map(|s| resolve_track(library, s).map(|t| t.id))
-            .collect::<Result<_, _>>()?
-    };
-    let bar = if out.is_json() {
-        ProgressBar::hidden()
-    } else {
-        ProgressBar::with_draw_target(Some(ids.len() as u64), ProgressDrawTarget::stderr())
-    };
-    bar.set_style(
-        ProgressStyle::with_template("Checking {wide_bar} {pos}/{len} {eta}")
-            .expect("valid template"),
-    );
+    let ids = selected(library, args, |library| {
+        Ok(library.tracks_needing_integrity_check()?)
+    })?;
+    let bar = out.progress("Checking", Some(ids.len() as u64));
     let bar = Mutex::new(bar);
     let options = overtone_core::integrity::IntegrityOptions {
         threads: args.threads.max(1),

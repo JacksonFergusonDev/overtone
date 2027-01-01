@@ -7,7 +7,10 @@ export interface LiveBeatState {
 }
 
 /** Binary search for the largest index `i` with `sorted[i] <= value`, or -1. */
-function lastIndexAtOrBefore(sorted: readonly number[], value: number): number {
+export function lastIndexAtOrBefore(
+  sorted: readonly number[],
+  value: number,
+): number {
   let lo = 0;
   let hi = sorted.length - 1;
   let ans = -1;

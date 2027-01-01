@@ -13,8 +13,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use overtone_audio::tags::{
-    FieldEdit, WRITABLE_FIELDS, WriteOutcome, read_metadata, reads_as, rounded_tempo, shown_value,
-    stored_value, write_fields,
+    FieldEdit, WRITABLE_FIELDS, read_metadata, reads_as, rounded_tempo, shown_value, stored_value,
+    write_fields,
 };
 use overtone_fs::ProtectedRoots;
 use overtone_library::Library;
@@ -23,8 +23,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::CoreError;
-use crate::tag_restore::{record_after, record_before, restore_fields};
-use crate::tags::{Done, Failure, MirrorReport, core, is_as_scanned, record, refresh};
+use crate::tag_restore::{restore_tracks, write_previewed};
+use crate::tags::{Done, Failure, MirrorReport, record};
 
 /// One field a write would change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS, Deserialize)]
@@ -155,40 +155,16 @@ pub fn apply_tag_writes(
     report
 }
 
-fn stale(path: &str, what: &str) -> Failure {
-    Failure {
-        code: "stale_preview".into(),
-        message: format!("{what} in {path} changed since the preview; preview again"),
-    }
-}
-
 fn apply_one(
     library: &mut Library,
     plan: &TagWritePlan,
     roots: &ProtectedRoots,
 ) -> Result<Done, Failure> {
-    let track = library.track(plan.track_id).map_err(core)?;
-    if track.path != plan.path {
-        return Err(Failure {
-            code: "stale_preview".into(),
-            message: format!("{} moved since the preview", plan.path),
-        });
-    }
-    let path = Path::new(&track.path);
-    let tags = read_metadata(path).map_err(core)?.tags;
-    for change in &plan.changes {
-        if shown_value(path, change.field, change.field.file_value(&tags)) != change.before {
-            return Err(stale(&plan.path, change.field.as_str()));
-        }
-    }
-    // Snapshots this write adds; dropped again if nothing gets written, so
-    // only files Overtone changed are offered for restoring.
-    let values: Vec<_> = plan
+    let fields: Vec<_> = plan
         .changes
         .iter()
-        .map(|change| (change.field, change.field.file_value(&tags)))
+        .map(|change| (change.field, change.before.as_deref()))
         .collect();
-    let (before, recorded) = record_before(library, track.id, path, &values)?;
     let edits: Vec<FieldEdit> = plan
         .changes
         .iter()
@@ -197,23 +173,8 @@ fn apply_one(
             value: change.after.clone(),
         })
         .collect();
-    let as_scanned = is_as_scanned(&track);
-    let outcome = write_fields(roots, path, &edits);
-    if !matches!(outcome, Ok(WriteOutcome::Written(_))) {
-        for field in &recorded {
-            library
-                .clear_tag_snapshot(track.id, field.as_str())
-                .map_err(core)?;
-        }
-    }
-    let outcome = outcome.map_err(core)?;
-    if matches!(outcome, WriteOutcome::Written(_)) {
-        record_after(library, track.id, path, &before)?;
-    }
-    refresh(library, &track, as_scanned)?;
-    Ok(match outcome {
-        WriteOutcome::Written(_) => Done::Written,
-        WriteOutcome::Unchanged => Done::Unchanged,
+    write_previewed(library, plan.track_id, &plan.path, &fields, |path| {
+        write_fields(roots, path, &edits)
     })
 }
 
@@ -222,7 +183,7 @@ fn apply_one(
 pub fn tracks_with_original_tags(library: &Library) -> Result<Vec<TrackId>, CoreError> {
     let mut ids = Vec::new();
     for field in WRITABLE_FIELDS {
-        ids.extend(library.tracks_with_tag_snapshot(field.as_str())?);
+        ids.extend(library.tracks_with_tag_snapshot(field)?);
     }
     ids.sort_unstable();
     ids.dedup();
@@ -238,15 +199,7 @@ pub fn restore_original_tags(
     track_ids: &[TrackId],
     roots: &ProtectedRoots,
 ) -> MirrorReport {
-    let mut report = MirrorReport::default();
-    for id in track_ids {
-        let path = library
-            .track(*id)
-            .map_or_else(|_| String::new(), |t| t.path);
-        let result = restore_fields(library, *id, &WRITABLE_FIELDS, roots);
-        record(&mut report, *id, &path, result);
-    }
-    report
+    restore_tracks(library, track_ids, &WRITABLE_FIELDS, roots)
 }
 
 /// Whether `field` is one Overtone can write into files.
@@ -257,8 +210,9 @@ pub fn is_writable(field: MetadataField) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tags::modified_millis;
+    use crate::modified_millis;
     use overtone_library::{ScannedTrack, UpsertOutcome};
+    use overtone_model::ErrorCode;
     use overtone_testkit::{Fixture, Signal, TempLibrary};
 
     fn setup() -> (TempLibrary, TrackId, std::path::PathBuf) {
@@ -384,8 +338,8 @@ mod tests {
         let protected = ProtectedRoots::new([path.parent().expect("dir").to_path_buf()]);
         let report = apply_tag_writes(lib, &[stale, plan[0].clone()], &protected, None, &|_| {});
         assert_eq!(report.failed.len(), 2);
-        assert_eq!(report.failed[0].code, "stale_preview");
-        assert_eq!(report.failed[1].code, "protected_path");
+        assert_eq!(report.failed[0].code, ErrorCode::StalePreview);
+        assert_eq!(report.failed[1].code, ErrorCode::ProtectedPath);
         assert!(
             tracks_with_original_tags(lib).expect("list").is_empty(),
             "a refused write leaves nothing to restore"

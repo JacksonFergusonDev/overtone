@@ -141,10 +141,7 @@ struct PairArgs {
 }
 
 fn host_name() -> String {
-    sysinfo::System::host_name()
-        .ok()
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| "Overtone Server".to_owned())
+    overtone_companion::default_host_name("Overtone Server")
 }
 
 fn config(state: &StateArgs, music: &MusicArgs, run: Option<&RunArgs>) -> ServerConfig {
@@ -261,18 +258,9 @@ fn devices_revoke(args: &StateArgs, selector: &str) -> Result<(), ServerError> {
 fn format_utc(millis: i64) -> String {
     let secs = millis.div_euclid(1000);
     let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
-    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
     format!(
-        "{year:04}-{month:02}-{day:02} {:02}:{:02}",
+        "{} {:02}:{:02}",
+        overtone_fs::utc_date(days),
         rem / 3600,
         rem % 3600 / 60
     )
@@ -281,10 +269,9 @@ fn format_utc(millis: i64) -> String {
 async fn run(args: &RunArgs) -> Result<(), ServerError> {
     let config = config(&args.state, &args.music, Some(args));
     log::info!("overtone-server {} starting", env!("CARGO_PKG_VERSION"));
-    if overtone_core::ffmpeg::Ffmpeg::locate().is_err() {
+    if let Err(err) = overtone_core::ffmpeg::Ffmpeg::locate() {
         log::warn!(
-            "ffmpeg was not found: compact AAC streaming and the decode fallback are off. \
-             Install ffmpeg 6 or newer (apt install ffmpeg), or set OVERTONE_FFMPEG"
+            "ffmpeg is unavailable ({err}): compact AAC streaming and the decode fallback are off"
         );
     }
     let server = RunningServer::start(config).await?;

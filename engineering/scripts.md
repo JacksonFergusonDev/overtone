@@ -47,6 +47,8 @@ The export is deterministic, but the bytes depend on the torch version: every to
 
 `setup-dev.sh` gets a fresh checkout ready for development: `just setup`, or `scripts/setup-dev.sh` before `just` is installed. It is bash because it runs before uv, Rust, or a current Python exist, and it sticks to what macOS's bash 3.2 supports. It assumes macOS with Homebrew and the Command Line Tools, checks for both first, and stops with the fix if either is missing (it never installs Homebrew, which needs your password, and never uses sudo).
 
+`setup-dev.sh` and `setup-linux.sh` both source `setup-common.sh`, which holds their messages, the Rust toolchain and Git hook steps, and the summary, so neither script works when copied out of the checkout on its own.
+
 In order, it installs any missing Homebrew packages (rustup, just, pnpm, uv, prek, ffmpeg, cargo-nextest and cargo-deny for the hooks, CMake, NASM, and pkgconf for `build-ffmpeg.sh`, Spek, and Node when nothing else provides it), installs the Rust toolchain pinned in `rust-toolchain.toml`, runs `just sync`, runs `prek install`, runs the `worktree-target` hook, and runs `fetch_free_music.py` if `local/` has no audio. Each step reports success, a warning, or a failure with the command to retry, and later steps still run after a failure that doesn't block them. It exits non-zero if anything needs attention and is safe to rerun.
 
 - **Options.** `--check` reports what is missing and changes nothing. `--skip-music`, `--music-count N`, and `--skip-optional` trim it. `--android` also runs `scripts/android.sh setup` (several GB), and with `--check` it lists the Android pieces that are missing (`scripts/android.sh check`).

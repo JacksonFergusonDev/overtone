@@ -17,16 +17,14 @@
 
 use std::f32::consts::PI;
 use std::fs;
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use beat_this::{Model, RtenRuntime, Runtime, Tensor};
 use overtone_model::TimeRange;
 use realfft::RealFftPlanner;
 
-use super::decode::Decoder;
+use super::model_store;
 use super::source::Source;
 use crate::AudioError;
 use crate::resample::{StereoResampler, downmix_to_stereo};
@@ -109,7 +107,8 @@ const YAMNET_MODEL: ModelSpec = ModelSpec {
     blake3: "4be85fafeb70c4c97e9f8075f463864ea26905f95e6aa2a924a64167a17b2c55",
 };
 
-static MODEL_LOCK: Mutex<()> = Mutex::new(());
+/// Held while the activity models are checked and downloaded.
+pub(super) static ACTIVITY_MODELS: model_store::FamilyLock = model_store::FamilyLock::new();
 
 /// Verified paths to the five ONNX models used by [`analyze_activity`].
 #[derive(Debug, Clone)]
@@ -151,9 +150,7 @@ pub fn ensure_activity_models_with_progress(
     model_dir: &Path,
     on_download: &dyn Fn(usize, usize),
 ) -> Result<ActivityModelPaths, String> {
-    let _guard = MODEL_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = ACTIVITY_MODELS.lock();
     let root = std::env::var_os("OVERTONE_ACTIVITY_MODELS_DIR")
         .filter(|v| !v.is_empty())
         .map_or_else(|| model_dir.to_path_buf(), PathBuf::from);
@@ -177,7 +174,7 @@ pub fn ensure_activity_models_with_progress(
         .zip(&stems)
         .map(|(spec, path)| (spec, path, format!("{umx_base}/{}", spec.name)))
         .chain([(&YAMNET_MODEL, &yamnet, YAMNET_URL.to_owned())])
-        .filter(|(spec, path, _)| !has_hash(path, spec.blake3))
+        .filter(|(spec, path, _)| !model_store::has_hash(path, spec.blake3))
         .collect();
     let total = missing.iter().map(|(spec, _, _)| spec.bytes).sum();
     let mut downloaded = 0;
@@ -185,7 +182,7 @@ pub fn ensure_activity_models_with_progress(
         on_download(0, total);
     }
     for (spec, path, url) in missing {
-        download_verified(&url, spec.blake3, path, &|bytes| {
+        model_store::download_verified(&url, spec.blake3, path, DOWNLOAD_TIMEOUT, &|bytes| {
             on_download(downloaded + bytes, total);
         })?;
         downloaded += spec.bytes;
@@ -209,80 +206,8 @@ pub fn models_cached(model_dir: &Path) -> bool {
         .map_or_else(|| model_dir.to_path_buf(), PathBuf::from);
     UMX_MODELS
         .iter()
-        .all(|spec| has_hash(&root.join(spec.name), spec.blake3))
-        && has_hash(&root.join(YAMNET_MODEL.name), YAMNET_MODEL.blake3)
-}
-
-fn has_hash(path: &Path, expected_hex: &str) -> bool {
-    let Ok(mut file) = fs::File::open(path) else {
-        return false;
-    };
-    let mut hasher = blake3::Hasher::new();
-    let mut buf = vec![0_u8; 64 * 1024];
-    loop {
-        match file.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                hasher.update(&buf[..n]);
-            }
-            Err(_) => return false,
-        }
-    }
-    hasher.finalize().to_hex().as_str() == expected_hex
-}
-
-fn download_verified(
-    url: &str,
-    blake3_hex: &str,
-    dest: &Path,
-    on_bytes: &dyn Fn(usize),
-) -> Result<(), String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(DOWNLOAD_TIMEOUT))
-        .build()
-        .into();
-    let response = agent
-        .get(url)
-        .call()
-        .map_err(|err| format!("failed to download {url}: {err}"))?;
-    let mut reader = response.into_body().into_reader();
-    let tmp = dest.with_extension(format!("onnx.{}.part", std::process::id()));
-    let result = (|| {
-        let mut file = fs::File::create(&tmp)
-            .map_err(|err| format!("failed to create {}: {err}", tmp.display()))?;
-        let mut hasher = blake3::Hasher::new();
-        let mut chunk = vec![0_u8; 64 * 1024];
-        let mut bytes = 0;
-        let mut last_update = Instant::now();
-        loop {
-            let n = reader
-                .read(&mut chunk)
-                .map_err(|err| format!("failed to download {url}: {err}"))?;
-            if n == 0 {
-                break;
-            }
-            hasher.update(&chunk[..n]);
-            file.write_all(&chunk[..n])
-                .map_err(|err| format!("failed to write {}: {err}", tmp.display()))?;
-            bytes += n;
-            if last_update.elapsed() >= Duration::from_millis(250) {
-                on_bytes(bytes);
-                last_update = Instant::now();
-            }
-        }
-        file.sync_all()
-            .map_err(|err| format!("failed to flush {}: {err}", tmp.display()))?;
-        let actual = hasher.finalize().to_hex();
-        if actual.as_str() != blake3_hex {
-            return Err(format!("downloaded {url} doesn't match its pinned hash"));
-        }
-        fs::rename(&tmp, dest)
-            .map_err(|err| format!("failed to move {} into place: {err}", tmp.display()))
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result
+        .all(|spec| model_store::has_hash(&root.join(spec.name), spec.blake3))
+        && model_store::has_hash(&root.join(YAMNET_MODEL.name), YAMNET_MODEL.blake3)
 }
 
 /// Runs chunked `umxhq` + `yamnet.onnx` instrument activity and `ebur128`
@@ -432,18 +357,7 @@ impl DecodedActivityAudio {
 }
 
 fn decode_for_activity(path: &Path) -> Result<DecodedActivityAudio, AudioError> {
-    let mut source = match Decoder::open(path) {
-        Ok(d) => Source::Symphonia(d),
-        Err(AudioError::UnsupportedCodec { .. }) => {
-            let ffmpeg = overtone_ffmpeg::Ffmpeg::locate().map_err(|err| AudioError::Decode {
-                path: path.to_path_buf(),
-                message: err.to_string(),
-            })?;
-            Source::ffmpeg(&ffmpeg, path)?
-        }
-        Err(err) => return Err(err),
-    };
-
+    let mut source = Source::open(path)?;
     split_for_activity(&mut source)
 }
 
@@ -870,6 +784,7 @@ mod tests {
 
     #[test]
     fn splitting_by_block_matches_resampling_the_whole_track() {
+        use crate::analysis::Decoder;
         use overtone_testkit::{Fixture, Signal, write_fixture};
 
         let dir = tempfile::TempDir::new().expect("tempdir");

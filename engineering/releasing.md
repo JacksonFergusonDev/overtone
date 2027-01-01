@@ -76,5 +76,5 @@ Before cutting the first release (`v0.1.0`):
 
 ## Installing the CLI
 
-- **Homebrew:** `brew install jacksonfergusondev/tap/overtone-cli` installs the prebuilt binary archive for your Mac architecture. `brew install --HEAD` builds `main` from source via Cargo. Stable releases delegate formula rendering and updates to `ci-cd-release-infrastructure`'s `update-homebrew-binary.yml`.
+- **Homebrew:** `brew install jacksonfergusondev/tap/overtone-cli` installs the prebuilt binary archive for your Mac architecture. `brew install --HEAD` builds `main` from source via Cargo. Stable releases delegate formula rendering and updates to `ci-cd-release-infrastructure`'s `update-homebrew-binary.yml`. By decision, `Formula/overtone-cli.rb` should declare `depends_on "ffmpeg"` (needs support in `update-homebrew-binary.yml` or the tap formula).
 - **Cargo:** `cargo install --locked --git https://github.com/JacksonFergusonDev/overtone overtone-cli` builds from source.

@@ -304,6 +304,7 @@ Check at the default window size (1280x860) and the minimum (840x560). See [Usin
 - [ ] **A** With **Instrument** on, open the expanded scrubber and confirm the bar numbers on the waveform are drawn in JetBrains Mono, like the labels around them.
 - [ ] **A** In the packaged app, choose **Settings > Appearance > Instrument**: the text switches to DM Sans and JetBrains Mono (the fonts load under the app's content security policy), waveforms already on screen change color at once, and the theme is still on after you quit and reopen Overtone, with no flash of navy at launch. Check the same on an Android phone. Partial check December 26, 2026 (macOS 27.2.1 arm64, scratch dev build 9d503beb): Instrument persisted after a dev relaunch, and switching Overtone to Instrument changed the UI immediately. A navy blank window was visible briefly at dev startup before the black library-loading screen. On December 30, the cache-seeded release build switched immediately to Instrument and retained it after restart. The first paint was not observed closely enough to judge a flash. Font identity, waveform recoloring, and Android remain unverified.
 - [ ] **B** On a phone with an OLED screen, in a dark room, choose the **Instrument** theme: the page and the visualizer's backdrop are fully off, the near-black bars and panels still read as separate from the page, the faint grid is comfortable rather than glaring, and scrolling a long list shows no purple smearing you find distracting.
+- [ ] After the CSS modularization, spot-check **Overtone**, **Instrument**, and **Sleeve** across desktop and phone layouts, including **Play History** headings and labels, focus and pressed states, and the **Quick Double** Deck B waveform on light paper in **Sleeve**.
 - [ ] **A** Read every (i) explanation (the text is in `app/src/lib/explanations.ts`): each is accurate for how the feature behaves today, plain enough for a DJ who isn't technical, and short. Open a few at the default and minimum window sizes, near the window edges, and on an Android phone, where they open as a sheet and back closes them.
 - [ ] **A** Scrolling the Library table with about 20,000 tracks stays smooth, and sorting or typing in the search field doesn't stall noticeably.
 - [x] At 840x560 the table drops the Time, Key, and Format columns without overlapping text, and the inspector floats over the table instead of squeezing it. Checked December 10, 2026: no overlap, long artists end in an ellipsis, and the inspector floats over the table.
@@ -494,7 +495,7 @@ See [Apple on-device AI](decisions/apple-on-device-ai.md).
 ## Opus and bit depth checks (analyzer version 5)
 
 - [ ] **A** Rip a few tracks you own from YouTube (or any Opus source at about 160 kbps), save them as WAV or FLAC in a scratch folder, and audit them: each should be **Suspect** with a reason saying it stops at 20.0 kHz like an Opus file. Note any that Pass, with their genre, so the 15.5 dB threshold can be revisited.
-- [ ] **B** Open a Soul Mass Transit System track and Sammy Virji "Never Let You Go" in the inspector: the reason ends with the padding note (16-bit padded to 24 bits, or about half the audio in passages), and the verdict is unchanged. Decide whether you'd also want a Library filter for padded files.
+- [ ] **B** Open a Soul Mass Transit System track and Sammy Virji "Never Let You Go" in the inspector: the reason ends with the padding note (16-bit padded to 24 bits, or about half the audio in passages), and the verdict is unchanged. Verify the **Padded** filter chip in the Library (and `overtone-cli ls --padded`) lists both tracks and excludes genuine 24-bit and 16-bit files.
 
 ## Detector benchmark (analyzer version 8)
 
@@ -582,6 +583,7 @@ See [Quick Double decision](decisions/quick-double.md) and [Quick Double plan](p
 - [ ] **B** On Android, pick several files from a cloud provider in **Check** with one unavailable (for example, not downloaded while offline), and confirm the rest are checked and the missing one is listed as skipped. Tap **Clear** and confirm the app's cache size drops back in system settings.
 - [ ] **B** On Android, turn on **Don't keep activities** in developer options, then pick a folder with **Check folder…** and open **Check** again. Confirm the check runs and the folder isn't added under **Settings > Library folders**.
 - [ ] **A** Check the **Check** view and its inspection screen at default (`1280x860`), minimum (`840x560`), and phone (`390x844`) window sizes. Partial check December 30, 2026 (macOS 27.2.1 arm64, bundled debug build fc1cb21): at the smallest window reachable by dragging (1680 × 1184 screenshot pixels), the file picker, results, and inspector opened for a scratch FLAC. The inspector’s 21.9 kHz cutoff label overlapped the 20 kHz guide label; the results table hid its reason column. Exact requested sizes and phone remain open.
+- [ ] In the packaged app, inspect a file from **Check** and a track in the track inspector. In each, `Shift =`, `+` on a numeric keypad, and `=` zoom the spectrogram in by one step (1.5×) per press. On Check's page, scroll to the end of the file details at the default and minimum window sizes. Checked in Chromium with the mock backend on December 31, 2026, with a simulated keypad event; the app's own web view and a real keypad are still open.
 
 ## Android APK
 
@@ -656,7 +658,7 @@ Needs a Linux machine: a Raspberry Pi 5 (and a Pi 4, or a mini PC, if you have t
 - [ ] **B** Copy new files into the drop folder with a Finder copy over SMB, with `rsync -a`, and with an SFTP app: confirm no half-copied file appears in the library, and that 30 seconds is long enough for each client. Note any client that writes in a way the settle time does not cover.
 - [ ] **B** While the server runs, pull the power during a scan and again during the audit, then start it: confirm it starts, the library opens, and the next scan finishes what was left.
 - [ ] **B** Suspend and resume the machine mid-audit: confirm the audit carries on or restarts cleanly.
-- [ ] **B** Run the integrity check on Debian 13's ffmpeg 7.1 against a deliberately corrupted FLAC. The research found ffmpeg 6.1 misses one, and 7.1 was not tested.
+- [x] Run the integrity check on Debian 13's ffmpeg 7.1 against a deliberately corrupted FLAC. Superseded: Overtone now requires ffmpeg 9 or newer (`MIN_MAJOR_VERSION = 9` in `crates/ffmpeg/src/locate.rs`), matching the bundled build.
 - [ ] **B** Listen to native-AAC transcodes at 256 and 192 kbps against the original FLAC on a few tracks. Confirm they are good enough to leave as the default.
 - [ ] **B** Request compact AAC for ten different lossless tracks at once from the phone on a Pi: confirm only one ffmpeg runs at a time (`ps`), all ten arrive, and the phone's five minute timeout is enough.
 - [ ] **B** Pair from the terminal over SSH: run `overtone-server pair`, and scan the QR code with the phone's **Scan QR code**. Try your usual terminal and font size, a smaller font, and a light theme with `--light-terminal`. The code was decoded in Node with the phone's decoder, but not by a camera.
@@ -746,9 +748,9 @@ The native stage now computes the track's music state (instrument levels, sectio
 
 ## Linux setup and platform boundary
 
-The Mac side is checked (see [platform boundary](platform-boundary.md#checked-on-apple-silicon)). One decision is left.
+The Mac side is checked (see [platform boundary](platform-boundary.md#checked-on-apple-silicon)).
 
-- [ ] **B** Decide whether Overtone's minimum ffmpeg version (6) is right for the integrity check. In a Linux container, ffmpeg 6.1 missed the corrupted FLAC that two tests use, and 9.0.2 caught it.
+- [x] Decide whether Overtone's minimum ffmpeg version (6) is right for the integrity check. Decided: raised `MIN_MAJOR_VERSION` to `9` in `crates/ffmpeg/src/locate.rs` so the CLI and server match the bundled build and reject older system binaries with instructions to install a newer ffmpeg on `PATH` or set `OVERTONE_FFMPEG`.
 
 ## Android in-app APK updater
 
@@ -774,7 +776,7 @@ The Mac side is checked (see [platform boundary](platform-boundary.md#checked-on
 
 ## Visualizer research spikes
 
-- [ ] **B** Decide whether a MilkDrop-style kind (Lactea presets) is wanted at all. The [Lactea spike](decisions/lactea-milkdrop-spike.md) measured 3 to 7 ms a frame at 2560x1720, but its stills fill the frame with saturated color, which the guidelines rule out. If wanted, follow the guidelines' request for a new kind and audit each preset's license first.
+- [x] Decide whether a MilkDrop-style kind (Lactea presets) is wanted at all. Decided: no, keep only Overtone's native visualizers. The [Lactea spike](decisions/lactea-milkdrop-spike.md) measured 3 to 7 ms a frame at 2560x1720, and its stills fill the frame with saturated color, which the guidelines rule out.
 - [ ] **B** Play a bass-heavy garage or drum and bass track with sustained, sharp-attack bass notes and watch the kick-driven parts of Pulsar and Particles: do kicks flash on bass notes with no drum under them? The [HPSS spike](decisions/hpss-kick-detection-spike.md) found about 100 false kicks a minute on a synthetic worst case and had no ground truth on real tracks.
 
 ## Visualizer 120 Hz pacing

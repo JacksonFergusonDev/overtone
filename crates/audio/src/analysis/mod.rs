@@ -24,6 +24,7 @@ pub mod fingerprint;
 pub mod frame_grid;
 pub mod key;
 pub mod lame_header;
+mod model_store;
 #[cfg(feature = "bench-records")]
 #[doc(hidden)]
 pub mod record;
@@ -42,7 +43,7 @@ use std::path::Path;
 use overtone_ffmpeg::Ffmpeg;
 use overtone_model::{
     ForensicFrameGrid, ForensicOpusEdge, ForensicWall, LoudnessReport, MusicalKey, QualityReport,
-    QualityVerdict, ReviewStatus, TrackForensics, UnixMillis, WallShape,
+    QualityVerdict, ReviewStatus, TrackForensics, WallShape, now_millis,
 };
 
 use source::Source;
@@ -212,24 +213,7 @@ fn forensics_from_source(
             check.push(block.samples);
         }
         mono.clear();
-        match channels {
-            1 => mono.extend_from_slice(block.samples),
-            2 => {
-                let (pairs, _) = block.samples.as_chunks::<2>();
-                mono.reserve(pairs.len());
-                for &[l, r] in pairs {
-                    mono.push(f32::midpoint(l, r));
-                }
-            }
-            n if n > 2 => {
-                let scale = 1.0 / n as f32;
-                mono.reserve(block.samples.len() / n);
-                for frame in block.samples.chunks_exact(n) {
-                    mono.push(frame.iter().sum::<f32>() * scale);
-                }
-            }
-            _ => {}
-        }
+        crate::resample::downmix_to_mono(block.samples, channels, &mut mono);
         if let Some(capture) = grid.as_mut() {
             capture.push(&mono);
         }
@@ -312,7 +296,7 @@ fn forensics_from_source(
     let frame_grid = match (&frame_grid_check, frame_grid_check.found()) {
         (frame_grid::FrameGridCheck::Searched { segments, .. }, Some(g)) => {
             Some(ForensicFrameGrid {
-                codec: g.codec.name().to_string(),
+                codec: g.codec,
                 hits: g.hits,
                 segments: *segments,
                 hit_times_sec: g.hit_times_sec.clone(),
@@ -386,25 +370,7 @@ fn decode_mono_source(path: &Path, mut decoder: Source) -> Result<(Vec<f32>, u32
         if sample_rate == 0 {
             sample_rate = block.sample_rate;
         }
-        let channels = block.channels;
-        match channels {
-            1 => mono.extend_from_slice(block.samples),
-            2 => {
-                let (pairs, _) = block.samples.as_chunks::<2>();
-                mono.reserve(pairs.len());
-                for &[l, r] in pairs {
-                    mono.push(f32::midpoint(l, r));
-                }
-            }
-            n if n > 2 => {
-                let scale = 1.0 / n as f32;
-                mono.reserve(block.samples.len() / n);
-                for frame in block.samples.chunks_exact(n) {
-                    mono.push(frame.iter().sum::<f32>() * scale);
-                }
-            }
-            _ => {}
-        }
+        crate::resample::downmix_to_mono(block.samples, block.channels, &mut mono);
     }
 
     let frames = decoder.decoded_frames();
@@ -474,6 +440,7 @@ pub fn unchecked_report(reason: impl Into<String>) -> QualityReport {
         spectral_verdict: None,
         spectral_confidence: None,
         model: None,
+        bit_depth_padded: false,
     }
 }
 
@@ -674,6 +641,7 @@ fn analyze_source(
             spectral_verdict: Some(judgement.verdict),
             spectral_confidence: judgement.confidence,
             model: None,
+            bit_depth_padded: bit_depth.is_some(),
         },
         features: judgement.features,
         spectrum_summary: summary.reduced(SPECTRUM_SUMMARY_POINTS),
@@ -800,11 +768,4 @@ fn check_full_length(path: &Path, info: &StreamInfo, frames: u64) -> Result<(), 
         });
     }
     Ok(())
-}
-
-fn now_millis() -> UnixMillis {
-    let since_epoch = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    i64::try_from(since_epoch.as_millis()).unwrap_or(i64::MAX)
 }

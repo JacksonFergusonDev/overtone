@@ -65,3 +65,23 @@ impl AudioError {
         }
     }
 }
+
+impl From<overtone_audio_format::FormatError> for AudioError {
+    fn from(err: overtone_audio_format::FormatError) -> Self {
+        match err {
+            overtone_audio_format::FormatError::Io { path, source } => Self::Io { path, source },
+            overtone_audio_format::FormatError::UnsupportedFormat(message) => {
+                Self::UnsupportedFormat(message)
+            }
+            overtone_audio_format::FormatError::Malformed {
+                path,
+                container,
+                reason,
+            } => Self::Malformed {
+                path,
+                container,
+                reason,
+            },
+        }
+    }
+}

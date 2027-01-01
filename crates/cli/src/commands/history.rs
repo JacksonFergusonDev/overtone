@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand, ValueEnum};
 use overtone_core::CoreError;
 use overtone_core::library::Library;
-use overtone_core::model::TrackId;
+use overtone_core::model::{TrackId, now_millis};
 use overtone_core::play_history::{
     self, DEFINITIONS, History, HistoryDecision, HistoryImportStatus, HistoryQuery, HistorySources,
     HistoryTable, HistoryTotals, PlayRules, PlayedSet, PlayedSong, ReconciliationQuery, SetFilter,
@@ -508,7 +508,7 @@ fn import(library: &Library, args: &ImportArgs, out: &Output) -> Result<(), Core
             serato_dirs: args.serato_dir.clone(),
         }
     };
-    let report = play_history::import(library, &sources, play_history::now_millis())?;
+    let report = play_history::import(library, &sources, now_millis())?;
     out.emit(&report, || {
         for source in &report.sources {
             match source.status {

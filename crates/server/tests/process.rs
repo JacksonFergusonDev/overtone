@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 use overtone_companion::CompanionClient;
 use overtone_companion::token::hash_token;
 use overtone_library::{CompanionAudioQuality, Library};
+use overtone_model::{DeviceId, RemoteTrackId, Secret};
 use overtone_testkit::{Fixture, Signal, write_fixture};
 use tempfile::TempDir;
 
@@ -39,7 +40,7 @@ fn write_track(path: &Path, seed: u64) {
 fn slow_ffmpeg(dir: &Path) -> std::path::PathBuf {
     let path = dir.join("ffmpeg");
     let script = format!(
-        "#!/bin/sh\ncase \"$*\" in *-version*) echo 'ffmpeg version 7.1'; exit 0;; esac\n\
+        "#!/bin/sh\ncase \"$*\" in *-version*) echo 'ffmpeg version 9.1'; exit 0;; esac\n\
          echo started >> '{log}'\nsleep {secs}\nfor out; do :; done\necho aac > \"$out\"\n",
         log = dir.join("encodes").display(),
         secs = ENCODE.as_secs(),
@@ -122,7 +123,12 @@ fn stopping_does_not_wait_for_every_queued_transcode() {
         .expect("setting")
         .expect("bind address");
     library
-        .insert_companion_device("phone", "Phone", &hash_token(TOKEN))
+        .companion_server()
+        .insert_companion_device(
+            &DeviceId::new("phone"),
+            "Phone",
+            &hash_token(&Secret::new(TOKEN)),
+        )
         .expect("device");
 
     let requests: Vec<_> = library
@@ -132,8 +138,8 @@ fn stopping_does_not_wait_for_every_queued_transcode() {
         .map(|track| {
             let dest = out.join(track.id.0.to_string());
             std::thread::spawn(move || {
-                CompanionClient::new(format!("http://{addr}"), TOKEN).download_audio(
-                    track.id.0,
+                CompanionClient::new(format!("http://{addr}"), &Secret::new(TOKEN)).download_audio(
+                    RemoteTrackId(track.id.0),
                     CompanionAudioQuality::Aac256,
                     &dest,
                 )

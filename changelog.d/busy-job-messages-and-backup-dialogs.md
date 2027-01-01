@@ -1,0 +1,2 @@
+- Starting a second background task now names the task already running (such as a USB export, metadata lookup, or FLAC conversion) instead of always reporting that an audit is running.
+- **Library backups** file dialogs now pause macOS menu bar commands while open so shortcuts do not trigger behind the picker.

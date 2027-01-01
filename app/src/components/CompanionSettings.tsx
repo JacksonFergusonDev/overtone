@@ -14,7 +14,7 @@ import {
   parsePairingLink,
   type PairingLink,
 } from "../lib/companion";
-import { formatDateTime } from "../lib/format";
+import { formatBytes, formatDateTime, plural } from "../lib/format";
 import { isAndroid } from "../lib/platform";
 import { vibeSlug } from "../lib/vibes";
 import type {
@@ -26,8 +26,10 @@ import type {
   PairingPayload,
   SyncSummary,
 } from "../lib/types";
+import type { DeviceId } from "../bindings/DeviceId";
+import type { HostId } from "../bindings/HostId";
 import { confirmAction } from "../store/confirm";
-import { reloadTracks, useLibrary } from "../store/library";
+import { clearWaveforms, reloadTracks, useLibrary } from "../store/library";
 import { refreshChangedMusicMaps } from "../store/musicMaps";
 import { notify, notifyError } from "../store/toasts";
 import { closeModal, openModal, useUi } from "../store/ui";
@@ -45,6 +47,11 @@ const QUALITY_OPTIONS: { value: CompanionAudioQuality; label: string }[] = [
 
 const CACHE_LIMIT_OPTIONS = [1024, 2048, 4096, 8192];
 
+/** Limits are stored as 1024 to a gigabyte, so 4096 is 4 GB. */
+function cacheLimit(mb: number): string {
+  return `${mb / 1024} GB`;
+}
+
 function defaultPhoneName(): string {
   return window.OvertoneAndroid?.deviceName?.()?.trim() || "Android Phone";
 }
@@ -52,14 +59,10 @@ function defaultPhoneName(): string {
 /** How often the Mac checks whether a phone has used the pairing code. */
 const PAIRING_POLL_MS = 2000;
 
-function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`;
-}
-
 /** Shows what a sync changed. Waveforms may have been recomputed, and the
  * desktop may have mapped tracks already shown. */
 async function reloadAfterSync(): Promise<void> {
-  useLibrary.setState({ waveforms: new Map() });
+  clearWaveforms();
   await reloadTracks();
   void refreshChangedMusicMaps();
 }
@@ -79,10 +82,6 @@ function syncMessage({
   return ops_skipped > 0
     ? `${message} ${plural(ops_skipped, "edit")} didn't apply because your Mac had a newer one or no longer has the item.`
     : message;
-}
-
-function formatMb(bytes: number): string {
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function DesktopCompanionCard({ mirrorChanges }: { mirrorChanges: number }) {
@@ -176,7 +175,7 @@ function DesktopCompanionCard({ mirrorChanges }: { mirrorChanges: number }) {
     }
   };
 
-  const revoke = async (deviceId: string, name: string) => {
+  const revoke = async (deviceId: DeviceId, name: string) => {
     try {
       await backend.companionRevokeDevice(deviceId);
       notify(`Revoked ${name}.`);
@@ -354,7 +353,7 @@ function MobileHostPanel({
         );
       } else if (result.downloaded > 0) {
         notify(
-          `Downloaded ${plural(result.downloaded, "offline track")}${maps} (${formatMb(result.cache_bytes)} cached).`,
+          `Downloaded ${plural(result.downloaded, "offline track")}${maps} (${formatBytes(result.cache_bytes)} cached).`,
         );
       } else if (result.maps_fetched > 0) {
         notify(
@@ -467,7 +466,8 @@ function MobileHostPanel({
         <div>
           <dt>Audio cache</dt>
           <dd className="num">
-            {formatMb(summary.cache_bytes)} / {host.cache_limit_mb} MB
+            {formatBytes(summary.cache_bytes)} /{" "}
+            {cacheLimit(host.cache_limit_mb)}
           </dd>
         </div>
       </dl>
@@ -560,7 +560,7 @@ function MobileHostPanel({
           >
             {CACHE_LIMIT_OPTIONS.map((mb) => (
               <option key={mb} value={mb}>
-                {mb / 1024} GB
+                {cacheLimit(mb)}
               </option>
             ))}
           </select>
@@ -725,7 +725,7 @@ function MobileCompanionCard() {
   const pair = async (
     addresses: string[],
     pairingCode: string,
-    hostId: string | null,
+    hostId: HostId | null,
   ) => {
     setBusy(true);
     try {

@@ -7,7 +7,9 @@
 
 pub mod catalog;
 pub mod client;
+pub mod edits;
 pub mod maps;
+pub mod outbox;
 pub mod protocol;
 pub mod token;
 
@@ -23,6 +25,7 @@ pub mod transcode;
 use std::path::{Component, Path, PathBuf};
 
 use overtone_library::{Library, LibraryError};
+use overtone_model::{HostId, RemoteTrackId, TrackId};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -31,24 +34,34 @@ pub const HOST_ID_SETTING_KEY: &str = "companion_host_id";
 
 /// The persistent random ID that tells phones which host they paired with,
 /// created on first use. The desktop app and `overtone-server` share this.
-pub fn ensure_host_id(library: &Library) -> Result<String, LibraryError> {
-    if let Some(existing) = library.setting::<String>(HOST_ID_SETTING_KEY)?
-        && !existing.is_empty()
+pub fn ensure_host_id(library: &Library) -> Result<HostId, LibraryError> {
+    if let Some(existing) = library.setting::<HostId>(HOST_ID_SETTING_KEY)?
+        && !existing.as_str().is_empty()
     {
         return Ok(existing);
     }
-    let id = Uuid::new_v4().to_string();
+    let id = HostId::new(Uuid::new_v4().to_string());
     library.set_setting(HOST_ID_SETTING_KEY, &id)?;
     Ok(id)
+}
+
+/// The machine's host name, falling back to `fallback` when unavailable or blank.
+#[cfg(feature = "server")]
+#[must_use]
+pub fn default_host_name(fallback: &str) -> String {
+    sysinfo::System::host_name()
+        .ok()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| fallback.to_owned())
 }
 
 /// Whether `host_id` is a plain name, safe to use as one folder's name. A host
 /// picks its own ID and a phone keeps its downloads in a folder named after
 /// it, so an ID such as `..` would reach outside the downloads.
 #[must_use]
-pub fn is_plain_host_id(host_id: &str) -> bool {
-    let mut parts = Path::new(host_id).components();
-    matches!(parts.next(), Some(Component::Normal(name)) if name == host_id)
+pub fn is_plain_host_id(host_id: &HostId) -> bool {
+    let mut parts = Path::new(host_id.as_str()).components();
+    matches!(parts.next(), Some(Component::Normal(name)) if name == host_id.as_str())
         && parts.next().is_none()
 }
 
@@ -93,14 +106,17 @@ pub enum CompanionError {
     #[error("unauthorized companion token")]
     Unauthorized,
     #[error("track {0} not found")]
-    TrackNotFound(i64),
+    TrackNotFound(RemoteTrackId),
+    /// A track of this library that isn't from a paired host.
+    #[error("track {id} not found", id = .0.0)]
+    NotACompanionTrack(TrackId),
     #[error("host {0} not found")]
-    HostNotFound(String),
+    HostNotFound(HostId),
     #[error("transcode failed: {0}")]
     Transcode(String),
     /// The file is still being written, or was changed while it was read.
-    #[error("the file for track {0} is being changed; try again in a minute")]
-    SourceChanging(i64),
+    #[error("the file for track {id} is being changed; try again in a minute", id = .0.0)]
+    SourceChanging(TrackId),
     #[error("server error: {0}")]
     Server(String),
     #[error("can't use the mirror folder {path}: {reason}", path = .path.display())]
@@ -108,4 +124,15 @@ pub enum CompanionError {
     /// A track that can't be mirrored, in words for the user.
     #[error("{0}")]
     Mirror(String),
+}
+
+#[cfg(all(test, feature = "server"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_host_name_returns_non_empty_name() {
+        let name = default_host_name("Overtone Fallback");
+        assert!(!name.trim().is_empty());
+    }
 }

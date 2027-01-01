@@ -12,6 +12,11 @@ import {
 
 export type Backend = typeof commands;
 
-export const backend: Backend = commands;
+export const backend: Backend = { ...commands };
+
+/** Replaces the active backend implementation (used by browser dev mode). */
+export function setBackend(replacement: Backend): void {
+  Object.assign(backend, replacement);
+}
 
 export { audioSrc, errorMessage, imageSrc, isCommandError };

@@ -13,11 +13,11 @@ use overtone_core::rekordbox_db::{self, RekordboxTagPlan, RekordboxTagReport};
 #[cfg(desktop)]
 use overtone_core::restore::{self, BackupRef, RestorePlan, RestoreReport, SyncBackup};
 #[cfg(desktop)]
-use overtone_core::sync::{self, RekordboxExportPlan, RekordboxExportReport, SeratoSyncReport};
+use overtone_core::sync::{
+    self, RekordboxExportPlan, RekordboxExportReport, SeratoSyncPlan, SeratoSyncReport,
+};
 #[cfg(desktop)]
 use overtone_core::traktor::{self as traktor_sync, TraktorSyncPlan, TraktorSyncReport};
-#[cfg(desktop)]
-use overtone_sync_serato::SeratoSyncPlan;
 use tauri::State;
 
 use crate::error::CommandError;
@@ -26,10 +26,11 @@ use crate::state::AppState;
 
 #[cfg(desktop)]
 pub fn running_apps() -> RunningApps {
+    let running = sync::dj_apps_running();
     RunningApps {
-        serato: overtone_sync_serato::serato_running(),
-        rekordbox: overtone_sync_rekordbox::rekordbox_running(),
-        traktor: overtone_sync_traktor::traktor_running(),
+        serato: running.serato,
+        rekordbox: running.rekordbox,
+        traktor: running.traktor,
     }
 }
 
@@ -50,6 +51,20 @@ pub fn plan_serato(
     state.with_own_library(|library| sync::plan_serato(library, serato_dir))
 }
 
+/// Settles any interrupted DJ writes first so plans and writes operate on
+/// settled files, matching the CLI's pre-write recovery.
+#[cfg(desktop)]
+fn with_recovered_library<T>(
+    state: &AppState,
+    roots: &ProtectedRoots,
+    f: impl FnOnce(&mut overtone_core::library::Library) -> Result<T, overtone_core::CoreError>,
+) -> Result<T, CommandError> {
+    state.with_own_library(|library| {
+        dj_write::recover(library, roots)?;
+        f(library)
+    })
+}
+
 /// Re-plans so the write matches the library now, then applies. A sync that
 /// stopped partway is settled first, since the plan reads the files it left.
 #[cfg(desktop)]
@@ -58,8 +73,7 @@ pub fn apply_serato(
     serato_dir: Option<&Path>,
     roots: &ProtectedRoots,
 ) -> Result<SeratoSyncReport, CommandError> {
-    state.with_own_library(|library| {
-        dj_write::recover(library, roots)?;
+    with_recovered_library(state, roots, |library| {
         let plans = sync::plan_serato(library, serato_dir)?;
         sync::apply_serato(library, &plans, roots)
     })
@@ -79,7 +93,9 @@ pub fn export_rekordbox(
     path: Option<&Path>,
     roots: &ProtectedRoots,
 ) -> Result<RekordboxExportReport, CommandError> {
-    state.with_own_library(|library| sync::export_rekordbox_xml(library, path, roots))
+    with_recovered_library(state, roots, |library| {
+        sync::export_rekordbox_xml(library, path, roots)
+    })
 }
 
 #[cfg(desktop)]
@@ -96,7 +112,9 @@ pub fn apply_rekordbox_my_tags(
     db: Option<&Path>,
     roots: &ProtectedRoots,
 ) -> Result<RekordboxTagReport, CommandError> {
-    state.with_own_library(|library| rekordbox_db::apply_rekordbox_tags(library, db, roots))
+    with_recovered_library(state, roots, |library| {
+        rekordbox_db::apply_rekordbox_tags(library, db, roots)
+    })
 }
 
 #[cfg(desktop)]
@@ -113,7 +131,9 @@ pub fn apply_traktor(
     collection: Option<&Path>,
     roots: &ProtectedRoots,
 ) -> Result<TraktorSyncReport, CommandError> {
-    state.with_own_library(|library| traktor_sync::apply_traktor_sync(library, collection, roots))
+    with_recovered_library(state, roots, |library| {
+        traktor_sync::apply_traktor_sync(library, collection, roots)
+    })
 }
 
 #[cfg(desktop)]
@@ -264,13 +284,9 @@ pub fn apply_sync_restore(
     run_id: i64,
     token: String,
 ) -> Result<RestoreReport, CommandError> {
-    state.with_own_library(|library| {
-        restore::apply_restore(
-            library,
-            &BackupRef::Run(run_id),
-            Some(&token),
-            ProtectedRoots::global(),
-        )
+    let roots = ProtectedRoots::global();
+    with_recovered_library(&state, roots, |library| {
+        restore::apply_restore(library, &BackupRef::Run(run_id), Some(&token), roots)
     })
 }
 
@@ -392,6 +408,7 @@ pub fn sync_history(state: State<'_, AppState>, limit: u32) -> Result<Vec<SyncRu
 
 #[cfg(all(test, desktop))]
 mod tests {
+    use overtone_core::model::ErrorCode;
     use tempfile::TempDir;
 
     use super::*;
@@ -444,6 +461,6 @@ mod tests {
         assert!(!plan_rekordbox(&state, Some(&xml)).expect("again").changed);
         assert_eq!(history(&state, 10).expect("history").len(), 1);
         let err = plan_backup_restore(&state, 1).expect_err("it replaced nothing");
-        assert_eq!(err.code, "restore");
+        assert_eq!(err.code, ErrorCode::Restore);
     }
 }

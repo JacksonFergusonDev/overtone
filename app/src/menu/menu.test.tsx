@@ -13,7 +13,7 @@ import { open } from "../lib/fileDialog";
 import { SHORTCUT_GROUPS } from "../lib/shortcuts";
 import { selectedTrackIds } from "../store/actions";
 import { useApple } from "../store/apple";
-import { EXPORT_FORMATS } from "../store/details";
+import { EXPORT_FORMATS } from "../store/jobRunners";
 import { useJobs } from "../store/jobs";
 import { useLibrary } from "../store/library";
 import { usePlayer } from "../store/player";
@@ -53,13 +53,11 @@ const docs: string = readFileSync("../docs/desktop-app.md", "utf8");
 
 const tauri = vi.hoisted(() => ({
   isTauri: vi.fn(() => false),
-  invoke: vi.fn(),
   choose: undefined as ((id: string) => void) | undefined,
 }));
 vi.mock("@tauri-apps/api/core", async (original) => ({
   ...(await original<object>()),
   isTauri: tauri.isTauri,
-  invoke: tauri.invoke,
 }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(
@@ -79,7 +77,6 @@ beforeEach(() => {
   resetBackend();
   resetStores();
   tauri.isTauri.mockReturnValue(false);
-  tauri.invoke.mockReset().mockResolvedValue(undefined);
   tauri.choose = undefined;
   vi.mocked(plugin.open).mockReset().mockResolvedValue(null);
   vi.mocked(plugin.save).mockReset().mockResolvedValue(null);
@@ -294,7 +291,9 @@ describe("available and checked items", () => {
   it("names Play and the steps after what is playing", async () => {
     await renderApp();
     expect(item("playback.toggle")).toEqual({ enabled: true });
-    act(() => usePlayer.setState({ playing: true, currentId: 1 }));
+    act(() =>
+      usePlayer.setState({ playing: true, source: { kind: "track", id: 1 } }),
+    );
     expect(item("playback.toggle").title).toBe("Pause");
     expect(canRun("playback.forward")).toBe(true);
     act(() => setView("double"));
@@ -619,7 +618,7 @@ describe("who runs a shortcut", () => {
   it("leaves a Mac browser its own shortcuts", async () => {
     onMac();
     await renderApp();
-    act(() => usePlayer.setState({ currentId: 1 }));
+    act(() => usePlayer.setState({ source: { kind: "track", id: 1 } }));
     expect(canRun("playback.inspect")).toBe(true);
     expect(press("Cmd+L", "metaKey")).toBe(false);
     expect(press("Cmd+O", "metaKey")).toBe(false);
@@ -684,12 +683,7 @@ describe("who runs a shortcut", () => {
 });
 
 describe("the connection to the menu bar", () => {
-  const reports = () =>
-    tauri.invoke.mock.calls
-      .filter(([name]) => name === "menu_state")
-      .map(
-        ([, args]) => (args as { items: ReturnType<typeof menuItems> }).items,
-      );
+  const reports = () => backend.menuState.mock.calls.map(([items]) => items);
   const settle = () => new Promise((resolve) => setTimeout(resolve, 80));
 
   beforeEach(() => {
@@ -739,7 +733,7 @@ describe("the connection to the menu bar", () => {
 
   it("never lets an older report arrive last", async () => {
     let arrive!: () => void;
-    tauri.invoke.mockImplementationOnce(
+    backend.menuState.mockImplementationOnce(
       () => new Promise<void>((resolve) => (arrive = resolve)),
     );
     await renderApp();
@@ -755,7 +749,7 @@ describe("the connection to the menu bar", () => {
 
   it("ends with everything off, even if a report was on its way", async () => {
     let arrive!: () => void;
-    tauri.invoke.mockImplementationOnce(
+    backend.menuState.mockImplementationOnce(
       () => new Promise<void>((resolve) => (arrive = resolve)),
     );
     const { unmount } = await renderApp();

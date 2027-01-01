@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use overtone_companion::CompanionOp;
+use overtone_companion::edits;
 use overtone_core::CoreError;
 use overtone_core::collection_import::{
     CollectionBatchPlan, CollectionBatchPreview, CollectionImportResult, CollectionScan,
@@ -14,7 +14,7 @@ use serde::Serialize;
 use tauri::State;
 use ts_rs::TS;
 
-use super::{companion, join_error};
+use super::join_error;
 use crate::error::CommandError;
 use crate::state::AppState;
 
@@ -128,29 +128,7 @@ pub async fn import_collection(
             &approved,
             &backup,
             |library, created, assigned| {
-                for vibe in created {
-                    companion::record_global_op(
-                        library,
-                        &CompanionOp::VibeCreate {
-                            path: vibe.path.to_string(),
-                        },
-                    )?;
-                }
-                for &(track_id, vibe_id) in assigned {
-                    let path = library.vibe(vibe_id)?.path;
-                    companion::record_vibe_unknown_to_hosts(library, &[track_id], vibe_id, &path)?;
-                    companion::record_track_vibe_op(
-                        library,
-                        track_id,
-                        Some(vibe_id),
-                        |remote_track_id| CompanionOp::VibeAssign {
-                            remote_track_id,
-                            vibe_slug: path.slug(),
-                            vibe_id: None,
-                        },
-                    )?;
-                }
-                Ok(())
+                Ok(edits::record_collection_import(library, created, assigned)?)
             },
         )
         .map_err(CommandError::from)

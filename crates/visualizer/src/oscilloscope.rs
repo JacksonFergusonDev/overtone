@@ -80,17 +80,13 @@ impl Oscilloscope {
 
     /// Advances the traces by `dt` seconds.
     pub fn update(&mut self, dt: f32, moment: &Moment) {
-        let dt = if dt.is_finite() {
-            dt.clamp(0.0, 0.1)
-        } else {
-            0.0
-        };
+        let dt = crate::frame_step(dt);
         self.motion.update(dt, moment.frame);
     }
 
     /// One line about what the scope is showing, for debugging.
     pub fn status(&self) -> String {
-        let [bands, sines, classic] = self.motion.variants;
+        let [bands, sines, classic] = self.motion.blend.weights.to_array();
         format!(
             "looks {bands:.2} {sines:.2} {classic:.2} spread {:.2}",
             self.motion.trace.spread

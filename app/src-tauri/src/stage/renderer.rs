@@ -9,21 +9,14 @@ use std::time::{Duration, Instant};
 use overtone_audio::PlaybackEngine;
 use overtone_core::model::{BeatStructure, MusicMap, TrackId};
 use overtone_underlay::{Area, Underlay};
-use overtone_visualizer::Visualizer;
-use overtone_visualizer::black_hole::{self, BlackHole};
-use overtone_visualizer::fractal::Fractal;
-use overtone_visualizer::frame::Frame;
-use overtone_visualizer::ink::{self, Ink};
 use overtone_visualizer::levels::LoudnessReference;
 use overtone_visualizer::music::Conductor;
-use overtone_visualizer::oscilloscope::{self, Oscilloscope};
 use overtone_visualizer::pace::Display;
-use overtone_visualizer::particles::{Particles, Quality};
-use overtone_visualizer::pulsar::{self, Pulsar};
 #[cfg(target_os = "linux")]
 use overtone_visualizer::stage::Sink;
 use overtone_visualizer::stage::{Drawn, Stage, Switch};
 use overtone_visualizer::transition::Wait;
+use overtone_visualizer::{Visualizer, VisualizerKind};
 use tauri::{Runtime, Webview};
 
 use crate::error::CommandError;
@@ -33,12 +26,12 @@ use crate::stage::{Headroom, look_up_display};
 
 /// The visualizers drawn here, by their names in the page.
 pub const VISUALIZERS: &[&str] = &[
-    "particles",
-    "blackHole",
-    "ink",
-    "oscilloscope",
-    "fractal",
-    "pulsar",
+    VisualizerKind::Particles.id(),
+    VisualizerKind::BlackHole.id(),
+    VisualizerKind::Ink.id(),
+    VisualizerKind::Oscilloscope.id(),
+    VisualizerKind::Fractal.id(),
+    VisualizerKind::Pulsar.id(),
 ];
 
 /// Longest the simulation steps at once, so a stall doesn't launch it.
@@ -653,7 +646,6 @@ impl Thread {
     fn run(mut self, instance: &wgpu::Instance, mut stage: Option<Stage>) {
         let mut last = Instant::now();
         let mut covered = false;
-        let mut warned = false;
         let mut shown_at = Instant::now();
         let mut frames = 0_u32;
         let mut checked = Instant::now();
@@ -986,15 +978,7 @@ impl Thread {
             let drawn = repeated.unwrap_or_else(|| {
                 let dt = now.duration_since(last).as_secs_f32().min(LONGEST_STEP);
                 last = now;
-                let frame = Frame::parse(&self.player.visualizer_frame()).unwrap_or_else(|| {
-                    if !warned {
-                        log::error!(
-                            "visualizer: the audio engine sent a frame in an unknown layout"
-                        );
-                        warned = true;
-                    }
-                    Frame::default()
-                });
+                let frame = self.player.visualizer_frame();
                 // One conductor serves every visualizer, so the events stay
                 // warm when another one takes over, and the one being left
                 // gets the same moment as the one arriving.
@@ -1070,31 +1054,9 @@ fn make(
     queue: &wgpu::Queue,
     format: wgpu::TextureFormat,
 ) -> Option<Box<dyn Visualizer>> {
+    let kind = VisualizerKind::from_id(name)?;
     let started = Instant::now();
-    let made: Box<dyn Visualizer> = match name {
-        "particles" => Box::new(Particles::new(device, queue, format, Quality::default())),
-        "blackHole" => Box::new(BlackHole::new(
-            device,
-            queue,
-            format,
-            black_hole::Quality::default(),
-        )),
-        "ink" => Box::new(Ink::new(device, queue, format, ink::Quality::default())),
-        "oscilloscope" => Box::new(Oscilloscope::new(
-            device,
-            queue,
-            format,
-            oscilloscope::Quality::default(),
-        )),
-        "fractal" => Box::new(Fractal::new(device, queue, format)),
-        "pulsar" => Box::new(Pulsar::new(
-            device,
-            queue,
-            format,
-            pulsar::Quality::default(),
-        )),
-        _ => return None,
-    };
+    let made = kind.build(device, queue, format);
     log::info!("visualizer: built {name} in {:.0?}", started.elapsed());
     Some(made)
 }

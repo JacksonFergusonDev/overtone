@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { backend, errorMessage } from "../lib/backend";
 import { open } from "../lib/fileDialog";
-import { fileName, plural } from "../lib/format";
+import { fileName, formatBytes, plural } from "../lib/format";
 import type {
   Player,
   PlayerProfile,
@@ -14,7 +14,7 @@ import type {
   VibeId,
 } from "../lib/types";
 import { confirmAction } from "../store/confirm";
-import { runUsbExport } from "../store/details";
+import { runUsbExport } from "../store/jobRunners";
 import { useJobs } from "../store/jobs";
 import { notify, notifyError } from "../store/toasts";
 
@@ -81,12 +81,6 @@ const STATUS_CLASS: Record<UsbAction, string> = {
 const writes = (action: UsbAction | undefined) =>
   action === "add" || action === "update";
 
-function formatSpace(bytes: number): string {
-  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
-  if (bytes >= 1e6) return `${Math.ceil(bytes / 1e6)} MB`;
-  return `${Math.ceil(bytes / 1e3)} KB`;
-}
-
 function formatTime(seconds: number): string {
   return seconds < 60
     ? plural(seconds, "second")
@@ -117,10 +111,10 @@ function Preview({ plan }: { plan: UsbPlan }) {
         {skipped > 0 && ` · ${skipped} left out`}
       </p>
       <p className="dim small">
-        About {formatSpace(plan.estimated_bytes)} needed ·{" "}
+        About {formatBytes(plan.estimated_bytes, Math.ceil)} needed ·{" "}
         {formatTime(plan.estimated_seconds)} to write
         {plan.volume &&
-          ` · ${formatSpace(plan.volume.available_bytes)} free on ${plan.volume.mount_point}`}
+          ` · ${formatBytes(plan.volume.available_bytes, Math.floor)} free on ${plan.volume.mount_point}`}
       </p>
       {plan.retained > 0 && (
         <p className="dim small">

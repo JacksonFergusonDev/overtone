@@ -20,11 +20,10 @@ pub use overtone_library::{
 use overtone_library::{HealthEvidence, Library};
 use overtone_model::{
     AudioFormat, ImportIssue, ImportSeverity, MetadataField, QualityVerdict, ReviewStatus, Track,
-    TrackId, Vibe, is_audio_extension,
+    TrackId, Vibe, is_audio_extension, unix_millis,
 };
 
 use crate::CoreError;
-use crate::scan::unix_millis;
 
 use HealthAction as Action;
 use HealthCategory as Category;

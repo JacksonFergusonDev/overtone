@@ -8,16 +8,19 @@ import {
   FolderSearch,
   Pause,
   Play,
-  RotateCcw,
   ScanSearch,
   X,
-  ZoomIn,
-  ZoomOut,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { useHotkeys } from "react-hotkeys-hook";
-import { formatDuration, formatHz, formatPercent } from "../lib/format";
-import { frequencyFraction, nyquist } from "../lib/frequency";
+import { isFlaggedVerdict } from "../lib/filter";
+import {
+  formatBytes,
+  formatDuration,
+  formatHz,
+  formatPercent,
+} from "../lib/format";
+import { useSpectrogramHotkeys } from "../hooks/useSpectrogramHotkeys";
+import { useSpectrogramInspection } from "../hooks/useSpectrogramInspection";
 import {
   isAndroid,
   listenForAndroidCheckPicks,
@@ -26,17 +29,6 @@ import {
 } from "../lib/platform";
 import { errorMessage } from "../lib/backend";
 import { notifyError } from "../store/toasts";
-import {
-  convertFreqScale,
-  freqZoomFactor,
-  FULL_VIEWPORT,
-  highEndViewport,
-  isFreqZoomed,
-  isViewportZoomed,
-  timeZoomFactor,
-  zoomViewport,
-  type InspectViewport,
-} from "../lib/inspectViewport";
 import type { CheckedFile, Track } from "../lib/types";
 import {
   cancelCheck,
@@ -47,7 +39,6 @@ import {
   closeCheckInspect,
   ensureCheckForensics,
   filteredCheckItems,
-  isFlaggedVerdict,
   loadCheckSpectrogram,
   loadCheckWaveform,
   openCheckInspect,
@@ -59,12 +50,12 @@ import {
   type CheckFilter,
 } from "../store/check";
 import {
+  activeCheckId,
   playCheckedItem,
   playCheckedItemAt,
   togglePlay,
   usePlayer,
 } from "../store/player";
-import { useViewCommands } from "../menu/registry";
 import { useUi } from "../store/ui";
 import { VerdictBadge } from "./Badges";
 import { SecondOpinionFacts } from "./Inspector";
@@ -73,6 +64,7 @@ import {
   type ExternalSpectrogramSource,
 } from "./InteractiveSpectrogram";
 import { InfoButton } from "./InfoButton";
+import { SpectrogramControls } from "./SpectrogramControls";
 import { CheckIcon } from "./icons";
 
 function formatCheckedAudio(item: CheckedFile): string {
@@ -88,19 +80,6 @@ function formatCheckedAudio(item: CheckedFile): string {
     parts.push(`${item.bitrate_kbps} kbps`);
   }
   return parts.join(" · ") || "—";
-}
-
-function formatFileSize(bytes: number): string {
-  if (bytes >= 1024 * 1024 * 1024) {
-    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-  }
-  if (bytes >= 1024 * 1024) {
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
-  if (bytes >= 1024) {
-    return `${Math.round(bytes / 1024)} KB`;
-  }
-  return `${bytes} B`;
 }
 
 /**
@@ -165,19 +144,25 @@ function CheckInspectBody({
   item: CheckedFile;
   isActive: boolean;
 }) {
-  const [log, setLog] = useState(false);
-  const [showCutoff, setShowCutoff] = useState(true);
-  const [showGuides, setShowGuides] = useState(true);
-  const [viewport, setViewport] = useState<InspectViewport>(FULL_VIEWPORT);
-  const [hoverSec, setHoverSec] = useState<number | null>(null);
-
+  const sampleRate = item.sample_rate_hz ?? 44_100;
   const flagged = isFlaggedVerdict(item.report.verdict);
-  const [evidenceOverride, setEvidenceOverride] = useState<boolean | null>(
-    null,
-  );
-  const [profileOverride, setProfileOverride] = useState<boolean | null>(null);
-  const showEvidence = evidenceOverride ?? flagged;
-  const showProfile = profileOverride ?? flagged;
+  const inspection = useSpectrogramInspection({
+    isActive,
+    sampleRate,
+    hasCutoff: item.report.cutoff_hz != null,
+    flagged,
+  });
+  const {
+    log,
+    showCutoff,
+    showGuides,
+    showEvidence,
+    showProfile,
+    viewport,
+    setViewport,
+    hoverSec,
+    setHoverSec,
+  } = inspection;
 
   const items = useCheck((s) => s.items);
   const filter = useCheck((s) => s.filter);
@@ -189,7 +174,7 @@ function CheckInspectBody({
   const hasPrev = index > 0;
   const hasNext = index >= 0 && index < visible.length - 1;
 
-  const currentCheckId = usePlayer((s) => s.currentCheckId);
+  const currentCheckId = usePlayer(activeCheckId);
   const playing = usePlayer((s) => s.playing);
   const isPlayingThis = currentCheckId === item.id && playing;
 
@@ -198,17 +183,6 @@ function CheckInspectBody({
   const specLoading = useCheck((s) => s.loadingSpectrograms.has(specKey));
   const forensics = useCheck((s) => s.forensics.get(item.id));
   const forensicsLoading = useCheck((s) => s.loadingForensics.has(item.id));
-
-  const sampleRate = item.sample_rate_hz ?? 44_100;
-  const zoomed = isViewportZoomed(viewport);
-  const tZoom = timeZoomFactor(viewport);
-  const fZoom = freqZoomFactor(viewport);
-  const highEndStart = frequencyFraction(14_000, sampleRate, log);
-  const highEndActive =
-    isFreqZoomed(viewport) &&
-    viewport.freqEnd >= 0.999 &&
-    Math.abs(viewport.freqStart - highEndStart) < 0.02;
-  const highEndLabel = `14–${Math.round(nyquist(sampleRate) / 1000)} kHz`;
 
   useEffect(() => {
     void loadCheckWaveform(item.id);
@@ -220,82 +194,14 @@ function CheckInspectBody({
     }
   }, [item.id, showEvidence, showProfile]);
 
-  const setLogScale = (nextLog: boolean) => {
-    setViewport((prev) => convertFreqScale(prev, sampleRate, log, nextLog));
-    setLog(nextLog);
-  };
-
-  const zoomBy = (factor: number) => {
-    setViewport((prev) =>
-      zoomViewport(prev, { timeFactor: factor, freqFactor: factor }),
-    );
-  };
-
-  useViewCommands(isActive, {
-    "spectrogram.zoomIn": { run: () => zoomBy(1.5) },
-    "spectrogram.zoomOut": { run: () => zoomBy(1 / 1.5), enabled: zoomed },
-    "spectrogram.reset": {
-      run: () => setViewport(FULL_VIEWPORT),
-      enabled: zoomed,
-    },
-    "spectrogram.log": { run: () => setLogScale(!log), checked: log },
-    "spectrogram.cutoff": {
-      run: () => setShowCutoff((v) => !v),
-      enabled: item.report.cutoff_hz != null,
-      checked: showCutoff,
-    },
-    "spectrogram.evidence": {
-      run: () => setEvidenceOverride(!showEvidence),
-      checked: showEvidence,
-    },
-    "spectrogram.profile": {
-      run: () => setProfileOverride(!showProfile),
-      checked: showProfile,
-    },
-    "spectrogram.guides": {
-      run: () => setShowGuides((v) => !v),
-      checked: showGuides,
-    },
+  useSpectrogramHotkeys({
+    isActive,
+    inspection,
+    hasPrev,
+    hasNext,
+    onStep: stepCheckInspect,
+    onClose: closeCheckInspect,
   });
-
-  useHotkeys("l", () => setLogScale(!log), {
-    scopes: "inspector",
-    enabled: isActive,
-  });
-  useHotkeys("0", () => setViewport(FULL_VIEWPORT), {
-    scopes: "inspector",
-    enabled: isActive,
-  });
-  useHotkeys(["+", "="], () => zoomBy(1.5), {
-    scopes: "inspector",
-    enabled: isActive,
-    useKey: true,
-    preventDefault: true,
-  });
-  useHotkeys("-", () => zoomBy(1 / 1.5), {
-    scopes: "inspector",
-    enabled: isActive,
-    useKey: true,
-    preventDefault: true,
-  });
-  useHotkeys("[", () => stepCheckInspect(-1), {
-    scopes: "inspector",
-    enabled: isActive && hasPrev,
-    useKey: true,
-  });
-  useHotkeys("]", () => stepCheckInspect(1), {
-    scopes: "inspector",
-    enabled: isActive && hasNext,
-    useKey: true,
-  });
-  useHotkeys(
-    "escape",
-    () => {
-      if (isViewportZoomed(viewport)) setViewport(FULL_VIEWPORT);
-      else closeCheckInspect();
-    },
-    { scopes: "inspector", enabled: isActive },
-  );
 
   const syntheticTrack = useMemo(() => asSyntheticTrack(item), [item]);
   const externalSource = useMemo<ExternalSpectrogramSource>(
@@ -375,7 +281,11 @@ function CheckInspectBody({
             </button>
           )}
           {visible.length > 1 && (
-            <div className="inspect-step-group">
+            <div
+              className="inspect-stepper"
+              role="group"
+              aria-label="File list"
+            >
               <button
                 type="button"
                 className="icon-button"
@@ -386,7 +296,7 @@ function CheckInspectBody({
               >
                 <ChevronLeft size={16} aria-hidden="true" />
               </button>
-              <span className="dim small num">
+              <span className="num dim small">
                 {index + 1} / {visible.length}
               </span>
               <button
@@ -404,185 +314,116 @@ function CheckInspectBody({
         </div>
       </header>
 
-      <div
-        className="inspect-toolbar"
-        role="toolbar"
-        aria-label="Spectrogram controls"
-      >
-        <div className="inspect-toolbar-group">
-          <div className="segmented">
-            <button
-              type="button"
-              aria-pressed={!log}
-              onClick={() => setLogScale(false)}
-            >
-              Linear
-            </button>
-            <button
-              type="button"
-              aria-pressed={log}
-              onClick={() => setLogScale(true)}
-            >
-              Log
-            </button>
+      <div className="inspect-scroll">
+        <section
+          className={`inspect-stage${showProfile ? " with-profile" : ""}`}
+          aria-label="Spectrogram"
+        >
+          <div className="inspect-stage-toolbar">
+            <SpectrogramControls
+              inspection={inspection}
+              sampleRate={sampleRate}
+              hasCutoff={item.report.cutoff_hz != null}
+            />
           </div>
-          <div className="inspect-zoom-group">
-            <button
-              type="button"
-              className="btn btn-small"
-              aria-label="Zoom out (-)"
-              title="Zoom out (-)"
-              disabled={!zoomed}
-              onClick={() => zoomBy(1 / 1.5)}
-            >
-              <ZoomOut size={14} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className="btn btn-small"
-              aria-label="Zoom in (+)"
-              title="Zoom in (+)"
-              onClick={() => zoomBy(1.5)}
-            >
-              <ZoomIn size={14} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className={`btn btn-small${highEndActive ? " active" : ""}`}
-              onClick={() =>
-                setViewport(
-                  highEndActive
-                    ? FULL_VIEWPORT
-                    : highEndViewport(viewport, sampleRate, log),
-                )
-              }
-            >
-              {highEndLabel}
-            </button>
-            <button
-              type="button"
-              className="btn btn-small"
-              aria-label="Reset zoom (0)"
-              title="Reset zoom (0)"
-              disabled={!zoomed}
-              onClick={() => setViewport(FULL_VIEWPORT)}
-            >
-              <RotateCcw size={13} aria-hidden="true" />
-              Reset
-            </button>
-            {zoomed && (
-              <span className="dim small num">
-                {tZoom.toFixed(1)}× T · {fZoom.toFixed(1)}× F
+
+          {specLoading && (
+            <div className="inspect-analysis-status" role="status">
+              <span className="inspect-analysis-label">
+                Rendering spectrogram…
               </span>
-            )}
-          </div>
-        </div>
-        <div className="inspect-toolbar-group">
-          <button
-            type="button"
-            className={`btn btn-small${showCutoff ? " active" : ""}`}
-            aria-pressed={showCutoff}
-            onClick={() => setShowCutoff((v) => !v)}
-          >
-            Cutoff
-          </button>
-          <button
-            type="button"
-            className={`btn btn-small${showGuides ? " active" : ""}`}
-            aria-pressed={showGuides}
-            onClick={() => setShowGuides((v) => !v)}
-          >
-            Guides
-          </button>
-          <button
-            type="button"
-            className={`btn btn-small${showEvidence ? " active" : ""}`}
-            aria-pressed={showEvidence}
-            onClick={() => setEvidenceOverride(!showEvidence)}
-          >
-            Evidence
-          </button>
-          <button
-            type="button"
-            className={`btn btn-small${showProfile ? " active" : ""}`}
-            aria-pressed={showProfile}
-            onClick={() => setProfileOverride(!showProfile)}
-          >
-            Profile
-          </button>
-        </div>
-      </div>
+            </div>
+          )}
 
-      {specLoading && (
-        <div className="inspect-analysis-bar" role="status">
-          <span className="small dim">Rendering spectrogram…</span>
-        </div>
-      )}
-
-      <div className="inspect-stage">
-        <InteractiveSpectrogram
-          track={syntheticTrack}
-          log={log}
-          viewport={viewport}
-          onViewportChange={setViewport}
-          showCutoff={showCutoff}
-          showGuides={showGuides}
-          showEvidence={showEvidence}
-          showProfile={showProfile}
-          forensics={forensics}
-          forensicsLoading={forensicsLoading}
-          hoverSec={hoverSec}
-          onHoverSec={setHoverSec}
-          external={externalSource}
-        />
-      </div>
-
-      <div className="inspect-cards">
-        <section className="inspect-card">
-          <div className="inspect-card-head">
-            <h2 className="inspector-heading">Quality analysis</h2>
-            <InfoButton topic="quality" />
-            <VerdictBadge quality={item.report} />
-          </div>
-          <dl className="facts">
-            <dt>Cutoff</dt>
-            <dd className="num">{formatHz(item.report.cutoff_hz)}</dd>
-            <dt>Confidence</dt>
-            <dd className="num">{formatPercent(item.report.confidence)}</dd>
-            {item.report.model && <SecondOpinionFacts quality={item.report} />}
-          </dl>
-          {item.report.reason && <p className="reason">{item.report.reason}</p>}
+          <InteractiveSpectrogram
+            track={syntheticTrack}
+            log={log}
+            viewport={viewport}
+            onViewportChange={setViewport}
+            showCutoff={showCutoff}
+            showGuides={showGuides}
+            showEvidence={showEvidence}
+            showProfile={showProfile}
+            forensics={forensics}
+            forensicsLoading={forensicsLoading}
+            hoverSec={hoverSec}
+            onHoverSec={setHoverSec}
+            external={externalSource}
+          />
         </section>
 
-        <section className="inspect-card">
-          <h2 className="inspector-heading">File</h2>
-          <dl className="facts">
-            <dt>Audio</dt>
-            <dd className="num">{formatCheckedAudio(item)}</dd>
-            <dt>Duration</dt>
-            <dd className="num">{formatDuration(item.duration_ms)}</dd>
-            <dt>Size</dt>
-            <dd className="num">{formatFileSize(item.file_size)}</dd>
-            {item.decoded_with_ffmpeg && (
-              <>
-                <dt>Decoder</dt>
-                <dd>ffmpeg fallback</dd>
-              </>
-            )}
-            <dt>Source</dt>
-            <dd className="mono small" style={{ wordBreak: "break-all" }}>
-              {item.source_path}
-            </dd>
-            {item.archive_entry && (
-              <>
-                <dt>Entry</dt>
-                <dd className="mono small" style={{ wordBreak: "break-all" }}>
-                  {item.archive_entry}
+        <div className="inspect-details-layout">
+          <section className="details-section" aria-label="Quality analysis">
+            <h4>
+              <span>Quality analysis</span>
+              <InfoButton topic="quality" />
+            </h4>
+            <dl className="facts">
+              <div>
+                <dt>Verdict</dt>
+                <dd>
+                  <VerdictBadge quality={item.report} />
                 </dd>
-              </>
+              </div>
+              <div>
+                <dt>Cutoff</dt>
+                <dd className="num">
+                  {formatHz(item.report.cutoff_hz) || "None found"}
+                </dd>
+              </div>
+              <div>
+                <dt>Confidence</dt>
+                <dd className="num">
+                  {formatPercent(item.report.confidence) || "Unknown"}
+                </dd>
+              </div>
+              {item.report.model && (
+                <SecondOpinionFacts quality={item.report} />
+              )}
+            </dl>
+            {item.report.reason && (
+              <p className="reason">{item.report.reason}</p>
             )}
-          </dl>
-        </section>
+          </section>
+
+          <section className="details-section" aria-label="File">
+            <h4>File</h4>
+            <dl className="facts">
+              <div>
+                <dt>Audio</dt>
+                <dd className="num">{formatCheckedAudio(item)}</dd>
+              </div>
+              <div>
+                <dt>Duration</dt>
+                <dd className="num">{formatDuration(item.duration_ms)}</dd>
+              </div>
+              <div>
+                <dt>Size</dt>
+                <dd className="num">{formatBytes(item.file_size)}</dd>
+              </div>
+              {item.decoded_with_ffmpeg && (
+                <div>
+                  <dt>Decoder</dt>
+                  <dd>ffmpeg fallback</dd>
+                </div>
+              )}
+              <div className="fact-wide">
+                <dt>Source</dt>
+                <dd className="mono small" style={{ wordBreak: "break-all" }}>
+                  {item.source_path}
+                </dd>
+              </div>
+              {item.archive_entry && (
+                <div className="fact-wide">
+                  <dt>Entry</dt>
+                  <dd className="mono small" style={{ wordBreak: "break-all" }}>
+                    {item.archive_entry}
+                  </dd>
+                </div>
+              )}
+            </dl>
+          </section>
+        </div>
       </div>
     </div>
   );
@@ -602,7 +443,7 @@ export function CheckView() {
   const filter = useCheck((s) => s.filter);
   const inspectedId = useCheck((s) => s.inspectedId);
 
-  const currentCheckId = usePlayer((s) => s.currentCheckId);
+  const currentCheckId = usePlayer(activeCheckId);
   const playing = usePlayer((s) => s.playing);
 
   const inspectedItem = useMemo(

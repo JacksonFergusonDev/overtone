@@ -12,7 +12,11 @@ import {
   roughHours,
   songName,
 } from "../lib/playHistory";
-import { showHistorySet, showHistoryTrack, useHistory } from "../store/history";
+import {
+  setHistoryLevel,
+  showHistorySet,
+  showHistoryTrack,
+} from "../store/history";
 import { Columns, Figure } from "./HistoryCharts";
 import { InfoButton } from "./InfoButton";
 
@@ -206,7 +210,7 @@ export function HistoryOverview({ report }: { report: PlayHistoryReport }) {
           <button
             type="button"
             className="link-button"
-            onClick={() => useHistory.setState({ level: "explore" })}
+            onClick={() => setHistoryLevel("explore")}
           >
             Explore your tracks and sets
           </button>

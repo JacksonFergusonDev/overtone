@@ -1,8 +1,9 @@
-import type { OpenDialogOptions } from "@tauri-apps/plugin-dialog";
+import { isFlaggedVerdict } from "../lib/filter";
 import { plural } from "../lib/format";
 import { create } from "zustand";
+import { AUDIO_EXTENSIONS } from "../bindings/audioExtensions";
 import { backend, errorMessage } from "../lib/backend";
-import { open } from "../lib/fileDialog";
+import { open, type OpenDialogOptions } from "../lib/fileDialog";
 import type {
   CheckFailure,
   CheckPhase,
@@ -103,10 +104,6 @@ export function isArchivePath(path: string): boolean {
  */
 export function isCheckDropPath(path: string): boolean {
   return isArchivePath(path) || path.toLowerCase().endsWith(".rar");
-}
-
-export function isFlaggedVerdict(verdict: QualityVerdict): boolean {
-  return verdict === "warning" || verdict === "suspect";
 }
 
 export function filteredCheckItems(
@@ -357,21 +354,7 @@ export async function revealCheckFile(itemId: number): Promise<void> {
   }
 }
 
-const AUDIO_AND_ARCHIVE_EXTENSIONS = [
-  "flac",
-  "wav",
-  "aiff",
-  "aif",
-  "alac",
-  "mp3",
-  "aac",
-  "m4a",
-  "ogg",
-  "opus",
-  "wma",
-  "zip",
-  "7z",
-];
+const AUDIO_AND_ARCHIVE_EXTENSIONS = [...AUDIO_EXTENSIONS, "zip", "7z"];
 
 /** Checks the audio files or archives chosen in the system's dialog. */
 export async function chooseCheckFiles(): Promise<void> {

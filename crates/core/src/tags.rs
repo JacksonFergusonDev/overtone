@@ -12,17 +12,15 @@ use std::path::Path;
 
 use overtone_audio::AudioError;
 use overtone_audio::hash::hash_payload;
-use overtone_audio::tags::{
-    WriteOutcome, apply_vibes_to_comment, read_metadata, shown_value, write_comment,
-};
+use overtone_audio::tags::{apply_vibes_to_comment, read_metadata, shown_value, write_comment};
 use overtone_fs::ProtectedRoots;
-use overtone_library::{COMMENT_FIELD, Library, ScannedTrack};
-use overtone_model::{MetadataField, Track, TrackId, UnixMillis, VibeId, VibePath};
+use overtone_library::{Library, LibraryError, ScannedTrack};
+use overtone_model::{ErrorCode, MetadataField, Track, TrackId, VibeId, VibePath};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::CoreError;
-use crate::tag_restore::{record_after, record_before, restore_fields};
+use crate::tag_restore::{restore_tracks, write_previewed};
 
 /// One file's Comment before and after mirroring, for the preview.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS, Deserialize)]
@@ -40,9 +38,8 @@ pub struct CommentChange {
 pub struct MirrorFailure {
     pub track_id: TrackId,
     pub path: String,
-    /// Stable category: a `CoreError::code`, or `stale_preview`,
-    /// `write_refused`, `verification_failed`, `unsupported_format`.
-    pub code: String,
+    /// Stable category the UI and scripts can branch on.
+    pub code: ErrorCode,
     pub message: String,
 }
 
@@ -55,6 +52,39 @@ pub struct MirrorReport {
     /// Already had the requested Comment; not rewritten.
     pub unchanged: Vec<TrackId>,
     pub failed: Vec<MirrorFailure>,
+}
+
+/// Resolves a vibe path string and keeps only tracks that belong to it.
+pub fn filter_by_vibe(
+    library: &Library,
+    ids: &mut Vec<TrackId>,
+    vibe: &str,
+) -> Result<(), CoreError> {
+    let path =
+        VibePath::parse(vibe).map_err(|err| CoreError::Library(LibraryError::InvalidVibe(err)))?;
+    let found = library.vibe_by_path(&path)?.ok_or_else(|| {
+        CoreError::Library(LibraryError::NotFoundByName {
+            kind: "vibe",
+            name: path.to_string(),
+        })
+    })?;
+    let members: HashSet<TrackId> = library.tracks_in_vibe(found.id)?.into_iter().collect();
+    ids.retain(|id| members.contains(id));
+    Ok(())
+}
+
+/// Present tracks in `library`, optionally narrowed to those directly in `vibe`.
+pub fn tracks_for_vibe(library: &Library, vibe: Option<&str>) -> Result<Vec<TrackId>, CoreError> {
+    let mut ids: Vec<TrackId> = library
+        .tracks()?
+        .into_iter()
+        .filter(|track| track.missing_since.is_none())
+        .map(|track| track.id)
+        .collect();
+    if let Some(name) = vibe {
+        filter_by_vibe(library, &mut ids, name)?;
+    }
+    Ok(ids)
 }
 
 /// Previews the Comment each track would get: its current Comment with
@@ -107,7 +137,10 @@ pub fn apply_vibe_mirroring(
 ) -> MirrorReport {
     let mut report = MirrorReport::default();
     for change in changes {
-        let result = apply_one(library, change, roots);
+        let fields = [(MetadataField::Comment, change.before.as_deref())];
+        let result = write_previewed(library, change.track_id, &change.path, &fields, |path| {
+            write_comment(roots, path, change.after.as_deref())
+        });
         record(&mut report, change.track_id, &change.path, result);
     }
     report
@@ -120,15 +153,7 @@ pub fn restore_original_comments(
     track_ids: &[TrackId],
     roots: &ProtectedRoots,
 ) -> MirrorReport {
-    let mut report = MirrorReport::default();
-    for id in track_ids {
-        let path = library
-            .track(*id)
-            .map_or_else(|_| String::new(), |t| t.path);
-        let result = restore_fields(library, *id, &[MetadataField::Comment], roots);
-        record(&mut report, *id, &path, result);
-    }
-    report
+    restore_tracks(library, track_ids, &[MetadataField::Comment], roots)
 }
 
 pub(crate) enum Done {
@@ -155,95 +180,35 @@ pub(crate) fn record(
 }
 
 pub(crate) struct Failure {
-    pub code: String,
+    pub code: ErrorCode,
     pub message: String,
 }
 
 impl From<CoreError> for Failure {
     fn from(err: CoreError) -> Self {
         let code = match &err {
-            CoreError::Audio(AudioError::WriteRefused { .. }) => "write_refused",
-            CoreError::Audio(AudioError::VerificationFailed { .. }) => "verification_failed",
-            CoreError::Audio(AudioError::UnsupportedFormat(_)) => "unsupported_format",
+            CoreError::Audio(AudioError::WriteRefused { .. }) => ErrorCode::WriteRefused,
+            CoreError::Audio(AudioError::VerificationFailed { .. }) => {
+                ErrorCode::VerificationFailed
+            }
+            CoreError::Audio(AudioError::UnsupportedFormat(_)) => ErrorCode::UnsupportedFormat,
             other => other.code(),
         };
         Self {
-            code: code.to_string(),
+            code,
             message: err.to_string(),
         }
     }
 }
 
 pub(crate) fn core<E: Into<CoreError>>(err: E) -> Failure {
-    match err.into() {
-        // Surface guarded-write errors under their own codes.
-        CoreError::Audio(AudioError::Fs(fs)) => Failure::from(CoreError::Fs(fs)),
-        other => Failure::from(other),
-    }
-}
-
-fn apply_one(
-    library: &mut Library,
-    change: &CommentChange,
-    roots: &ProtectedRoots,
-) -> Result<Done, Failure> {
-    let track = library.track(change.track_id).map_err(core)?;
-    if track.path != change.path {
-        return Err(Failure {
-            code: "stale_preview".into(),
-            message: format!("{} moved since the preview", change.path),
-        });
-    }
-    let path = Path::new(&track.path);
-    let current = read_metadata(path).map_err(core)?.tags.comment;
-    if shown_value(path, MetadataField::Comment, current.clone()) != change.before {
-        return Err(Failure {
-            code: "stale_preview".into(),
-            message: format!(
-                "the Comment in {} changed since the preview; preview again",
-                change.path
-            ),
-        });
-    }
-    let as_scanned = is_as_scanned(&track);
-    let (before, added) = record_before(
-        library,
-        track.id,
-        path,
-        &[(MetadataField::Comment, current)],
-    )?;
-    let outcome = write_comment(roots, path, change.after.as_deref());
-    // Only files Overtone changed are offered for restoring.
-    if !added.is_empty() && !matches!(outcome, Ok(WriteOutcome::Written(_))) {
-        library
-            .clear_tag_snapshot(track.id, COMMENT_FIELD)
-            .map_err(core)?;
-    }
-    let outcome = outcome.map_err(core)?;
-    if matches!(outcome, WriteOutcome::Written(_)) {
-        record_after(library, track.id, path, &before)?;
-    }
-    refresh(library, &track, as_scanned)?;
-    Ok(match outcome {
-        WriteOutcome::Written(_) => Done::Written,
-        WriteOutcome::Unchanged => Done::Unchanged,
-    })
-}
-
-/// File modification time as stored in `tracks.modified_at`.
-pub fn modified_millis(metadata: &std::fs::Metadata) -> UnixMillis {
-    metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .and_then(|since| i64::try_from(since.as_millis()).ok())
-        .unwrap_or(0)
+    Failure::from(err.into())
 }
 
 /// Whether the file is still the one the last scan read. Ask before writing.
 pub(crate) fn is_as_scanned(track: &Track) -> bool {
     std::fs::metadata(&track.path).is_ok_and(|stat| {
-        stat.len() == track.file_size && modified_millis(&stat) == track.modified_at
+        stat.len() == track.file_size && crate::modified_millis(&stat) == track.modified_at
     })
 }
 
@@ -261,7 +226,7 @@ pub(crate) fn refresh(
     let path = Path::new(&track.path);
     let metadata = read_metadata(path).map_err(core)?;
     let stat = std::fs::metadata(path).map_err(|err| Failure {
-        code: "io".into(),
+        code: ErrorCode::Io,
         message: format!("couldn't stat {}: {err}", track.path),
     })?;
     let audio_hash = if as_scanned {
@@ -274,7 +239,7 @@ pub(crate) fn refresh(
         .upsert_scanned(&ScannedTrack {
             path: track.path.clone(),
             file_size: stat.len(),
-            modified_at: modified_millis(&stat),
+            modified_at: crate::modified_millis(&stat),
             audio_hash,
             properties: metadata.properties,
             tags: metadata.tags,
@@ -287,11 +252,12 @@ pub(crate) fn refresh(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modified_millis;
     use overtone_library::UpsertOutcome;
     use overtone_testkit::{Fixture, Signal, TempLibrary};
 
     fn setup() -> (TempLibrary, TrackId, std::path::PathBuf) {
-        let mut temp = TempLibrary::new();
+        let temp = TempLibrary::new();
         let signal = Signal {
             seconds: 0.2,
             ..Signal::cd(16_000.0)
@@ -319,6 +285,38 @@ mod tests {
             .create_vibe(&path.parse().expect("vibe"))
             .expect("create")
             .id
+    }
+
+    #[test]
+    fn a_file_dated_before_1970_keeps_the_date_a_scan_stored() {
+        let (mut temp, _, path) = setup();
+        let lib = &mut temp.library;
+        // Scans store the canonical path, which a temp folder's may not be.
+        let path = std::fs::canonicalize(path).expect("canonical");
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|file| {
+                file.set_modified(
+                    std::time::SystemTime::UNIX_EPOCH - std::time::Duration::from_mins(1),
+                )
+            })
+            .expect("date the file");
+        crate::scan::import_paths(lib, std::slice::from_ref(&path)).expect("scan");
+        let stored = path.display().to_string();
+        let scanned = |lib: &Library| {
+            let tracks = lib.tracks().expect("tracks");
+            tracks
+                .into_iter()
+                .find(|t| t.path == stored)
+                .expect("scanned")
+        };
+        let track = scanned(lib);
+        assert_eq!(track.modified_at, -60_000);
+
+        assert!(is_as_scanned(&track));
+        assert!(refresh(lib, &track, true).is_ok());
+        assert_eq!(scanned(lib).modified_at, -60_000);
     }
 
     fn rescan_outcome(library: &mut Library, path: &Path) -> UpsertOutcome {
@@ -377,7 +375,7 @@ mod tests {
         assert_eq!(plan[0].after.as_deref(), Some("#dubs/deep"));
         apply_vibe_mirroring(lib, &plan, &roots);
         let snapshot = lib
-            .tag_snapshot(id, COMMENT_FIELD)
+            .tag_snapshot(id, MetadataField::Comment)
             .expect("snapshot")
             .expect("exists");
         assert_eq!(snapshot.original_value, None, "first original kept");
@@ -385,7 +383,10 @@ mod tests {
         let report = restore_original_comments(lib, &[id], &roots);
         assert_eq!(report.written, vec![id]);
         assert_eq!(read_metadata(&path).expect("read").tags.comment, None);
-        assert_eq!(lib.tag_snapshot(id, COMMENT_FIELD).expect("get"), None);
+        assert_eq!(
+            lib.tag_snapshot(id, MetadataField::Comment).expect("get"),
+            None
+        );
         let report = restore_original_comments(lib, &[id], &roots);
         assert_eq!(report.unchanged, vec![id]);
     }
@@ -403,8 +404,8 @@ mod tests {
         let protected = ProtectedRoots::new([path.parent().expect("dir").to_path_buf()]);
         let report = apply_vibe_mirroring(lib, &[stale, plan[0].clone()], &protected);
         assert_eq!(report.failed.len(), 2);
-        assert_eq!(report.failed[0].code, "stale_preview");
-        assert_eq!(report.failed[1].code, "protected_path");
+        assert_eq!(report.failed[0].code, ErrorCode::StalePreview);
+        assert_eq!(report.failed[1].code, ErrorCode::ProtectedPath);
         assert_eq!(read_metadata(&path).expect("read").tags.comment, None);
 
         let report = apply_vibe_mirroring(lib, &plan, &ProtectedRoots::none());
@@ -420,7 +421,10 @@ mod tests {
         let plan = plan_vibe_mirroring(lib, &[id]).expect("plan");
         let protected = ProtectedRoots::new([path.parent().expect("dir").to_path_buf()]);
         apply_vibe_mirroring(lib, &plan, &protected);
-        assert_eq!(lib.tag_snapshot(id, COMMENT_FIELD).expect("get"), None);
+        assert_eq!(
+            lib.tag_snapshot(id, MetadataField::Comment).expect("get"),
+            None
+        );
 
         // An earlier successful write's original survives a later failure.
         apply_vibe_mirroring(lib, &plan, &ProtectedRoots::none());
@@ -428,7 +432,11 @@ mod tests {
         let plan = plan_vibe_mirroring(lib, &[id]).expect("plan");
         let report = apply_vibe_mirroring(lib, &plan, &protected);
         assert_eq!(report.failed.len(), 1);
-        assert!(lib.tag_snapshot(id, COMMENT_FIELD).expect("get").is_some());
+        assert!(
+            lib.tag_snapshot(id, MetadataField::Comment)
+                .expect("get")
+                .is_some()
+        );
     }
 
     #[test]
@@ -451,5 +459,43 @@ mod tests {
         let report = apply_vibe_mirroring(lib, &plan, &ProtectedRoots::none());
         assert_eq!(report.written, vec![id], "{:?}", report.failed);
         assert_eq!(lib.track(id).expect("track").audio_hash, Some(hash));
+    }
+
+    #[test]
+    fn tracks_for_vibe_scopes_present_tracks_and_reports_errors() {
+        let library = Library::open_in_memory().expect("open");
+        let add = |path: &str| {
+            library
+                .upsert_scanned(&ScannedTrack {
+                    path: path.to_owned(),
+                    ..ScannedTrack::default()
+                })
+                .expect("insert")
+                .0
+        };
+        let a = add("/m/a.flac");
+        let b = add("/m/b.flac");
+        let missing = add("/m/c.flac");
+        let deep = vibe(&library, "Dubs/Deep");
+        library.assign_vibe(&[a, missing], deep).expect("assign");
+        library.set_missing(&[missing], Some(1)).expect("missing");
+
+        assert_eq!(tracks_for_vibe(&library, None).expect("all"), vec![a, b]);
+        assert_eq!(
+            tracks_for_vibe(&library, Some("Dubs/Deep")).expect("scoped"),
+            vec![a]
+        );
+        assert_eq!(
+            tracks_for_vibe(&library, Some("Nope"))
+                .expect_err("missing vibe")
+                .code(),
+            ErrorCode::NotFound
+        );
+        assert_eq!(
+            tracks_for_vibe(&library, Some("a%%b"))
+                .expect_err("invalid vibe")
+                .code(),
+            ErrorCode::InvalidVibe
+        );
     }
 }

@@ -1,6 +1,6 @@
 import { Play } from "lucide-react";
 import type { DuplicateKind } from "../bindings/DuplicateKind";
-import { formatAudio, formatDuration, trackTitle } from "../lib/format";
+import { formatAudio, formatDuration, plural, trackTitle } from "../lib/format";
 import type { TrackId } from "../lib/types";
 import {
   cancelDuplicates,
@@ -121,16 +121,14 @@ export function DuplicatesView() {
           <p className="lead" role="status">
             {report.pairs.length === 0
               ? "No matching pairs found."
-              : `${report.pairs.length.toLocaleString()} matching ${report.pairs.length === 1 ? "pair" : "pairs"}`}
+              : plural(report.pairs.length, "matching pair")}
             {report.cancelled &&
               " The search was stopped, so some groups weren't compared."}
           </p>
           {report.failed.length > 0 && (
             <details className="card">
               <summary>
-                {report.failed.length.toLocaleString()}{" "}
-                {report.failed.length === 1 ? "file" : "files"} could not be
-                checked
+                {plural(report.failed.length, "file")} could not be checked
               </summary>
               <ul className="duplicate-failures">
                 {report.failed.map(({ path, reason }) => (
