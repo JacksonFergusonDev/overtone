@@ -54,7 +54,7 @@ const PREVIEW: MirrorPreview = {
       {
         remote_track_id: 1,
         file_name: "New.flac",
-        file_size: 50 * 1024 * 1024,
+        file_size: 50_000_000,
         audio_hash: "h",
       },
     ],
@@ -66,8 +66,8 @@ const PREVIEW: MirrorPreview = {
     already: 18,
     missing_vibes: [],
   },
-  download_bytes: 50 * 1024 * 1024,
-  free_bytes: 10 * 1024 * 1024 * 1024,
+  download_bytes: 50_000_000,
+  free_bytes: 10_000_000_000,
   fits: true,
   server_vibes: [
     { slug: "dubs", path: "Dubs" },
@@ -86,7 +86,7 @@ const REPORT: ServerMirrorReport = {
   cancelled: false,
   stopped: null,
   missing_vibes: [],
-  bytes_downloaded: 50 * 1024 * 1024,
+  bytes_downloaded: 50_000_000,
   edits_sent: 0,
   edits_rejected: 0,
 };
@@ -183,7 +183,7 @@ describe("MirrorCard", () => {
     vi.spyOn(backend, "mirrorPreview").mockResolvedValue({
       ...PREVIEW,
       // More than the download, but not with the space a pass leaves free.
-      free_bytes: 60 * 1024 * 1024,
+      free_bytes: 60_000_000,
       fits: false,
     });
     const user = userEvent.setup();

@@ -6,12 +6,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use overtone_audio::analysis::duplicates::{self, AcousticMatch, Recording};
 use overtone_ffmpeg::Ffmpeg;
-use overtone_model::{Track, TrackId};
+use overtone_model::{Track, TrackId, unix_millis};
 use rayon::prelude::*;
 use serde::Serialize;
 use ts_rs::TS;
-
-use crate::scan::unix_millis;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, TS)]
 #[serde(rename_all = "snake_case")]

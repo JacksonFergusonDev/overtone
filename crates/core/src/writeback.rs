@@ -255,7 +255,7 @@ pub fn is_writable(field: MetadataField) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tags::modified_millis;
+    use crate::modified_millis;
     use overtone_library::{ScannedTrack, UpsertOutcome};
     use overtone_testkit::{Fixture, Signal, TempLibrary};
 

@@ -198,7 +198,7 @@ pub fn evict_cache_if_needed(
     host: &CompanionHost,
     keep: Option<TrackId>,
 ) -> Result<usize, CompanionError> {
-    let limit_bytes = host.cache_limit_mb.saturating_mul(1024 * 1024);
+    let limit_bytes = cache_limit_bytes(host.cache_limit_mb);
     let client = lib.companion_client();
     let mut total = client.companion_cache_total_bytes(&host.host_id)?;
     if total <= limit_bytes {
@@ -218,4 +218,20 @@ pub fn evict_cache_if_needed(
         evicted += 1;
     }
     Ok(evicted)
+}
+
+/// The stored cache limit in bytes. Limits are stored as 1024 to a gigabyte,
+/// so 4096 is the 4 GB the settings offer.
+fn cache_limit_bytes(stored: u64) -> u64 {
+    stored.saturating_mul(1_000_000_000) / 1024
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cache_limit_is_in_decimal_gigabytes() {
+        assert_eq!(cache_limit_bytes(4096), 4_000_000_000);
+    }
 }

@@ -345,9 +345,10 @@ pub(crate) fn clock(samples: u64, rate: u32) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
 }
 
-/// Bytes as megabytes with one decimal.
+/// Bytes as megabytes (1,000,000 bytes) with one decimal, as the app shows
+/// sizes.
 pub(crate) fn megabytes(bytes: u64) -> String {
     #[allow(clippy::cast_precision_loss)]
-    let mb = bytes as f64 / (1024.0 * 1024.0);
+    let mb = bytes as f64 / 1e6;
     format!("{mb:.1} MB")
 }

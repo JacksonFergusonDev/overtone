@@ -24,13 +24,6 @@ const ACTIONS: Record<RestoreAction, { label: string; style: string }> = {
   remove: { label: "Removed", style: "delete" },
 };
 
-/** Backups of a few crates are small, so this goes below 0.1 MB. */
-function backupSize(bytes: number): string {
-  return bytes < 100 * 1024
-    ? `${Math.max(1, Math.round(bytes / 1024))} KB`
-    : formatBytes(bytes);
-}
-
 /** Syncs and restores that stopped partway and need you. */
 export function InterruptedSyncs({ onChanged }: { onChanged: () => void }) {
   const interrupted = useSyncRecovery((s) => s.interrupted);
@@ -126,7 +119,7 @@ function RestorePreview({
       <h3 className="plan-title">{plan.target}</h3>
       <p className="dim">
         Backup from {formatDateTime(plan.made_at)} ·{" "}
-        {backupSize(plan.size_bytes)} ·{" "}
+        {formatBytes(plan.size_bytes, Math.ceil)} ·{" "}
         <span className="mono">{plan.backup_path}</span>
       </p>
       {!plan.changed ? (
@@ -362,7 +355,9 @@ export function SyncHistory({
                             <span className="dim">Missing</span>
                           ) : (
                             <span className="backup-cell">
-                              <span>{backupSize(backup.size_bytes)}</span>
+                              <span>
+                                {formatBytes(backup.size_bytes, Math.ceil)}
+                              </span>
                               <button
                                 type="button"
                                 className="btn btn-small"

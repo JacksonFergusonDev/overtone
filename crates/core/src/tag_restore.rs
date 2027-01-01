@@ -423,9 +423,8 @@ mod tests {
     use super::files::m4a::{M4a, atom, data, itunes_item, text_item};
     use super::files::{flac_with_blocks, id3_tag, mp3, text, vorbis_block};
     use super::*;
-    use crate::tags::{
-        CommentChange, apply_vibe_mirroring, modified_millis, restore_original_comments,
-    };
+    use crate::modified_millis;
+    use crate::tags::{CommentChange, apply_vibe_mirroring, restore_original_comments};
     use crate::writeback::{
         apply_tag_writes, plan_tag_writes, restore_original_tags, tracks_with_original_tags,
     };

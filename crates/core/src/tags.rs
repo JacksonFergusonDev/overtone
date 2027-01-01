@@ -17,7 +17,7 @@ use overtone_audio::tags::{
 };
 use overtone_fs::ProtectedRoots;
 use overtone_library::{Library, LibraryError, ScannedTrack};
-use overtone_model::{ErrorCode, MetadataField, Track, TrackId, UnixMillis, VibeId, VibePath};
+use overtone_model::{ErrorCode, MetadataField, Track, TrackId, VibeId, VibePath};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -260,15 +260,10 @@ fn apply_one(
     })
 }
 
-/// File modification time as stored in `tracks.modified_at`.
-pub fn modified_millis(metadata: &std::fs::Metadata) -> UnixMillis {
-    crate::modified_millis(metadata)
-}
-
 /// Whether the file is still the one the last scan read. Ask before writing.
 pub(crate) fn is_as_scanned(track: &Track) -> bool {
     std::fs::metadata(&track.path).is_ok_and(|stat| {
-        stat.len() == track.file_size && modified_millis(&stat) == track.modified_at
+        stat.len() == track.file_size && crate::modified_millis(&stat) == track.modified_at
     })
 }
 
@@ -299,7 +294,7 @@ pub(crate) fn refresh(
         .upsert_scanned(&ScannedTrack {
             path: track.path.clone(),
             file_size: stat.len(),
-            modified_at: modified_millis(&stat),
+            modified_at: crate::modified_millis(&stat),
             audio_hash,
             properties: metadata.properties,
             tags: metadata.tags,
@@ -312,6 +307,7 @@ pub(crate) fn refresh(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modified_millis;
     use overtone_library::UpsertOutcome;
     use overtone_testkit::{Fixture, Signal, TempLibrary};
 
@@ -344,6 +340,38 @@ mod tests {
             .create_vibe(&path.parse().expect("vibe"))
             .expect("create")
             .id
+    }
+
+    #[test]
+    fn a_file_dated_before_1970_keeps_the_date_a_scan_stored() {
+        let (mut temp, _, path) = setup();
+        let lib = &mut temp.library;
+        // Scans store the canonical path, which a temp folder's may not be.
+        let path = std::fs::canonicalize(path).expect("canonical");
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|file| {
+                file.set_modified(
+                    std::time::SystemTime::UNIX_EPOCH - std::time::Duration::from_mins(1),
+                )
+            })
+            .expect("date the file");
+        crate::scan::import_paths(lib, std::slice::from_ref(&path)).expect("scan");
+        let stored = path.display().to_string();
+        let scanned = |lib: &Library| {
+            let tracks = lib.tracks().expect("tracks");
+            tracks
+                .into_iter()
+                .find(|t| t.path == stored)
+                .expect("scanned")
+        };
+        let track = scanned(lib);
+        assert_eq!(track.modified_at, -60_000);
+
+        assert!(is_as_scanned(&track));
+        assert!(refresh(lib, &track, true).is_ok());
+        assert_eq!(scanned(lib).modified_at, -60_000);
     }
 
     fn rescan_outcome(library: &mut Library, path: &Path) -> UpsertOutcome {

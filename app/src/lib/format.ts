@@ -258,8 +258,20 @@ export function gridSourceTitle(modelUsed: string): string {
     : "DSP beat analysis";
 }
 
-/** A size in bytes as megabytes or gigabytes, such as `38.0 MB` or `1.2 GB`. */
-export function formatBytes(bytes: number): string {
-  const mb = bytes / (1024 * 1024);
-  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(1)} MB`;
+/**
+ * A size in bytes, such as `12 KB`, `38.0 MB` or `1.2 GB`. Units are decimal
+ * (1 MB is 1,000,000 bytes), as in Finder and on drive labels. Pass
+ * `Math.ceil` for space needed and `Math.floor` for space free, so a drive
+ * that is slightly too small never looks big enough.
+ */
+export function formatBytes(
+  bytes: number,
+  round: (value: number) => number = Math.round,
+): string {
+  // Rounding comes first, so 999,999,999 bytes is 1.0 GB, not 1000.0 MB.
+  const kb = round(bytes / 1e3);
+  const mb = round(bytes / 1e5) / 10;
+  if (mb >= 1000) return `${(round(bytes / 1e8) / 10).toFixed(1)} GB`;
+  if (kb >= 100) return `${mb.toFixed(1)} MB`;
+  return `${kb} KB`;
 }

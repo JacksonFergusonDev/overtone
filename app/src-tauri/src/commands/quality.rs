@@ -5,10 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use overtone_audio::analysis::{SpectrogramOptions, Waveform};
+use overtone_core::CoreError;
 use overtone_core::audit::{self, ANALYZER_VERSION, AuditOptions, AuditProgress, AuditReport};
 use overtone_core::library::Library;
 use overtone_core::model::{QualityReport, ReviewStatus, Track, TrackForensics, TrackId};
-use overtone_core::{CoreError, tags};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime, State};
 
@@ -166,7 +166,7 @@ pub fn spectrogram(
         .unwrap_or_else(|| PathBuf::from(&track.path));
     let metadata = std::fs::metadata(&audio)
         .map_err(|err| CommandError::io(format!("couldn't read {}: {err}", audio.display())))?;
-    let modified = tags::modified_millis(&metadata);
+    let modified = overtone_core::modified_millis(&metadata);
     std::fs::create_dir_all(cache_dir)
         .map_err(|err| CommandError::io(format!("couldn't create the image cache: {err}")))?;
     let png = cache_dir.join(cache_name(track_id, log, modified, ANALYZER_VERSION));

@@ -1,5 +1,6 @@
 import { plural } from "../lib/format";
 import { create } from "zustand";
+import { AUDIO_EXTENSIONS } from "../bindings/audioExtensions";
 import { backend, errorMessage } from "../lib/backend";
 import { open, type OpenDialogOptions } from "../lib/fileDialog";
 import type {
@@ -356,21 +357,7 @@ export async function revealCheckFile(itemId: number): Promise<void> {
   }
 }
 
-const AUDIO_AND_ARCHIVE_EXTENSIONS = [
-  "flac",
-  "wav",
-  "aiff",
-  "aif",
-  "alac",
-  "mp3",
-  "aac",
-  "m4a",
-  "ogg",
-  "opus",
-  "wma",
-  "zip",
-  "7z",
-];
+const AUDIO_AND_ARCHIVE_EXTENSIONS = [...AUDIO_EXTENSIONS, "zip", "7z"];
 
 /** Checks the audio files or archives chosen in the system's dialog. */
 export async function chooseCheckFiles(): Promise<void> {
