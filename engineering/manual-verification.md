@@ -580,6 +580,7 @@ See [Quick Double decision](decisions/quick-double.md) and [Quick Double plan](p
 - [ ] On Android, pick several files from a cloud provider in **Check** with one unavailable (for example, not downloaded while offline), and confirm the rest are checked and the missing one is listed as skipped. Tap **Clear** and confirm the app's cache size drops back in system settings.
 - [ ] On Android, turn on **Don't keep activities** in developer options, then pick a folder with **Check folder…** and open **Check** again. Confirm the check runs and the folder isn't added under **Settings > Library folders**.
 - [ ] Check the **Check** view and its inspection screen at default (`1280x860`), minimum (`840x560`), and phone (`390x844`) window sizes.
+- [ ] In the packaged app, inspect a file from **Check** and a track in the track inspector. In each, `Shift =`, `+` on a numeric keypad, and `=` zoom the spectrogram in by one step (1.5×) per press. On Check's page, scroll to the end of the file details at the default and minimum window sizes. Checked in Chromium with the mock backend on December 31, 2026, with a simulated keypad event; the app's own web view and a real keypad are still open.
 
 ## Android APK
 

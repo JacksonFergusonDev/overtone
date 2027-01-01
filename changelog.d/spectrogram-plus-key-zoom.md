@@ -1,0 +1,1 @@
+- Pressing `+` now zooms in on the spectrogram in the track inspector and in **Check**. Before, only `=` did.

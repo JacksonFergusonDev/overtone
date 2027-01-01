@@ -8,7 +8,6 @@ import {
   FolderSearch,
   Pause,
   Play,
-  RotateCcw,
   ScanSearch,
   X,
 } from "lucide-react";
@@ -30,7 +29,6 @@ import {
 } from "../lib/platform";
 import { errorMessage } from "../lib/backend";
 import { notifyError } from "../store/toasts";
-import { FULL_VIEWPORT, highEndViewport } from "../lib/inspectViewport";
 import type { CheckedFile, Track } from "../lib/types";
 import {
   cancelCheck,
@@ -66,7 +64,7 @@ import {
   type ExternalSpectrogramSource,
 } from "./InteractiveSpectrogram";
 import { InfoButton } from "./InfoButton";
-import { SpectrogramZoomButtons } from "./SpectrogramZoomButtons";
+import { SpectrogramControls } from "./SpectrogramControls";
 import { CheckIcon } from "./icons";
 
 function formatCheckedAudio(item: CheckedFile): string {
@@ -156,24 +154,12 @@ function CheckInspectBody({
   });
   const {
     log,
-    setLogScale,
     showCutoff,
-    toggleCutoff,
     showGuides,
-    toggleGuides,
     showEvidence,
-    toggleEvidence,
     showProfile,
-    toggleProfile,
     viewport,
     setViewport,
-    resetViewport,
-    zoomBy,
-    zoomed,
-    tZoom,
-    fZoom,
-    highEndActive,
-    highEndLabel,
     hoverSec,
     setHoverSec,
   } = inspection;
@@ -295,7 +281,11 @@ function CheckInspectBody({
             </button>
           )}
           {visible.length > 1 && (
-            <div className="inspect-step-group">
+            <div
+              className="inspect-stepper"
+              role="group"
+              aria-label="File list"
+            >
               <button
                 type="button"
                 className="icon-button"
@@ -306,7 +296,7 @@ function CheckInspectBody({
               >
                 <ChevronLeft size={16} aria-hidden="true" />
               </button>
-              <span className="dim small num">
+              <span className="num dim small">
                 {index + 1} / {visible.length}
               </span>
               <button
@@ -324,171 +314,116 @@ function CheckInspectBody({
         </div>
       </header>
 
-      <div
-        className="inspect-toolbar"
-        role="toolbar"
-        aria-label="Spectrogram controls"
-      >
-        <div className="inspect-toolbar-group">
-          <div className="segmented">
-            <button
-              type="button"
-              aria-pressed={!log}
-              onClick={() => setLogScale(false)}
-            >
-              Linear
-            </button>
-            <button
-              type="button"
-              aria-pressed={log}
-              onClick={() => setLogScale(true)}
-            >
-              Log
-            </button>
-          </div>
-          <div className="inspect-zoom-group">
-            <SpectrogramZoomButtons
-              className="btn btn-small"
-              zoomed={zoomed}
-              zoomBy={zoomBy}
+      <div className="inspect-scroll">
+        <section
+          className={`inspect-stage${showProfile ? " with-profile" : ""}`}
+          aria-label="Spectrogram"
+        >
+          <div className="inspect-stage-toolbar">
+            <SpectrogramControls
+              inspection={inspection}
+              sampleRate={sampleRate}
+              hasCutoff={item.report.cutoff_hz != null}
             />
-            <button
-              type="button"
-              className={`btn btn-small${highEndActive ? " active" : ""}`}
-              onClick={() =>
-                setViewport(
-                  highEndActive
-                    ? FULL_VIEWPORT
-                    : highEndViewport(viewport, sampleRate, log),
-                )
-              }
-            >
-              {highEndLabel}
-            </button>
-            <button
-              type="button"
-              className="btn btn-small"
-              aria-label="Reset zoom (0)"
-              title="Reset zoom (0)"
-              disabled={!zoomed}
-              onClick={resetViewport}
-            >
-              <RotateCcw size={13} aria-hidden="true" />
-              Reset
-            </button>
-            {zoomed && (
-              <span className="dim small num">
-                {tZoom.toFixed(1)}× T · {fZoom.toFixed(1)}× F
+          </div>
+
+          {specLoading && (
+            <div className="inspect-analysis-status" role="status">
+              <span className="inspect-analysis-label">
+                Rendering spectrogram…
               </span>
-            )}
-          </div>
-        </div>
-        <div className="inspect-toolbar-group">
-          <button
-            type="button"
-            className={`btn btn-small${showCutoff ? " active" : ""}`}
-            aria-pressed={showCutoff}
-            onClick={toggleCutoff}
-          >
-            Cutoff
-          </button>
-          <button
-            type="button"
-            className={`btn btn-small${showGuides ? " active" : ""}`}
-            aria-pressed={showGuides}
-            onClick={toggleGuides}
-          >
-            Guides
-          </button>
-          <button
-            type="button"
-            className={`btn btn-small${showEvidence ? " active" : ""}`}
-            aria-pressed={showEvidence}
-            onClick={toggleEvidence}
-          >
-            Evidence
-          </button>
-          <button
-            type="button"
-            className={`btn btn-small${showProfile ? " active" : ""}`}
-            aria-pressed={showProfile}
-            onClick={toggleProfile}
-          >
-            Profile
-          </button>
-        </div>
-      </div>
+            </div>
+          )}
 
-      {specLoading && (
-        <div className="inspect-analysis-bar" role="status">
-          <span className="small dim">Rendering spectrogram…</span>
-        </div>
-      )}
-
-      <div className="inspect-stage">
-        <InteractiveSpectrogram
-          track={syntheticTrack}
-          log={log}
-          viewport={viewport}
-          onViewportChange={setViewport}
-          showCutoff={showCutoff}
-          showGuides={showGuides}
-          showEvidence={showEvidence}
-          showProfile={showProfile}
-          forensics={forensics}
-          forensicsLoading={forensicsLoading}
-          hoverSec={hoverSec}
-          onHoverSec={setHoverSec}
-          external={externalSource}
-        />
-      </div>
-
-      <div className="inspect-cards">
-        <section className="inspect-card">
-          <div className="inspect-card-head">
-            <h2 className="inspector-heading">Quality analysis</h2>
-            <InfoButton topic="quality" />
-            <VerdictBadge quality={item.report} />
-          </div>
-          <dl className="facts">
-            <dt>Cutoff</dt>
-            <dd className="num">{formatHz(item.report.cutoff_hz)}</dd>
-            <dt>Confidence</dt>
-            <dd className="num">{formatPercent(item.report.confidence)}</dd>
-            {item.report.model && <SecondOpinionFacts quality={item.report} />}
-          </dl>
-          {item.report.reason && <p className="reason">{item.report.reason}</p>}
+          <InteractiveSpectrogram
+            track={syntheticTrack}
+            log={log}
+            viewport={viewport}
+            onViewportChange={setViewport}
+            showCutoff={showCutoff}
+            showGuides={showGuides}
+            showEvidence={showEvidence}
+            showProfile={showProfile}
+            forensics={forensics}
+            forensicsLoading={forensicsLoading}
+            hoverSec={hoverSec}
+            onHoverSec={setHoverSec}
+            external={externalSource}
+          />
         </section>
 
-        <section className="inspect-card">
-          <h2 className="inspector-heading">File</h2>
-          <dl className="facts">
-            <dt>Audio</dt>
-            <dd className="num">{formatCheckedAudio(item)}</dd>
-            <dt>Duration</dt>
-            <dd className="num">{formatDuration(item.duration_ms)}</dd>
-            <dt>Size</dt>
-            <dd className="num">{formatBytes(item.file_size)}</dd>
-            {item.decoded_with_ffmpeg && (
-              <>
-                <dt>Decoder</dt>
-                <dd>ffmpeg fallback</dd>
-              </>
-            )}
-            <dt>Source</dt>
-            <dd className="mono small" style={{ wordBreak: "break-all" }}>
-              {item.source_path}
-            </dd>
-            {item.archive_entry && (
-              <>
-                <dt>Entry</dt>
-                <dd className="mono small" style={{ wordBreak: "break-all" }}>
-                  {item.archive_entry}
+        <div className="inspect-details-layout">
+          <section className="details-section" aria-label="Quality analysis">
+            <h4>
+              <span>Quality analysis</span>
+              <InfoButton topic="quality" />
+            </h4>
+            <dl className="facts">
+              <div>
+                <dt>Verdict</dt>
+                <dd>
+                  <VerdictBadge quality={item.report} />
                 </dd>
-              </>
+              </div>
+              <div>
+                <dt>Cutoff</dt>
+                <dd className="num">
+                  {formatHz(item.report.cutoff_hz) || "None found"}
+                </dd>
+              </div>
+              <div>
+                <dt>Confidence</dt>
+                <dd className="num">
+                  {formatPercent(item.report.confidence) || "Unknown"}
+                </dd>
+              </div>
+              {item.report.model && (
+                <SecondOpinionFacts quality={item.report} />
+              )}
+            </dl>
+            {item.report.reason && (
+              <p className="reason">{item.report.reason}</p>
             )}
-          </dl>
-        </section>
+          </section>
+
+          <section className="details-section" aria-label="File">
+            <h4>File</h4>
+            <dl className="facts">
+              <div>
+                <dt>Audio</dt>
+                <dd className="num">{formatCheckedAudio(item)}</dd>
+              </div>
+              <div>
+                <dt>Duration</dt>
+                <dd className="num">{formatDuration(item.duration_ms)}</dd>
+              </div>
+              <div>
+                <dt>Size</dt>
+                <dd className="num">{formatBytes(item.file_size)}</dd>
+              </div>
+              {item.decoded_with_ffmpeg && (
+                <div>
+                  <dt>Decoder</dt>
+                  <dd>ffmpeg fallback</dd>
+                </div>
+              )}
+              <div className="fact-wide">
+                <dt>Source</dt>
+                <dd className="mono small" style={{ wordBreak: "break-all" }}>
+                  {item.source_path}
+                </dd>
+              </div>
+              {item.archive_entry && (
+                <div className="fact-wide">
+                  <dt>Entry</dt>
+                  <dd className="mono small" style={{ wordBreak: "break-all" }}>
+                    {item.archive_entry}
+                  </dd>
+                </div>
+              )}
+            </dl>
+          </section>
+        </div>
       </div>
     </div>
   );
