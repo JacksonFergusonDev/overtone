@@ -295,33 +295,38 @@ export const EXPLANATIONS = {
   "visualizer.kaleidoscope": {
     title: "How Kaleidoscope works",
     intro: [
-      `Thousands of metal blocks, laid out by folding mirrors, with light burning underneath. On the bar grid they refold from one of four shapes into the next. ${VISUALIZER_REACTS}`,
+      `A machine of metal blocks, laid out by folding mirrors, over a furnace. On the bar grid it refolds from one of four shapes into the next. ${VISUALIZER_REACTS}`,
     ],
     list: [
       {
         label: "Kick",
-        text: "A ring of blocks is thrown up and runs outward.",
+        text: "A figure of blocks is punched up, a different one each time.",
       },
       {
         label: "Bass",
-        text: "Light swells through the seams: wide for low notes, tight for high ones.",
+        text: "The furnace burns higher for as long as it lasts, and spreads wider for low notes.",
       },
-      { label: "Mids", text: "Some of the blocks glow from within." },
-      { label: "Vocals", text: "The heart in the middle burns brighter." },
+      {
+        label: "Mids",
+        text: "Inlaid lines light up, each block on its own notes.",
+      },
+      { label: "Vocals", text: "A beam of light stands on the heart." },
       {
         label: "Snare or clap",
-        text: "The spokes light up outward, block by block.",
+        text: "Blocks tip like slats and flash the accent color.",
       },
       {
         label: "Hats and highs",
-        text: "Single blocks glint, and the edges catch a fine light.",
+        text: "Sparks jump from the seams, and embers rise.",
       },
-      { label: "Downbeat", text: "The mirrors turn one step." },
       {
-        label: "Build",
-        text: "The blocks sink, the light drains inward, and a spire rises.",
+        label: "Downbeat",
+        text: "The mirrors turn one step, and the pattern refolds.",
       },
-      { label: "Drop", text: "The spire falls and a wave throws it all up." },
+      {
+        label: "Build and drop",
+        text: "The mirrors close in around a rising spire, then spring open as blocks tear loose and hang over the fire.",
+      },
     ],
   },
   "visualizer.oscilloscope": {

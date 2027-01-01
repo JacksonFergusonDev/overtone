@@ -1,43 +1,53 @@
-//! Runs the Kaleidoscope's two passes on the shared rig: the blocks, drawn as
-//! HDR light, and the grade that turns that light and its bloom into the frame.
+//! Runs the Kaleidoscope's passes on the shared rig: the blocks drawn as HDR
+//! light, the sparks over them, and the grade that turns that light and its
+//! bloom into the frame.
 
-use encase::ShaderType;
+use encase::{ShaderType, StorageBuffer};
 
-use super::motion::{FOLDS, HATS, Motion, REACH, RINGS, SNARES, STRIDE};
+use super::motion::{Camera, FOCUS, FOLDS, HATS, Motion, REACH, RINGS, STRIDE};
+use super::wall::{BLOCKS as PARTS, Part};
 use crate::gpu::{Vec2, Vec3, Vec4, bind, shader, uniform_buffer, write_uniform};
 use crate::pace::Level;
-use crate::rig::{self, Rig};
+use crate::rig::{self, Dots, Rig};
 
 /// Most pixels on the picture's short side.
 const PICTURE_SIDE: u32 = 2160;
+/// Embers and sparks, most of which are between two hits and hidden.
+const SPARKS: u32 = 6_000;
 
 /// Matches `Params` in `shaders/common.wgsl`.
 #[derive(ShaderType)]
 struct Params {
     mirrors: Vec4,
-    turn: Vec3,
+    turn: Vec2,
     ceiling: f32,
+    round: f32,
     cell: Vec4,
     light: Vec3,
     glow: f32,
     accent: Vec3,
-    metal: Vec3,
-    mids: f32,
-    eye: Vec4,
-    lamp: Vec2,
     highs: f32,
+    metal: Vec3,
     drain: f32,
+    eye: Vec3,
+    lens: f32,
+    right: Vec3,
+    focus: f32,
+    up: Vec3,
+    fire: f32,
+    ahead: Vec3,
+    embers: f32,
+    lamp: Vec2,
+    beam: Vec2,
     reach: f32,
     stride: f32,
+    drop_strength: f32,
+    drop_age: f32,
     folds: [Vec4; FOLDS],
-    claps: [Vec4; SNARES],
-    glints: [Vec4; HATS],
+    sparks: [Vec4; HATS],
     rings: [Vec4; RINGS],
     tops: [Vec4; RINGS / 4],
 }
-
-/// How far the camera is from the floor, in half screen heights.
-const EYE_HEIGHT: f32 = 2.1;
 
 impl Params {
     fn of(motion: &Motion) -> Self {
@@ -45,29 +55,35 @@ impl Params {
         // The mirror at angle `a` keeps the side below it.
         let normal = |a: f32| Vec2::new(-a.sin(), a.cos());
         let [first, second] = shape.mirrors.to_array().map(normal);
+        let camera = &motion.camera;
         Self {
             mirrors: Vec4::new(first.x, first.y, second.x, second.y),
-            turn: Vec3::new(
-                shape.turn.cos(),
-                shape.turn.sin(),
-                shape.mirrors.min_element(),
-            ),
+            turn: Vec2::from_angle(shape.turn),
             ceiling: motion.ceiling(),
+            round: shape.round,
             cell: shape.cell.extend(shape.bond).extend(shape.seam),
             light: shape.light,
             glow: motion.glow,
             accent: shape.accent,
-            metal: shape.metal,
-            mids: motion.mids,
-            eye: motion.eye.extend(EYE_HEIGHT).extend(motion.zoom),
-            lamp: Vec2::new(motion.lamp.cos(), motion.lamp.sin()),
             highs: motion.highs,
+            metal: shape.metal,
             drain: motion.drain,
+            eye: camera.eye,
+            lens: Camera::LENS,
+            right: camera.right,
+            focus: FOCUS,
+            up: camera.up,
+            fire: motion.fire,
+            ahead: camera.ahead,
+            embers: motion.embers,
+            lamp: Vec2::from_angle(motion.lamp),
+            beam: motion.beam,
             reach: REACH,
             stride: STRIDE,
+            drop_strength: motion.flight.strength,
+            drop_age: motion.flight.age,
             folds: motion.folds.map(|f| Vec4::new(f.x, f.y, 0.0, 0.0)),
-            claps: motion.claps.map(|c| c.extend(0.0)),
-            glints: motion.glints.map(|g| Vec4::new(g.x, g.y, 0.0, 0.0)),
+            sparks: motion.sparks,
             rings: motion.rings,
             tops: std::array::from_fn(|i| {
                 Vec4::from_array(std::array::from_fn(|j| motion.tops[i * 4 + j]))
@@ -78,6 +94,8 @@ impl Params {
 
 /// The pass that draws the blocks into the rig's picture.
 pub const BLOCKS: &str = shader!("shaders/common.wgsl", "shaders/blocks.wgsl");
+/// Places the embers and sparks.
+pub const SPARKS_PLACE: &str = shader!("shaders/common.wgsl", "shaders/sparks.wgsl");
 /// The pass that turns the picture and its bloom into the frame.
 pub const GRADE: &str = shader!("shaders/common.wgsl", "shaders/grade.wgsl");
 
@@ -88,8 +106,12 @@ pub struct Gpu {
     level: Level,
     target: [u32; 2],
     params: wgpu::Buffer,
+    parts: wgpu::Buffer,
+    /// The parts as the GPU reads them, kept to save allocating each frame.
+    packed: Vec<u8>,
     scene: wgpu::BindGroup,
     light: wgpu::RenderPipeline,
+    sparks: Dots,
     grade: wgpu::RenderPipeline,
     /// Whether the rig has a picture to draw into yet.
     sized: bool,
@@ -99,11 +121,25 @@ impl Gpu {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, output: wgpu::TextureFormat) -> Self {
         let rig = Rig::new(device, queue);
         let params = uniform_buffer::<Params>(device, "kaleidoscope params");
+        let parts = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("kaleidoscope wall"),
+            size: <[Part; PARTS] as encase::ShaderSize>::SHADER_SIZE.get(),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("kaleidoscope"),
-            entries: &[rig::entry(0, rig::uniform_type())],
+            entries: &[
+                rig::entry(0, rig::uniform_type()),
+                rig::entry(1, rig::storage_type()),
+            ],
         });
-        let scene = bind(device, &layout, 0, &[params.as_entire_binding()]);
+        let scene = bind(
+            device,
+            &layout,
+            0,
+            &[params.as_entire_binding(), parts.as_entire_binding()],
+        );
         Self {
             light: rig.light(
                 device,
@@ -113,12 +149,15 @@ impl Gpu {
                 BLOCKS,
                 "blocks",
             ),
+            sparks: rig.dots(device, &layout, "kaleidoscope sparks", SPARKS_PLACE, SPARKS),
             grade: rig.grade(device, &layout, None, GRADE, "finish", output),
             rig,
             queue: queue.clone(),
             level: Level::default(),
             target: [1, 1],
             params,
+            parts,
+            packed: Vec::new(),
             scene,
             sized: false,
         }
@@ -162,14 +201,20 @@ impl Gpu {
     ) {
         assert!(self.sized, "resize the Kaleidoscope before drawing");
         write_uniform(queue, &self.params, &Params::of(motion));
+        StorageBuffer::new(&mut self.packed)
+            .write(motion.wall.parts.as_ref())
+            .expect("the wall has a fixed size");
+        queue.write_buffer(&self.parts, 0, &self.packed);
         #[allow(clippy::cast_possible_truncation)]
         self.rig.set_time(queue, motion.time as f32, step);
 
+        self.rig.place(encoder, &[(&self.sparks, &self.scene)]);
         {
             let mut pass = self.rig.draw(encoder);
             pass.set_pipeline(&self.light);
             pass.set_bind_group(1, &self.scene, &[]);
             pass.draw(0..3, 0..1);
+            self.rig.draw_dots(&mut pass, &self.sparks);
         }
         self.rig.bloom(encoder);
         let mut pass = rig::begin(encoder, "kaleidoscope", target);
@@ -180,6 +225,7 @@ impl Gpu {
         pass.draw(0..3, 0..1);
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,6 +235,7 @@ mod tests {
     use crate::music::Conductor;
 
     const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+    const PLACE: &str = shader!("../shaders/dots_place.wgsl");
     /// A multiple of 64 wide, so rows need no padding.
     const SIZE: [u32; 2] = [640, 400];
     const DT: f32 = 1.0 / 60.0;
@@ -197,9 +244,14 @@ mod tests {
     fn shaders_are_valid() {
         check_shader("blocks", &rig::light_source(BLOCKS));
         check_shader("grade", &rig::grade_source(GRADE));
+        check_shader(
+            "sparks",
+            &format!("{}\n{PLACE}", rig::light_source(SPARKS_PLACE)),
+        );
     }
 
-    /// Plays two seconds of a steady groove in `look`, then `hit` for one
+    /// Plays a second and a half of a steady groove, too short for a kick
+    /// to turn the mirrors without a beat grid, in `look`, then `hit` for one
     /// frame and `later` more frames of groove. Returns the luma of
     /// every pixel, top row first, or `None` without a GPU.
     fn picture(look: usize, hit: impl Fn(&mut Frame), later: usize) -> Option<Vec<u8>> {
@@ -218,8 +270,8 @@ mod tests {
         let mut struck = groove.clone();
         hit(&mut struck);
         let mut conductor = Conductor::default();
-        for step in 0..=120 + later {
-            let frame = if step == 120 { &struck } else { &groove };
+        for step in 0..=90 + later {
+            let frame = if step == 90 { &struck } else { &groove };
             let beat = conductor.step(DT, frame);
             scene.update(DT, &conductor.moment(frame, &beat));
         }
@@ -323,23 +375,19 @@ mod tests {
     }
 
     #[test]
-    fn a_kick_lights_the_ring_it_has_reached_and_not_the_rest() {
-        // 18 frames on, the wave is about 0.46 from the middle.
-        let (Some(without), Some(with)) =
-            (picture(0, |_| {}, 18), picture(0, |f| f.kick_hit = 1.0, 18))
-        else {
+    fn a_kick_changes_its_own_blocks_and_not_the_rest() {
+        let strike = |f: &mut Frame| f.kick_hit = 1.0;
+        let (Some(without), Some(with)) = (picture(0, |_| {}, 8), picture(0, strike, 8)) else {
             return;
         };
-        let gain = |from, to| ring(&with, from, to) - ring(&without, from, to);
-        assert!(
-            gain(0.38, 0.54) > 8.0,
-            "the crest adds {}",
-            gain(0.38, 0.54)
-        );
-        assert!(
-            gain(1.1, 1.6).abs() < 2.0,
-            "the edge feels {}",
-            gain(1.1, 1.6)
-        );
+        let changed = without
+            .iter()
+            .zip(&with)
+            .filter(|(a, b)| a.abs_diff(**b) > 16)
+            .count();
+        assert!(changed > with.len() / 100, "only {changed} pixels change");
+        assert!(changed < with.len() / 3, "{changed} pixels change");
+        let gain = ring(&with, 1.4, 2.0) - ring(&without, 1.4, 2.0);
+        assert!(gain.abs() < 2.0, "the edge feels {gain}");
     }
 }

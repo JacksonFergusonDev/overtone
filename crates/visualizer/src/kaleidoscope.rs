@@ -1,9 +1,11 @@
-//! Kaleidoscope: a relief of metal blocks laid out by folding mirrors, with
-//! light burning underneath, drawn in HDR with bloom and a film grade.
+//! Kaleidoscope: a machine of metal blocks laid out by folding mirrors,
+//! standing over a furnace, drawn in HDR with bloom and a film grade.
 //!
-//! One full-screen pass on the shared [`rig`] walks a ray per pixel down
-//! through the relief, the rig blooms the light, and the grade turns both
-//! into the frame.
+//! The [`motion`] turns the music into what each part of the machine does,
+//! and the [`wall`] moves every block on its own springs. On the shared
+//! [`rig`], a full-screen pass walks a ray per pixel down through the blocks,
+//! a layer of particles draws the sparks, and the grade turns their light and
+//! its bloom into the frame.
 //!
 //! The idea of folding a brick wall with mirrors that move in steps comes
 //! from a Shadertoy sketch the maintainer shared, whose author isn't known.
@@ -12,7 +14,9 @@
 //! [`rig`]: crate::rig
 
 mod gpu;
+mod looks;
 mod motion;
+mod wall;
 
 use crate::events::MusicEvents;
 use crate::music::Moment;
@@ -65,12 +69,7 @@ impl Kaleidoscope {
     pub fn update(&mut self, dt: f32, moment: &Moment) {
         let dt = crate::frame_step(dt);
         self.step = dt.min(0.05);
-        self.motion.update(
-            self.step,
-            moment.events,
-            moment.levels,
-            moment.beat.music.vocal,
-        );
+        self.motion.update(self.step, moment);
     }
 
     /// Draws the latest moment to `target`.
@@ -88,7 +87,7 @@ impl Kaleidoscope {
     pub fn status(&self, events: &MusicEvents) -> String {
         format!(
             "{} drain {:.2}",
-            events.status(self.motion.swell, 0.0),
+            events.status(self.motion.fire, 0.0),
             self.motion.drain
         )
     }

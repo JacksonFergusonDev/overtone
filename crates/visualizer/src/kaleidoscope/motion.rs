@@ -1,24 +1,26 @@
-//! Moves the Kaleidoscope: a relief of metal blocks laid out by folding
-//! mirrors, with light burning underneath. Each musical event drives its own
-//! part of it.
+//! Moves the Kaleidoscope: a machine of metal blocks laid out by folding
+//! mirrors, standing over a furnace. Each musical event works its own part of
+//! the machine, in its own way.
 //!
-//! | Music          | Kaleidoscope                                             |
-//! | -------------- | -------------------------------------------------------- |
-//! | Kick           | A ring of blocks is thrown up and travels outward        |
-//! | Bass           | The light under the blocks swells through the seams,     |
-//! |                | wide for low notes and tight for high ones               |
-//! | Mids           | Some of the blocks glow from within, like lanterns       |
-//! | Vocals         | The heart in the middle warms                            |
-//! | Snare or clap  | The spokes light up block by block, outward              |
-//! | Hats           | Single blocks glint on the outer rings                   |
-//! | Highs          | The blocks' edges catch a fine light                     |
-//! | Downbeat       | The mirrors turn one step, and the pattern refolds       |
-//! | Build          | The relief sinks, the light drains inward, a spire rises |
-//! | Drop           | The spire falls and a wave throws everything up          |
+//! | Music          | Kaleidoscope                                              |
+//! | -------------- | --------------------------------------------------------- |
+//! | Kick           | A figure of blocks is punched up, another one each time   |
+//! | Bass           | The furnace below burns higher, for as long as it lasts   |
+//! | Mids           | Inlaid lines light up, each block on its own notes        |
+//! | Vocals         | A beam of light stands on the heart in the middle         |
+//! | Snare or clap  | A third of the blocks tip like slats and flash the accent |
+//! | Hats           | Sparks jump from the seams, and single blocks glint       |
+//! | Highs          | Embers rise out of the seams                              |
+//! | Downbeat       | The mirrors turn one step, and the pattern refolds        |
+//! | Build          | The mirrors close in, the blocks sink shut, a spire grows |
+//! |                | out of the middle, and the camera comes down to it        |
+//! | Drop           | The mirrors spring open, blocks tear loose and hang over  |
+//! |                | the blazing furnace, and the camera sweeps up             |
 //!
-//! Everything that depends only on the distance from the middle is worked out
-//! here, into `rings`, so the shader reads one table however many kicks are
-//! on their way out.
+//! Nothing that holds the machine's shape follows the bass: a rolling bass
+//! line swings its level several times a second, which would shake the whole
+//! picture. It also sets off the kick detector, so `KickGate` sorts out the
+//! hits that fall where a kick would.
 
 // Table indices are small and the shaders read f32, so these casts cannot
 // lose anything that matters.
@@ -28,17 +30,20 @@
     clippy::cast_sign_loss
 )]
 
-use std::f32::consts::{FRAC_PI_2, FRAC_PI_3, FRAC_PI_4, FRAC_PI_6, FRAC_PI_8, TAU};
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 use super::LOOKS;
+use super::looks::{KALEIDOSCOPE_LOOKS, Shape, bell};
+use super::wall::{Bond, FIGURES, Flight, Shown, Spot, Wall};
 use crate::events::MusicEvents;
+use crate::frame::SPECTRUM_BINS;
 use crate::gpu::{Vec2, Vec3, Vec4};
 use crate::hits::{Hits, Random, SPENT};
-use crate::levels::{Levels, ease, envelope, smoothstep};
+use crate::levels::{Levels, ease, smoothstep};
+use crate::music::Moment;
 
-pub const KICKS: usize = 6;
-pub const SNARES: usize = 3;
-pub const HATS: usize = 4;
+/// Bursts of sparks in the air at once.
+pub const HATS: usize = 6;
 /// Mirrors the plane is folded by after the ones that make the sectors.
 pub const FOLDS: usize = 4;
 /// Entries of the radial table, and the distance the last one stands for, in
@@ -51,267 +56,142 @@ pub const STRIDE: f32 = 0.15;
 /// That, and half the diagonal of the largest block, whose height is that of
 /// its middle.
 const CLEARANCE: f32 = STRIDE + 0.13;
+/// The height the camera turns about.
+pub const FOCUS: f32 = 0.22;
 
-/// Kicks start this far out and travel this far per second.
-const WAVE_START: f32 = 0.06;
-const WAVE_SPEED: f32 = 1.35;
-/// A kick's wave is gone by the time it gets this far.
-const WAVE_END: f32 = 1.05;
-const DROP_SPEED: f32 = 1.15;
 /// Seconds a change of look takes.
 pub const MORPH_SECONDS: f32 = 3.0;
 /// Seconds a step of the mirrors takes to cover 63% of the way.
-const STEP_SECONDS: f32 = 0.16;
+const STEP_SECONDS: f32 = 0.17;
 /// Without a bar grid, the mirrors step on a kick at least this far apart.
 const UNGRIDDED_STEP: f32 = 1.9;
+/// Groups of notes the inlays listen to.
+const NOTES: usize = 24;
+/// Seconds after which the embers' clock starts over. Every ember lives a
+/// whole number of times in it, so the restart doesn't show.
+pub const EMBER_CLOCK: f32 = 64.0;
 
-type Rgb = [f32; 3];
-
-/// The shape and colors of one look.
-#[derive(Debug, Clone, Copy)]
-struct Look {
-    /// Angles of the two mirrors that cut the quarter plane into sectors. A
-    /// quarter turn leaves the quarter as it is.
-    mirrors: [f32; 2],
-    /// Turn between one inner fold and the next.
-    turn: f32,
-    /// How far apart the inner mirrors stand.
-    spread: f32,
-    /// Size of a block with its share of the seam, in half screen heights.
-    cell: [f32; 2],
-    /// How far every other row is shifted, in blocks.
-    bond: f32,
-    /// Width of the seams.
-    seam: f32,
-    /// How much the heights of neighboring blocks differ.
-    jitter: f32,
-    /// How much of each relief: a dome, a crater's rim, terraces, and towers.
-    relief: [f32; 4],
-    /// The light under the blocks, the accent, and the metal, in linear light.
-    light: Rgb,
-    accent: Rgb,
-    metal: Rgb,
+/// Tells kicks from the notes of a bass line.
+#[derive(Debug, Clone)]
+struct KickGate {
+    since: f32,
 }
 
-/// Citadel, snowflake, amphitheater, and towers.
-const KALEIDOSCOPE_LOOKS: [Look; LOOKS] = [
-    Look {
-        mirrors: [FRAC_PI_4, FRAC_PI_2],
-        turn: FRAC_PI_4,
-        spread: 1.0,
-        cell: [0.16, 0.08],
-        bond: 0.5,
-        seam: 0.007,
-        jitter: 0.14,
-        relief: [1.0, 0.0, 0.0, 0.0],
-        light: [1.0, 0.34, 0.06],
-        accent: [0.35, 0.75, 1.0],
-        metal: [0.62, 0.5, 0.46],
-    },
-    Look {
-        mirrors: [FRAC_PI_3, FRAC_PI_6],
-        turn: FRAC_PI_3,
-        spread: 0.8,
-        cell: [0.21, 0.055],
-        bond: 0.5,
-        seam: 0.006,
-        jitter: 0.1,
-        relief: [0.0, 1.0, 0.0, 0.0],
-        light: [0.07, 0.42, 1.0],
-        accent: [1.0, 0.5, 0.72],
-        metal: [0.42, 0.52, 0.68],
-    },
-    Look {
-        mirrors: [FRAC_PI_4, FRAC_PI_8],
-        turn: FRAC_PI_4,
-        spread: 0.65,
-        cell: [0.095, 0.095],
-        bond: 0.0,
-        seam: 0.006,
-        jitter: 0.07,
-        relief: [0.0, 0.0, 1.0, 0.0],
-        light: [0.52, 0.14, 1.0],
-        accent: [1.0, 0.72, 0.25],
-        metal: [0.52, 0.46, 0.64],
-    },
-    Look {
-        mirrors: [FRAC_PI_4, FRAC_PI_2],
-        turn: FRAC_PI_6,
-        spread: 1.25,
-        cell: [0.135, 0.135],
-        bond: 0.0,
-        seam: 0.009,
-        jitter: 0.3,
-        relief: [0.0, 0.0, 0.0, 1.0],
-        light: [0.04, 0.8, 0.42],
-        accent: [1.0, 0.5, 0.3],
-        metal: [0.45, 0.58, 0.54],
-    },
-];
+impl KickGate {
+    /// Two kicks are never closer than this, but the notes of a rolling bass
+    /// line often are.
+    const CLOSEST: f32 = 0.2;
 
-/// A look's numbers, gliding from one look to the next.
+    /// How hard a kick just landed, 0 when none did. `phase` is the playhead's
+    /// place in the bar.
+    fn strength(&mut self, dt: f32, events: &MusicEvents, phase: Option<f32>) -> f32 {
+        self.since += dt;
+        if !events.kick.hit || self.since < Self::CLOSEST {
+            return 0.0;
+        }
+        // Kicks fall on beats, next most often halfway between them. What
+        // falls off the grid is most likely bass.
+        let likely = phase.map_or(0.85, |phase| {
+            let at = phase * 16.0;
+            let (step, off) = (at.round() as usize, (at - at.round()).abs());
+            let place = match step % 4 {
+                0 => 1.0,
+                2 => 0.85,
+                _ => 0.65,
+            };
+            place * (1.0 - off * 0.5)
+        });
+        let strength = smoothstep(0.42, 0.8, events.kick.strength * likely);
+        if strength > 0.05 {
+            self.since = 0.0;
+            strength
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Where the camera stands.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Shape {
-    pub mirrors: Vec2,
-    pub turn: f32,
-    pub spread: f32,
-    pub cell: Vec2,
-    pub bond: f32,
-    pub seam: f32,
-    pub jitter: f32,
-    pub relief: Vec4,
-    pub light: Vec3,
-    pub accent: Vec3,
-    pub metal: Vec3,
+pub struct Camera {
+    pub eye: Vec3,
+    pub right: Vec3,
+    pub up: Vec3,
+    pub ahead: Vec3,
 }
 
-impl Shape {
-    fn of(look: &Look) -> Self {
+impl Camera {
+    /// Length of the lens, in half screen heights.
+    pub const LENS: f32 = 2.9;
+
+    /// Looking at the middle from `distance`, `tilt` from straight above.
+    fn orbit(around: f32, tilt: f32, distance: f32) -> Self {
+        let (sin, cos) = tilt.sin_cos();
+        let out = Vec3::new(around.cos(), around.sin(), 0.0);
+        let back = out * sin + Vec3::Z * cos;
         Self {
-            mirrors: Vec2::from(look.mirrors),
-            turn: look.turn,
-            spread: look.spread,
-            cell: Vec2::from(look.cell),
-            bond: look.bond,
-            seam: look.seam,
-            jitter: look.jitter,
-            relief: Vec4::from(look.relief),
-            light: Vec3::from(look.light),
-            accent: Vec3::from(look.accent),
-            metal: Vec3::from(look.metal),
+            eye: Vec3::Z * FOCUS + back * distance,
+            right: Vec3::new(-out.y, out.x, 0.0),
+            up: Vec3::Z * sin - out * cos,
+            ahead: -back,
         }
     }
-
-    /// `t` of the way from `a` to `b`. The mirrors swing and the blocks
-    /// change size, so the same blocks become the next pattern.
-    fn blend(a: &Self, b: &Self, t: f32) -> Self {
-        let lerp = |a: f32, b: f32| a + (b - a) * t;
-        Self {
-            mirrors: a.mirrors.lerp(b.mirrors, t),
-            turn: lerp(a.turn, b.turn),
-            spread: lerp(a.spread, b.spread),
-            cell: a.cell.lerp(b.cell, t),
-            bond: lerp(a.bond, b.bond),
-            seam: lerp(a.seam, b.seam),
-            jitter: lerp(a.jitter, b.jitter),
-            relief: a.relief.lerp(b.relief, t),
-            light: turn_hue(a.light, b.light, t),
-            accent: turn_hue(a.accent, b.accent, t),
-            metal: a.metal.lerp(b.metal, t),
-        }
-    }
-
-    /// The height of the relief `r` from the middle, before the music.
-    fn height(&self, r: f32) -> f32 {
-        let dome = 0.5 * bell(r, 0.0, 0.52);
-        let rim = 0.44 * bell(r, 0.6, 0.2) + 0.1 * bell(r, 0.0, 0.14);
-        let terraces =
-            (0.14 + 0.24 * (0.5 + 0.5 * (r * 15.0).cos())) * (1.0 - smoothstep(0.55, 1.1, r));
-        let towers = 0.3 * (1.0 - smoothstep(0.45, 1.05, r));
-        self.relief.dot(Vec4::new(dome, rim, terraces, towers))
-    }
-
-    #[cfg(test)]
-    fn numbers(&self) -> Vec<f32> {
-        [self.light, self.accent, self.metal]
-            .iter()
-            .flat_map(Vec3::to_array)
-            .chain(self.relief.to_array())
-            .chain(self.mirrors.to_array())
-            .chain(self.cell.to_array())
-            .chain([self.turn, self.spread, self.bond, self.seam, self.jitter])
-            .collect()
-    }
-}
-
-/// A color's hue as a share of the color wheel, its saturation, and its
-/// brightest channel.
-fn wheel(color: Vec3) -> Vec3 {
-    let (high, low) = (color.max_element(), color.min_element());
-    let spread = (high - low).max(1e-6);
-    let sixth = if color.x >= high {
-        (color.y - color.z) / spread
-    } else if color.y >= high {
-        2.0 + (color.z - color.x) / spread
-    } else {
-        4.0 + (color.x - color.y) / spread
-    };
-    Vec3::new(
-        (sixth / 6.0).rem_euclid(1.0),
-        (high - low) / high.max(1e-6),
-        high,
-    )
-}
-
-/// `t` of the way from `a` to `b` the short way round the color wheel, at a
-/// steady pace. Mixing the colors instead would pass through grey, since some
-/// looks' colors are nearly opposite.
-fn turn_hue(a: Vec3, b: Vec3, t: f32) -> Vec3 {
-    let (from, to) = (wheel(a), wheel(b));
-    let turn = (to.x - from.x + 0.5).rem_euclid(1.0) - 0.5;
-    let hue = (from.x + turn * t) * 6.0;
-    let mixed = from.lerp(to, t);
-    let channel = |at: f32| {
-        let x = ((hue + at).rem_euclid(6.0) - 3.0).abs() - 1.0;
-        mixed.z * (1.0 + (x.clamp(0.0, 1.0) - 1.0) * mixed.y)
-    };
-    Vec3::new(channel(0.0), channel(4.0), channel(2.0))
-}
-
-/// A bell curve around `middle`, 1 at its top.
-fn bell(r: f32, middle: f32, width: f32) -> f32 {
-    let x = (r - middle) / width;
-    (-x * x).exp()
 }
 
 /// Everything the shaders need to know about this moment.
 #[derive(Debug, Clone)]
 pub struct Motion {
     pub shape: Shape,
+    pub wall: Wall,
+    pub camera: Camera,
     /// Per ring, from the middle out: height of the blocks, how much heights
-    /// differ, the light under them, and the accent light of a passing wave.
+    /// differ, the light under them, and how far the hits move them.
     pub rings: [Vec4; RINGS],
     /// Per ring, a height that no block within `CLEARANCE` of it reaches.
     pub tops: [f32; RINGS],
     /// Per inner fold: where its mirrors stand.
     pub folds: [Vec2; FOLDS],
-    /// Per clap: how far out it is, its strength, and which spokes it runs
-    /// along (0 or 1).
-    pub claps: [Vec3; SNARES],
-    /// Per hat: which blocks glint, and how brightly.
-    pub glints: [Vec2; HATS],
-    /// How far the camera leans to the side.
-    pub eye: Vec2,
+    /// Per burst of sparks: where it starts, its age, and its strength.
+    pub sparks: [Vec4; HATS],
     /// Where the key light stands, as an angle.
     pub lamp: f32,
-    /// How much of the plane fits on screen: a build draws nearer.
-    pub zoom: f32,
-    pub swell: f32,
-    pub mids: f32,
+    /// How high the furnace burns.
+    pub fire: f32,
     pub highs: f32,
-    pub vocal: f32,
+    /// How bright and how tall the beam on the heart is.
+    pub beam: Vec2,
     pub drain: f32,
     /// Overall light: low in quiet passages and when paused.
     pub glow: f32,
+    /// The embers' clock, up to `EMBER_CLOCK`.
+    pub embers: f32,
+    /// How long ago the last drop was, and how big.
+    pub flight: Flight,
     /// Seconds the scene has run, for the film's grain.
     pub time: f64,
+    gate: KickGate,
     reach: f32,
-    drop_age: f32,
-    drop_strength: f32,
     /// Each fold's place on its swing, where it is heading, and how fast.
     swing: [f32; FOLDS],
     swing_to: [f32; FOLDS],
     since_step: f32,
     steps: usize,
-    lean: f32,
+    around: f32,
+    /// The camera's tilt and distance, each eased twice so that it starts as
+    /// gently as it stops.
+    view: Vec2,
+    view_to: Vec2,
+    vocal: f32,
+    notes: [f32; NOTES],
+    usual: [f32; NOTES],
     look: usize,
     from: Shape,
     to: Shape,
     progress: f32,
-    kicks: Hits<KICKS>,
-    snares: Hits<SNARES>,
     hats: Hits<HATS>,
-    clapped: f32,
+    spots: [Vec2; HATS],
+    kicked: usize,
+    clapped: usize,
     random: Random,
 }
 
@@ -319,39 +199,47 @@ impl Default for Motion {
     fn default() -> Self {
         let shape = Shape::of(&KALEIDOSCOPE_LOOKS[0]);
         let swing = [0.4, 2.1, 3.9, 5.2];
+        let view = Vec2::new(shape.tilt, Self::DISTANCE);
         let mut motion = Self {
             shape,
+            wall: Wall::new(),
+            camera: Camera::orbit(0.0, view.x, view.y),
             rings: [Vec4::ZERO; RINGS],
             tops: [0.0; RINGS],
             folds: [Vec2::ZERO; FOLDS],
-            claps: [Vec3::ZERO; SNARES],
-            glints: [Vec2::ZERO; HATS],
-            eye: Vec2::ZERO,
+            sparks: [Vec4::ZERO; HATS],
             lamp: 0.8,
-            zoom: 1.0,
-            swell: 0.0,
-            mids: 0.0,
+            fire: 0.0,
             highs: 0.0,
-            vocal: 0.0,
+            beam: Vec2::ZERO,
             drain: 0.0,
             glow: 0.3,
+            embers: 0.0,
+            flight: Flight {
+                strength: 0.0,
+                age: SPENT,
+            },
             time: 0.0,
+            gate: KickGate { since: SPENT },
             reach: 0.6,
-            drop_age: SPENT,
-            drop_strength: 0.0,
             swing,
             swing_to: swing,
             since_step: 0.0,
             steps: 0,
-            lean: 0.0,
+            around: -1.2,
+            view,
+            view_to: view,
+            vocal: 0.0,
+            notes: [0.0; NOTES],
+            usual: [0.3; NOTES],
             look: 0,
             from: shape,
             to: shape,
             progress: 1.0,
-            kicks: Hits::new(),
-            snares: Hits::new(),
             hats: Hits::new(),
-            clapped: 0.0,
+            spots: [Vec2::ZERO; HATS],
+            kicked: 0,
+            clapped: 0,
             random: Random::default(),
         };
         motion.publish();
@@ -360,6 +248,9 @@ impl Default for Motion {
 }
 
 impl Motion {
+    /// The camera's usual distance from the middle.
+    const DISTANCE: f32 = 3.1;
+
     /// Folds into look `index`, or jumps straight to it.
     pub fn set_look(&mut self, index: usize, jump: bool) {
         let next = index % LOOKS;
@@ -369,6 +260,8 @@ impl Motion {
             self.from = to;
             self.to = to;
             self.progress = 1.0;
+            self.view = Vec2::new(to.tilt, Self::DISTANCE);
+            self.view_to = self.view;
             self.publish();
         } else if next != self.look {
             self.from = self.shape;
@@ -380,23 +273,26 @@ impl Motion {
         self.look = next;
     }
 
-    /// Starts over, without the hits, swells, and waves of the last time it
-    /// was shown. The look and the mirrors stay.
+    /// Starts over, without the hits and the fire of the last time it was
+    /// shown. The look and the mirrors stay.
     pub fn show(&mut self) {
-        self.kicks = Hits::new();
-        self.snares = Hits::new();
+        self.wall.settle();
         self.hats = Hits::new();
-        self.drop_age = SPENT;
-        self.drop_strength = 0.0;
-        self.swell = 0.0;
-        self.mids = 0.0;
+        self.flight = Flight {
+            strength: 0.0,
+            age: SPENT,
+        };
+        self.fire = 0.0;
         self.highs = 0.0;
         self.vocal = 0.0;
+        self.beam = Vec2::ZERO;
         self.drain = 0.0;
-        self.zoom = 1.0;
+        self.notes = [0.0; NOTES];
         self.swing = self.swing_to;
         self.progress = 1.0;
         self.shape = self.to;
+        self.view = Vec2::new(self.to.tilt, Self::DISTANCE);
+        self.view_to = self.view;
         self.publish();
     }
 
@@ -412,26 +308,49 @@ impl Motion {
         }
     }
 
-    pub fn update(&mut self, dt: f32, events: &MusicEvents, levels: &Levels, vocal: f32) {
+    pub fn update(&mut self, dt: f32, moment: &Moment) {
+        let (events, levels) = (moment.events, moment.levels);
         self.time += f64::from(dt);
-        self.hit(dt, events);
+        self.flight = Flight {
+            strength: events.drop_strength,
+            age: events.drop_age.min(SPENT),
+        };
+        self.change_look(dt);
+        let kick = self.gate.strength(dt, events, moment.beat.phase);
+        self.move_mirrors(dt, events, kick);
+        self.burn(dt, events, levels, moment.beat.music.vocal);
+        self.listen(dt, &moment.frame.spectrum, levels.mids);
+        self.hit(dt, events, kick);
+        let flight = Flight {
+            strength: self.flight.strength * (0.5 + 0.5 * self.glow).min(1.0),
+            ..self.flight
+        };
+        let bond = self.bond();
+        self.wall.update(dt, bond, &self.notes, flight);
+        self.fly(dt);
+        self.publish();
+    }
 
-        if self.progress < 1.0 {
-            self.progress = (self.progress + dt / MORPH_SECONDS).min(1.0);
-            let t = self.progress;
-            let eased = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
-            self.shape = if self.progress < 1.0 {
-                Shape::blend(&self.from, &self.to, eased)
-            } else {
-                self.to
-            };
+    fn change_look(&mut self, dt: f32) {
+        if self.progress >= 1.0 {
+            return;
         }
+        self.progress = (self.progress + dt / MORPH_SECONDS).min(1.0);
+        let t = self.progress;
+        let eased = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+        self.shape = if self.progress < 1.0 {
+            Shape::blend(&self.from, &self.to, eased)
+        } else {
+            self.to
+        };
+    }
 
+    fn move_mirrors(&mut self, dt: f32, events: &MusicEvents, kick: f32) {
         self.since_step += dt;
         if events.dropped {
             self.turn_mirrors(1.8);
         } else if events.downbeat
-            || (!events.on_grid() && events.kick.hit && self.since_step > UNGRIDDED_STEP)
+            || (!events.on_grid() && kick > 0.0 && self.since_step > UNGRIDDED_STEP)
         {
             self.turn_mirrors(1.0);
         }
@@ -445,134 +364,234 @@ impl Motion {
                 *to -= TAU;
             }
         }
+    }
 
-        self.drop_age = events.drop_age.min(SPENT);
-        self.drop_strength = events.drop_strength;
-
-        let bass = levels.bass * (0.3 + events.drive * 0.7);
+    /// Everything that burns: the furnace, the heart, and the embers.
+    fn burn(&mut self, dt: f32, events: &MusicEvents, levels: &Levels, vocal: f32) {
         let follow = |from: f32, to: f32, rise: f32, fall: f32| {
             ease(from, to, if to > from { rise } else { fall }, dt)
         };
-        self.swell = follow(self.swell, bass, 0.04, 0.2);
-        self.reach = ease(self.reach, 0.9 - events.bass_pitch * 0.5, 0.15, dt);
-        self.mids = follow(self.mids, levels.mids, 0.08, 0.3);
-        self.highs = follow(self.highs, levels.highs, 0.05, 0.2);
-        self.vocal = follow(self.vocal, vocal, 0.15, 0.5);
-
-        let tension = events.tension;
-        self.drain = follow(self.drain, smoothstep(0.1, 0.9, tension), 0.4, 0.09);
+        // Quick to catch and slow to die down, so that the notes of a rolling
+        // bass line run together into one steady fire.
+        let bass = levels.bass * (0.3 + events.drive * 0.7);
+        self.fire = follow(self.fire, bass, 0.1, 0.6);
+        self.reach = ease(self.reach, 0.95 - events.bass_pitch * 0.5, 0.4, dt);
+        self.highs = follow(self.highs, levels.highs, 0.1, 0.5);
+        self.vocal = follow(self.vocal, vocal, 0.2, 0.6);
+        self.drain = follow(
+            self.drain,
+            smoothstep(0.08, 0.9, events.tension),
+            0.45,
+            0.16,
+        );
         let loud = 0.2 + levels.loudness * 0.45 + events.drive * 0.35;
         self.glow = ease(self.glow, loud, 0.4, dt);
-        self.zoom = follow(self.zoom, 1.0 - self.drain * 0.1, 0.25, 0.6);
 
-        // The camera and the lamp glide round at their own pace, whatever
-        // the music does.
-        self.lean = (self.lean + dt * 0.11).rem_euclid(TAU);
-        self.eye = Vec2::new(self.lean.cos(), (self.lean * 2.0).sin() * 0.55) * 0.6;
-        self.lamp = (self.lamp + dt * 0.17).rem_euclid(TAU);
-
-        self.publish();
+        let Flight { strength, age } = self.flight;
+        let flare = strength * smoothstep(0.0, 0.15, age) * (-age / 0.9).exp();
+        self.beam = Vec2::new(
+            self.vocal * 0.35 * self.glow + self.drain * 0.9 + flare * 1.3,
+            0.5 + self.vocal * 0.3 + self.drain * 0.9 + flare * 0.8,
+        );
+        self.embers = (self.embers + dt).rem_euclid(EMBER_CLOCK);
     }
 
-    /// Ages the drum hits and stores new ones.
-    fn hit(&mut self, dt: f32, events: &MusicEvents) {
-        self.kicks.age(dt);
-        self.snares.age(dt);
+    /// Which notes stand out from what this track usually plays.
+    fn listen(&mut self, dt: f32, spectrum: &[f32; SPECTRUM_BINS], mids: f32) {
+        // From above the bass up to where only hiss is left.
+        let (low, high) = (SPECTRUM_BINS / 4, SPECTRUM_BINS * 4 / 5);
+        for (i, (note, usual)) in self.notes.iter_mut().zip(&mut self.usual).enumerate() {
+            let bin = |i: usize| low + (high - low) * i / NOTES;
+            let bins = &spectrum[bin(i)..bin(i + 1).max(bin(i) + 1)];
+            let level = bins.iter().sum::<f32>() / bins.len() as f32;
+            *usual = ease(*usual, level, 4.0, dt).max(0.05);
+            let stands_out = smoothstep(0.85, 1.6, level / *usual);
+            *note = (0.12 + 0.88 * stands_out) * mids;
+        }
+    }
+
+    /// Hands each new drum hit to the part of the machine it works.
+    fn hit(&mut self, dt: f32, events: &MusicEvents, kick: f32) {
+        let force = 0.45 + 0.55 * self.glow.min(1.0);
+        // The blocks are held down while a build presses on them.
+        let held = 1.0 - self.drain * 0.55;
+        if kick > 0.0 || events.snare.hit {
+            let picture = self.picture();
+            let bond = self.bond();
+            if kick > 0.0 {
+                // Near, far, and in between, so no two in a row land alike.
+                let spots = self.spots_at([0.34, 0.72, 0.52, 0.2][self.kicked % 4]);
+                let shown = Shown {
+                    picture: &picture,
+                    spots: &spots,
+                };
+                self.wall
+                    .punch(bond, &shown, self.kicked % FIGURES, kick * force * held);
+                self.kicked = self.kicked.wrapping_add(1);
+            }
+            if events.snare.hit {
+                let out = 0.15 + self.random.next() * 0.5;
+                let spots = self.spots_at(out);
+                let shown = Shown {
+                    picture: &picture,
+                    spots: &spots,
+                };
+                let strength = events.snare.strength * force * held;
+                self.wall.shutter(bond, &shown, self.clapped, strength);
+                self.clapped = self.clapped.wrapping_add(1);
+            }
+        }
         self.hats.age(dt);
-        if events.kick.hit {
-            self.kicks.add(events.kick.strength, 0.0);
-        }
-        if events.snare.hit {
-            // Claps take turns between the two sets of spokes.
-            self.clapped = 1.0 - self.clapped;
-            self.snares.add(events.snare.strength, self.clapped);
-        }
         if events.hat.hit {
-            let seed = (self.random.next() * 1_000.0).floor();
-            self.hats.add(events.hat.strength, seed);
+            let strength = events.hat.strength * force;
+            self.wall.glint(60, strength, &mut self.random);
+            let out = 0.3 + self.random.next() * 0.55;
+            let at = self.somewhere(out);
+            let slot = self.hats.add(strength, 0.0);
+            self.spots[slot] = at;
         }
+    }
+
+    /// A point `out` from the middle, at a random angle in the first quarter.
+    fn somewhere(&mut self, out: f32) -> Vec2 {
+        Vec2::from_angle(self.random.next() * FRAC_PI_2) * out
+    }
+
+    /// A few places on the wall that the mirrors show `out` from the middle.
+    fn spots_at(&mut self, out: f32) -> [Spot; 4] {
+        std::array::from_fn(|_| {
+            let at = self.somewhere(out);
+            Spot {
+                wall: self.fold(at),
+                out,
+            }
+        })
+    }
+
+    /// Points spread evenly over a quarter of the picture, which the mirrors
+    /// repeat.
+    fn picture(&self) -> [Spot; 192] {
+        std::array::from_fn(|i| {
+            let out = ((i as f32 + 0.5) / 192.0).sqrt() * 0.95;
+            let turn = (i as f32 * 0.618_034).fract() * FRAC_PI_2;
+            Spot {
+                wall: self.fold(Vec2::from_angle(turn) * out),
+                out,
+            }
+        })
+    }
+
+    /// Where the mirrors show a point of the plane, as `fold` in
+    /// `blocks.wgsl` works it out.
+    fn fold(&self, at: Vec2) -> Vec2 {
+        let mut at = at.abs();
+        for angle in self.shape.mirrors.to_array() {
+            let normal = Vec2::new(-angle.sin(), angle.cos());
+            at -= 2.0 * at.dot(normal).max(0.0) * normal;
+        }
+        let turn = Vec2::from_angle(-self.shape.turn);
+        for fold in &self.folds {
+            at = turn.rotate(at.abs() - *fold);
+        }
+        at
+    }
+
+    fn bond(&self) -> Bond {
+        Bond {
+            cell: self.shape.cell,
+            shift: self.shape.bond,
+        }
+    }
+
+    /// The camera circles at its own pace whatever the music does, comes down
+    /// to the spire in a build, and sweeps up when the drop opens the mirrors.
+    fn fly(&mut self, dt: f32) {
+        self.around = (self.around + dt * 0.045).rem_euclid(TAU);
+        self.lamp = (self.lamp + dt * 0.13).rem_euclid(TAU);
+        let Flight { strength, age } = self.flight;
+        let above = strength * smoothstep(0.0, 0.6, age) * (1.0 - smoothstep(2.5, 9.0, age));
+        let tilt = self.shape.tilt + 0.09 * (self.around * 2.0).sin();
+        let to = Vec2::new(
+            tilt + (1.02 - tilt) * self.drain - (tilt - 0.24) * above,
+            Self::DISTANCE * (1.0 - 0.24 * self.drain + 0.1 * above),
+        );
+        // Faster up than down: the drop should open the view while it lands.
+        let seconds = 0.7 - 0.25 * above;
+        let glide = |from: f32, to: f32| ease(from, to, seconds, dt);
+        self.view_to = Vec2::new(glide(self.view_to.x, to.x), glide(self.view_to.y, to.y));
+        self.view = Vec2::new(
+            glide(self.view.x, self.view_to.x),
+            glide(self.view.y, self.view_to.y),
+        );
+        self.camera = Camera::orbit(self.around, self.view.x, self.view.y);
     }
 
     /// Works out what the shader reads.
     fn publish(&mut self) {
-        // Each mirror stands nearer than the one before.
-        let mut near = 1.0;
+        // Each mirror stands nearer than the one before, and a build draws
+        // them all in.
+        let mut near = self.shape.spread * (1.0 - 0.42 * self.drain);
         for (fold, swing) in self.folds.iter_mut().zip(&self.swing) {
             let place = Vec2::new(0.5 + 0.2 * swing.sin(), 0.28 + 0.2 * swing.cos());
-            *fold = place * near * self.shape.spread;
+            *fold = place * near;
             near *= 0.62;
         }
-        for (clap, snare) in self.claps.iter_mut().zip(&self.snares.slots) {
-            let strength = snare.strength * envelope(snare.age, 0.05, 0.28);
-            *clap = Vec3::new(
-                0.08 + snare.age * 2.1,
-                if strength > 0.004 { strength } else { 0.0 },
-                snare.seed,
-            );
-        }
-        for (glint, hat) in self.glints.iter_mut().zip(&self.hats.slots) {
-            let level = hat.strength * envelope(hat.age, 0.03, 0.11);
-            *glint = Vec2::new(hat.seed, if level > 0.01 { level } else { 0.0 });
+        for ((spark, hat), spot) in self
+            .sparks
+            .iter_mut()
+            .zip(&self.hats.slots)
+            .zip(&self.spots)
+        {
+            let live = hat.age < 1.2;
+            let strength = if live { hat.strength } else { 0.0 };
+            *spark = Vec4::new(spot.x, spot.y, hat.age, strength);
         }
 
-        let waves = self.kicks.slots.map(|kick| {
-            let at = WAVE_START + kick.age * WAVE_SPEED;
-            let fade = 1.0 - smoothstep(0.55, WAVE_END, at);
-            (at, kick.strength * smoothstep(0.0, 0.07, kick.age) * fade)
-        });
-        let age = self.drop_age;
-        let drop = self.drop_strength * smoothstep(0.0, 0.1, age);
-        let (shell, crest) = (age * DROP_SPEED, drop * (-age / 0.9).exp());
-        let flood = drop * (-age / 1.6).exp();
-        let standing = 0.55 + self.glow * 0.45;
-
+        let Flight { strength, age } = self.flight;
+        let flood = strength * smoothstep(0.0, 0.18, age) * (-age / 2.2).exp();
+        let standing = 0.6 + self.glow * 0.4;
         for (i, ring) in self.rings.iter_mut().enumerate() {
             let r = i as f32 / (RINGS - 1) as f32 * REACH;
             let edge = 1.0 - smoothstep(0.75, 1.5, r);
-            let sunk = 1.0 - self.drain * (0.5 + 0.35 * smoothstep(0.1, 0.5, r));
-            let wave: f32 = waves.iter().map(|(at, s)| s * bell(r, *at, 0.085)).sum();
-            let shock = crest * bell(r, shell, 0.2);
+            let sunk = 1.0 - self.drain * (0.6 + 0.25 * smoothstep(0.1, 0.5, r));
             let height = self.shape.height(r) * standing * sunk
-                + self.swell * 0.07 * bell(r, 0.0, 0.5)
-                + self.drain * 0.34 * bell(r, 0.0, 0.17)
-                + wave.min(1.2) * 0.15
-                + shock * 0.34;
-            let rough = self.shape.jitter * edge * standing * sunk * (1.0 + flood * 0.6);
+                + self.drain * (0.62 * bell(r, 0.0, 0.13) + 0.12 * bell(r, 0.0, 0.3));
+            let rough = self.shape.jitter * edge * standing * sunk * (1.0 - self.drain * 0.7);
 
-            // The heart always burns; the bass spreads it out under the
-            // blocks, and a build draws it back in.
-            let heart = (0.5 + self.vocal * 0.5 + self.drain * 1.3) * bell(r, 0.0, 0.2);
-            let bed = 0.3 * bell(r, 0.0, 0.7) + 0.03 * edge;
-            let bass = self.swell * 1.15 * bell(r, 0.0, self.reach);
-            let drained = 1.0 - self.drain * 0.94 * smoothstep(0.08, 0.45, r);
+            // The heart always burns, the bass feeds the fire around it, and
+            // a build draws it all back in.
+            let heart = (0.55 + self.vocal * 0.3 + self.drain * 1.5) * bell(r, 0.0, 0.2);
+            let bed = 0.24 * bell(r, 0.0, 0.7) + 0.03 * edge;
+            let bass = self.fire * 1.2 * bell(r, 0.0, self.reach);
+            let drained = 1.0 - self.drain * 0.94 * smoothstep(0.1, 0.5, r);
             let light =
-                (heart + bed + bass + flood * 1.3 * bell(r, 0.0, 0.8)) * self.glow * drained;
-            *ring = Vec4::new(height, rough, light, wave.min(1.2) * 1.4 + shock * 1.7);
+                (heart + bed + bass + flood * 1.7 * bell(r, 0.0, 0.85)) * self.glow * drained;
+            let loose = 1.0 - smoothstep(0.7, 1.15, r);
+            *ring = Vec4::new(height, rough, light, loose);
         }
 
+        let most = self.wall.reach(self.bond());
         let window = (CLEARANCE / REACH * (RINGS - 1) as f32).ceil() as usize + 1;
         for (i, top) in self.tops.iter_mut().enumerate() {
             let near = i.saturating_sub(window)..(i + window + 1).min(RINGS);
-            *top = self.rings[near]
-                .iter()
-                .fold(0.012, |top: f32, ring| top.max(ring.x + ring.y));
+            *top = self.rings[near].iter().fold(0.012, |top: f32, ring| {
+                top.max(ring.x + ring.y + ring.w * most)
+            });
         }
     }
 
     /// The most any block can stand out, where the shader starts looking.
     pub fn ceiling(&self) -> f32 {
-        let top = self
-            .rings
-            .iter()
-            .fold(0.0_f32, |top, ring| top.max(ring.x + ring.y));
-        top + 0.01
+        self.tops.iter().fold(0.0_f32, |top, t| top.max(*t)) + 0.01
     }
 }
 
 #[cfg(test)]
 #[allow(clippy::float_cmp)]
 mod tests {
+    use super::super::wall::{LAYER, LAYERS, SIDE};
     use super::*;
+    use crate::frame::{BeatState, Frame};
 
     const DT: f32 = 1.0 / 60.0;
 
@@ -581,12 +600,20 @@ mod tests {
         motion: Motion,
         events: MusicEvents,
         levels: Levels,
+        beat: BeatState,
+        frame: Frame,
     }
 
     impl Setup {
         fn step(&mut self, count: usize) {
             for _ in 0..count {
-                self.motion.update(DT, &self.events, &self.levels, 0.0);
+                let moment = Moment {
+                    frame: &self.frame,
+                    beat: &self.beat,
+                    events: &self.events,
+                    levels: &self.levels,
+                };
+                self.motion.update(DT, &moment);
                 self.events.kick.hit = false;
                 self.events.snare.hit = false;
                 self.events.hat.hit = false;
@@ -594,6 +621,11 @@ mod tests {
                 self.events.dropped = false;
                 self.events.drop_age += DT;
             }
+        }
+
+        fn kick(&mut self, strength: f32) {
+            self.events.kick.hit = true;
+            self.events.kick.strength = strength;
         }
 
         fn drop(&mut self) {
@@ -606,50 +638,156 @@ mod tests {
         fn at(&self, r: f32) -> Vec4 {
             self.motion.rings[(r / REACH * (RINGS - 1) as f32).round() as usize]
         }
-    }
 
-    #[test]
-    fn a_kick_throws_up_one_ring_that_travels_out_and_is_gone_before_the_edge() {
-        let mut s = Setup::default();
-        s.step(60);
-        let still = s.motion.rings;
-        s.events.kick.hit = true;
-        s.events.kick.strength = 1.0;
-        s.step(1);
-        // It swells in instead of switching on.
-        assert!(s.motion.rings.iter().all(|r| r.w < 0.4));
-        let mut last = 0;
-        for frames in [6, 10, 10] {
-            s.step(frames);
-            let crest = (0..RINGS)
-                .max_by(|a, b| s.motion.rings[*a].w.total_cmp(&s.motion.rings[*b].w))
-                .unwrap();
-            assert!(crest > last, "{crest} after {last}");
-            assert!(s.motion.rings[crest].x > still[crest].x + 0.05);
-            last = crest;
+        fn stands_out(&self) -> f32 {
+            self.motion.wall.reach(self.motion.bond())
         }
-        s.step(60);
-        assert!(s.motion.rings.iter().all(|r| r.w < 1e-3));
     }
 
     #[test]
-    fn claps_take_turns_between_the_spokes_and_hats_only_glint() {
+    fn a_rolling_bass_line_feeds_the_fire_and_moves_nothing() {
         let mut s = Setup::default();
+        s.events.drive = 1.0;
+        s.levels.loudness = 0.8;
+        // Sixteenths at 174 BPM: the level swings and every note off the grid
+        // looks a little like a kick.
+        s.levels.bass = 0.7;
+        s.step(240);
+        let heights = s.motion.rings.map(|ring| ring.x);
+        let fire = s.motion.fire;
+        let (mut low, mut high) = (fire, fire);
+        for frame in 0..240 {
+            s.levels.bass = if frame / 5 % 2 == 0 { 0.95 } else { 0.35 };
+            if frame % 10 == 0 {
+                s.beat.phase = Some(0.03 + (frame / 10 % 4) as f32 * 0.25);
+                s.kick(0.52);
+            }
+            s.step(1);
+            assert!(s.stands_out() < 0.05, "blocks jump {}", s.stands_out());
+            for (now, before) in s.motion.rings.iter().zip(&heights) {
+                assert!((now.x - before).abs() < 0.002, "the relief moves");
+            }
+            if frame > 60 {
+                low = low.min(s.motion.fire);
+                high = high.max(s.motion.fire);
+            }
+        }
+        assert!(low > 0.6, "the fire goes out between notes: {low}");
+        assert!(high - low < 0.3, "the fire flickers from {low} to {high}");
+    }
+
+    #[test]
+    fn a_kick_on_the_beat_punches_blocks_up_and_the_relief_stays() {
+        let mut s = Setup::default();
+        s.step(30);
+        let before = s.motion.rings.map(|ring| ring.x);
+        s.beat.phase = Some(0.25);
+        s.kick(0.9);
+        s.step(8);
+        assert!(s.stands_out() > 0.07, "{}", s.stands_out());
+        for (now, before) in s.motion.rings.iter().zip(&before) {
+            assert!((now.x - before).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn two_kicks_in_a_row_strike_different_blocks() {
+        let mut s = Setup::default();
+        let mut struck = Vec::new();
         for _ in 0..2 {
-            s.events.snare.hit = true;
-            s.events.snare.strength = 1.0;
-            s.step(5);
+            s.beat.phase = Some(0.5);
+            s.kick(1.0);
+            s.step(7);
+            let high: Vec<bool> = s
+                .motion
+                .wall
+                .parts
+                .iter()
+                .map(|p| p.stand.x > 0.04)
+                .collect();
+            assert!(high.iter().any(|h| *h));
+            struck.push(high);
+            s.step(90);
         }
-        assert!(s.motion.claps[0].y > 0.5 && s.motion.claps[1].y > 0.5);
-        assert_ne!(s.motion.claps[0].z, s.motion.claps[1].z);
+        assert_ne!(struck[0], struck[1]);
+    }
+
+    #[test]
+    fn no_hit_moves_the_whole_picture_however_the_mirrors_stand() {
+        for look in 0..LOOKS {
+            let mut s = Setup::default();
+            s.motion.set_look(look, true);
+            let (mut seen, mut most) = (0.0, 0.0_f32);
+            for hit in 0..24 {
+                s.events.downbeat = true;
+                s.step(60);
+                let clap = hit % 2 == 1;
+                if clap {
+                    s.events.snare.hit = true;
+                    s.events.snare.strength = 1.0;
+                } else {
+                    s.kick(1.0);
+                }
+                s.step(8);
+                let bond = s.motion.bond();
+                let moved = s
+                    .motion
+                    .picture()
+                    .iter()
+                    .filter(|at| {
+                        let layer = ((at.out / LAYER).round() as usize).min(LAYERS - 1);
+                        let i = layer * SIDE * SIDE + bond.block_at(at.wall);
+                        let part = s.motion.wall.parts[i];
+                        part.lit.x.max(part.lit.y) > 0.2
+                    })
+                    .count() as f32
+                    / 192.0;
+                seen += moved / 24.0;
+                most = most.max(moved);
+            }
+            // A hit on all of the widest ring covers about a third.
+            assert!(
+                most < 0.35,
+                "look {look}: a hit moves {most} of the picture"
+            );
+            assert!(seen > 0.04, "look {look}: hits move only {seen}");
+        }
+    }
+
+    #[test]
+    fn claps_tip_blocks_and_hats_throw_sparks() {
+        let mut s = Setup::default();
+        s.events.snare.hit = true;
+        s.events.snare.strength = 1.0;
+        s.step(8);
+        let tipped = |s: &Setup| {
+            let slope = |p: &super::super::wall::Part| p.stand.z.hypot(p.stand.w);
+            s.motion.wall.parts.iter().map(slope).fold(0.0, f32::max)
+        };
+        assert!(tipped(&s) > 0.1, "{}", tipped(&s));
+        assert!(s.motion.sparks.iter().all(|spark| spark.w == 0.0));
+        s.step(180);
+        assert!(tipped(&s) < 0.01);
         s.events.hat.hit = true;
         s.events.hat.strength = 1.0;
         s.step(3);
-        assert!(s.motion.glints[0].y > 0.5);
-        assert!(s.motion.rings.iter().all(|r| r.w < 1e-3));
-        s.step(180);
-        assert!(s.motion.claps.iter().all(|c| c.y == 0.0));
-        assert!(s.motion.glints.iter().all(|g| g.y == 0.0));
+        assert!(s.motion.sparks.iter().any(|spark| spark.w > 0.3));
+        assert!(tipped(&s) < 0.01);
+    }
+
+    #[test]
+    fn a_strike_lands_where_the_mirrors_show_it() {
+        let s = Setup::default();
+        let at = Vec2::new(0.31, 0.44);
+        let shown = s.motion.fold(at);
+        // Every reflection of a point shows the same spot of the wall.
+        for copy in [
+            Vec2::new(-at.x, at.y),
+            Vec2::new(at.x, -at.y),
+            Vec2::new(at.y, at.x),
+        ] {
+            assert!(s.motion.fold(copy).distance(shown) < 1e-5);
+        }
     }
 
     #[test]
@@ -659,10 +797,10 @@ mod tests {
             s.events.drive = 1.0;
             s.events.bass_pitch = pitch;
             s.levels.bass = bass;
-            s.step(120);
+            s.step(180);
             s.at(0.7).z
         };
-        assert!(lit(0.0, 1.0) > lit(1.0, 1.0) * 1.5);
+        assert!(lit(0.0, 1.0) > lit(1.0, 1.0) * 1.4);
         assert!(lit(0.5, 1.0) > lit(0.5, 0.0) * 1.3);
     }
 
@@ -689,33 +827,61 @@ mod tests {
     fn without_a_grid_the_mirrors_still_step_on_some_kicks() {
         let mut s = Setup::default();
         for _ in 0..8 {
-            s.events.kick.hit = true;
-            s.events.kick.strength = 1.0;
+            s.kick(1.0);
             s.step(30);
         }
         assert!((1..=2).contains(&s.motion.steps), "{}", s.motion.steps);
     }
 
     #[test]
-    fn a_build_gathers_the_light_into_a_spire_and_the_drop_throws_it_out() {
+    fn a_build_closes_the_mirrors_round_a_spire_and_the_drop_lets_go() {
         let mut s = Setup::default();
         s.events.drive = 1.0;
         s.levels.loudness = 0.7;
         s.step(180);
-        let (heart, far) = (s.at(0.0), s.at(0.7));
+        let (heart, far, view) = (s.at(0.0), s.at(0.7), s.motion.view);
+        let wide = s.motion.folds[0].length();
         s.events.tension = 1.0;
-        s.step(180);
+        s.step(240);
         assert!(s.at(0.7).z < far.z * 0.2, "the rim stays lit");
-        assert!(s.at(0.7).x < far.x * 0.5, "the relief stays up");
-        assert!(s.at(0.0).z > heart.z * 1.3, "the heart does not gather");
+        assert!(s.at(0.7).x < far.x * 0.6 && s.at(0.0).x > heart.x + 0.2);
+        assert!(s.motion.folds[0].length() < wide * 0.75);
+        assert!(s.motion.view.x > view.x + 0.2, "the camera stays up");
+        assert!(s.stands_out() < 0.01);
         s.events.tension = 0.0;
         s.drop();
         s.step(1);
-        assert!(s.motion.rings.iter().all(|r| r.w < 0.2), "switches on");
-        s.step(24);
-        assert!(s.at(0.5).w > 0.5, "no wave: {}", s.at(0.5).w);
+        assert!(s.stands_out() < 0.05, "switches on");
         s.step(40);
+        assert!(s.stands_out() > 0.2, "nothing tears loose");
         assert!(s.at(0.7).z > far.z, "the light does not come back");
+        s.step(60);
+        assert!(s.motion.view.x < view.x, "the camera does not rise");
+    }
+
+    #[test]
+    fn the_camera_keeps_the_subject_centered_and_glides() {
+        let mut s = Setup::default();
+        s.step(60);
+        s.drop();
+        s.kick(1.0);
+        let middle = Vec3::Z * FOCUS;
+        let mut before: Option<(Vec3, Vec3)> = None;
+        for frame in 0..360 {
+            s.events.tension = if frame > 200 { 1.0 } else { 0.0 };
+            let eye = s.motion.camera.eye;
+            s.step(1);
+            let camera = s.motion.camera;
+            let to_middle = (middle - camera.eye).normalize();
+            assert!(to_middle.distance(camera.ahead) < 1e-4);
+            assert!(camera.right.cross(camera.up).distance(-camera.ahead) < 1e-4);
+            let speed = camera.eye - eye;
+            assert!(speed.length() < 0.06, "jumps {}", speed.length());
+            if let Some((_, last)) = before {
+                assert!(speed.distance(last) < 0.006, "jerks");
+            }
+            before = Some((eye, speed));
+        }
     }
 
     #[test]
@@ -729,8 +895,7 @@ mod tests {
         assert!(quiet.motion.glow < loud.motion.glow * 0.4);
         let glow = loud.motion.glow;
         for _ in 0..4 {
-            loud.events.kick.hit = true;
-            loud.events.kick.strength = 1.0;
+            loud.kick(1.0);
             loud.step(30);
             assert!((loud.motion.glow - glow).abs() < 0.01);
         }
@@ -755,42 +920,9 @@ mod tests {
     }
 
     #[test]
-    fn a_change_of_palette_never_turns_grey() {
-        for (i, from) in KALEIDOSCOPE_LOOKS.iter().enumerate() {
-            let (a, b) = (
-                Vec3::from(from.light),
-                Vec3::from(KALEIDOSCOPE_LOOKS[(i + 1) % LOOKS].light),
-            );
-            assert!(turn_hue(a, b, 0.0).abs_diff_eq(a, 1e-4));
-            assert!(turn_hue(a, b, 1.0).abs_diff_eq(b, 1e-4));
-            for step in 0..=20 {
-                let color = turn_hue(a, b, step as f32 / 20.0);
-                assert!(color.max_element() - color.min_element() > 0.6, "{color}");
-            }
-        }
-    }
-
-    #[test]
-    fn nothing_in_the_view_twitches_when_everything_hits() {
-        let mut s = Setup::default();
-        s.step(60);
-        s.events.kick.hit = true;
-        s.events.kick.strength = 1.0;
-        s.events.downbeat = true;
-        s.drop();
-        for _ in 0..240 {
-            let (eye, zoom) = (s.motion.eye, s.motion.zoom);
-            s.step(1);
-            assert!(s.motion.eye.distance(eye) < 0.005);
-            assert!((s.motion.zoom - zoom).abs() < 0.005);
-        }
-    }
-
-    #[test]
     fn starts_over_each_time_it_is_shown_keeping_its_look() {
         let mut s = Setup::default();
-        s.events.kick.hit = true;
-        s.events.kick.strength = 1.0;
+        s.kick(1.0);
         s.levels.bass = 1.0;
         s.events.tension = 1.0;
         s.drop();
@@ -798,8 +930,8 @@ mod tests {
         s.motion.set_look(2, false);
         s.step(5);
         s.motion.show();
-        assert_eq!((s.motion.swell, s.motion.drain), (0.0, 0.0));
-        assert!(s.motion.rings.iter().all(|r| r.w == 0.0));
+        assert_eq!((s.motion.fire, s.motion.drain), (0.0, 0.0));
+        assert_eq!(s.stands_out(), 0.0);
         assert_eq!(s.motion.shape, Shape::of(&KALEIDOSCOPE_LOOKS[2]));
     }
 
@@ -812,12 +944,14 @@ mod tests {
         assert!(CLEARANCE - STRIDE > widest, "a block is {widest} across");
         let mut s = Setup::default();
         s.drop();
+        s.kick(1.0);
         s.step(30);
+        let most = s.stands_out();
         for i in 0..RINGS {
             for j in 0..RINGS {
                 if i.abs_diff(j) as f32 * REACH / (RINGS - 1) as f32 <= CLEARANCE {
                     let ring = s.motion.rings[j];
-                    assert!(s.motion.tops[i] >= ring.x + ring.y);
+                    assert!(s.motion.tops[i] >= ring.x + ring.y + ring.w * most);
                 }
             }
         }
@@ -832,6 +966,7 @@ mod tests {
         }
         assert!(s.motion.swing.iter().all(|v| v.abs() < 20.0));
         assert!(s.motion.folds.iter().all(|f| f.is_finite()));
-        assert!(s.motion.ceiling() < 1.2);
+        assert!((0.0..EMBER_CLOCK).contains(&s.motion.embers));
+        assert!(s.motion.ceiling() < 1.5);
     }
 }
