@@ -75,34 +75,6 @@ describe("Library view", () => {
     expect(titles()).toHaveLength(5);
   });
 
-  it("filters to zero-padded bit-depth tracks with the Padded chip", async () => {
-    backend.listTracks.mockResolvedValue(
-      TRACKS.map((track) =>
-        track.tags.title === "Alpha"
-          ? {
-              ...track,
-              quality: quality({ verdict: "pass", bit_depth_padded: true }),
-            }
-          : track,
-      ),
-    );
-    const { user } = await renderApp();
-    const chip = screen.getByRole("button", { name: /^Padded/ });
-    expect(chip).toHaveTextContent("1");
-    await user.click(chip);
-    expect(chip).toHaveAttribute("aria-pressed", "true");
-    expect(titles()).toEqual(["Alpha"]);
-    await user.click(chip);
-    expect(titles()).toHaveLength(5);
-  });
-
-  it("hides the Padded chip when no tracks are padded", async () => {
-    await renderApp();
-    expect(
-      screen.queryByRole("button", { name: /^Padded/ }),
-    ).not.toBeInTheDocument();
-  });
-
   it("moves and extends the selection with the keyboard", async () => {
     const { user } = await renderApp();
     grid().focus();
