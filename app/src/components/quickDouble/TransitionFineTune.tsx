@@ -6,6 +6,7 @@ import {
   ECHO_DIVISION_OPTIONS,
   EQ_BLEND_DURATION_OPTIONS,
   EQ_SWAP_OPTIONS,
+  eqBlendFitNote,
 } from "../../lib/quickDouble";
 import type { DoubleTransitionConfig, EchoDivision } from "../../lib/types";
 import {
@@ -23,6 +24,7 @@ export function TransitionFineTune({
   // An EQ blend moves only faders and EQ, so filter and effects don't apply.
   const eqOnly = transition.preset === "eq_blend";
   const durations = eqOnly ? EQ_BLEND_DURATION_OPTIONS : DURATION_OPTIONS;
+  const fitNote = eqBlendFitNote(transition);
   return (
     <div
       id="qd-fine-tune"
@@ -239,6 +241,12 @@ export function TransitionFineTune({
       >
         <RotateCcw size={12} aria-hidden="true" /> Reset
       </button>
+
+      {fitNote && (
+        <p className="qd-tune-note dim small" role="status">
+          {fitNote}
+        </p>
+      )}
     </div>
   );
 }

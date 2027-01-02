@@ -264,6 +264,17 @@ describe("QuickDoubleView", () => {
     expect(
       screen.getByLabelText("Customized from preset defaults"),
     ).toBeInTheDocument();
+
+    // A setting that doesn't fit its anchor says where the swap moved to.
+    const moved = "Moved to fit: EQ swap starts on the drop";
+    expect(within(fineTune).queryByText(moved)).not.toBeInTheDocument();
+    await user.click(
+      within(group("Duration")!).getByRole("button", { name: "16b" }),
+    );
+    await user.click(
+      within(fineTune).getByRole("button", { name: "Straddle" }),
+    );
+    expect(within(fineTune).getByText(moved)).toBeInTheDocument();
   });
 
   it("loads two explicitly selected library tracks as Deck A and Deck B", async () => {

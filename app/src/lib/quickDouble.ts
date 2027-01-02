@@ -310,6 +310,8 @@ export function formatTransitionDuration(durationBars: number): string {
  */
 function eqBlendPhases(config: DoubleTransitionConfig): {
   swapStart: number;
+  /** Where the anchor alone would start the swap. */
+  preferred: number;
   fade: number;
   swap: number;
 } {
@@ -327,7 +329,36 @@ function eqBlendPhases(config: DoubleTransitionConfig): {
     fade - PRE_ROLL_BARS,
     Math.min(POST_DROP_BARS - swap - fade, preferred),
   );
-  return { swapStart, fade, swap };
+  return { swapStart, preferred, fade, swap };
+}
+
+/**
+ * Says where an EQ blend's swap starts when its settings didn't fit the anchor,
+ * or `null` when it is where the anchor puts it.
+ */
+export function eqBlendFitNote(config: DoubleTransitionConfig): string | null {
+  if (config.preset !== "eq_blend") return null;
+  const { swapStart, preferred } = eqBlendPhases(config);
+  if (Math.abs(swapStart - preferred) < 1e-3) return null;
+  const bars = Math.round(Math.abs(swapStart));
+  const where =
+    bars === 0
+      ? "on the drop"
+      : `${bars} ${bars === 1 ? "bar" : "bars"} ${swapStart > 0 ? "after" : "before"} the drop`;
+  return `Moved to fit: EQ swap starts ${where}`;
+}
+
+/**
+ * Opacity of the waveform's bass strip for a deck whose Low gain is `low`; `0`
+ * hides it. An EQ blend turns the Low knobs slowly, so its strip fades with
+ * them. Other presets show it while the deck has most of its Low.
+ */
+export function bassStripAlpha(
+  preset: DoubleTransitionPreset,
+  low: number,
+): number {
+  if (preset !== "eq_blend") return low > 0.5 ? 0.9 : 0;
+  return low > 0.02 ? 0.9 * Math.sqrt(Math.min(1, low)) : 0;
 }
 
 /**

@@ -1,6 +1,7 @@
 import { INSTRUMENTS } from "../../lib/arrangement";
 import { cssVar } from "../../lib/cssVar";
 import {
+  bassStripAlpha,
   echoDivisionBarFraction,
   evaluateTransition,
   formatTransitionDuration,
@@ -367,20 +368,22 @@ export function drawTransitionOverlay(
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  // 6. Dynamic 3 px bass-ownership strip along the bottom edge wherever low(t) > 0.5.
+  // 6. Dynamic 3 px bass-ownership strip along the bottom edge.
   ctx.fillStyle = deckColor;
-  ctx.globalAlpha = 0.9;
-  let runStart: number | null = null;
+  let runStart = xs[0];
+  let runAlpha = 0;
   for (let i = 0; i < xs.length; i += 1) {
-    const owns = lows[i] > 0.5;
-    if (owns && runStart === null) {
-      runStart = xs[i];
-    } else if (!owns && runStart !== null) {
+    const alpha = bassStripAlpha(transition.preset, lows[i]);
+    if (alpha === runAlpha) continue;
+    if (runAlpha > 0) {
+      ctx.globalAlpha = runAlpha;
       ctx.fillRect(runStart, waveBottom - 3, Math.max(1, xs[i] - runStart), 3);
-      runStart = null;
     }
+    runStart = xs[i];
+    runAlpha = alpha;
   }
-  if (runStart !== null) {
+  if (runAlpha > 0) {
+    ctx.globalAlpha = runAlpha;
     ctx.fillRect(
       runStart,
       waveBottom - 3,

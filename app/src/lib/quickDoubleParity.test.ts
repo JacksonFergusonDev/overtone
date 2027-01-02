@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type {
   DeckSide,
+  TransitionAnchor,
+  TransitionCurve,
   DoubleTransitionConfig,
   DoubleTransitionPreset,
 } from "./types";
@@ -31,6 +33,9 @@ interface TransitionVector {
   bass_owner: DeckSide;
   solo: DeckSide | null;
   eq_swap_bars?: number;
+  anchor?: TransitionAnchor;
+  curve?: TransitionCurve;
+  duration_bars?: number;
   a: DeckVector;
   b: DeckVector;
 }
@@ -123,9 +128,13 @@ describe("Quick Double Rust <-> TypeScript golden parity", () => {
 
   it("matches evaluate_transition across all 7 presets and progress points", () => {
     for (const vec of fixture.transitions) {
+      const defaults = defaultTransitionConfig(vec.preset);
       const cfg = {
-        ...defaultTransitionConfig(vec.preset),
-        eq_swap_bars: vec.eq_swap_bars ?? 0,
+        ...defaults,
+        eq_swap_bars: vec.eq_swap_bars ?? defaults.eq_swap_bars,
+        anchor: vec.anchor ?? defaults.anchor,
+        curve: vec.curve ?? defaults.curve,
+        duration_bars: vec.duration_bars ?? defaults.duration_bars,
       };
       const actual = evaluateTransition(
         cfg,

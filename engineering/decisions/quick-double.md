@@ -17,7 +17,7 @@ Decided December 13, 2026. Implemented in `crates/audio/src/double/`, `crates/co
 
 DJ mixers use different EQ tapers, so no one curve matches them all. This one is simple, has an exact inverse, and reaches true silence at the end of the knob's travel, which lets a drawing of the mixer place each knob from the gain the engine is playing.
 
-The **EQ Blend** preset moves its knobs at a steady rate in angle, not in gain. Its three moves (Deck B's fader up, the EQ swap, Deck A's fader down) are placed so the swap starts on the drop with the default anchor. **Straddle** centers the swap on the drop and **Post-drop** starts Deck B's fader there. Settings that would not fit the 16 bars before the drop and the 32 after it move the swap toward the drop instead of cutting a move short, and the fader length is capped at 16 bars.
+The **EQ Blend** preset moves its knobs at a steady rate in angle, not in gain. A slow swap therefore thins the bass: halfway through, both Low knobs are at 75 degrees left, a gain of 0.25 each, so the summed bass is about 6 dB down if the two kicks add in phase and about 9 dB down if they do not. We keep the law and check by ear whether the dip is acceptable ([manual verification](../manual-verification.md)). Its three moves (Deck B's fader up, the EQ swap, Deck A's fader down) are placed so the swap starts on the drop with the default anchor. **Straddle** centers the swap on the drop and **Post-drop** starts Deck B's fader there. Settings that would not fit the 16 bars before the drop and the 32 after it move the swap toward the drop instead of cutting a move short, and the fader length is capped at 16 bars.
 
 ## Why Signalsmith Stretch
 

@@ -400,6 +400,11 @@
   text-align: right;
 }
 
+.qd-tune-note {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 .qd-tune-reset {
   margin-left: auto;
   display: inline-flex;

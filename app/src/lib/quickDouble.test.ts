@@ -12,7 +12,9 @@ import {
   rankDeckBCandidates,
   timelineToTrackSec,
   transitionWindowBars,
+  bassStripAlpha,
   eqAngleFromGain,
+  eqBlendFitNote,
   eqGainFromAngle,
 } from "./quickDouble";
 import type { MusicSummary, Track, TransitionCurve } from "./types";
@@ -218,6 +220,41 @@ describe("quickDouble helpers", () => {
       expect(transitionWindowBars({ ...longest, anchor })).toEqual([-16, 32]);
     }
     expect(isTransitionCustomized({ ...blend, eq_swap_bars: 4 })).toBe(true);
+  });
+
+  it("says where a moved EQ swap now starts", () => {
+    const blend = defaultTransitionConfig("eq_blend");
+    const note = (
+      anchor: "pre_drop" | "straddle_drop" | "post_drop",
+      duration_bars: number,
+      eq_swap_bars: number,
+    ) => eqBlendFitNote({ ...blend, anchor, duration_bars, eq_swap_bars });
+
+    expect(note("pre_drop", 16, 16)).toBeNull();
+    expect(note("straddle_drop", 8, 16)).toBeNull();
+    expect(note("post_drop", 8, 16)).toBeNull();
+    expect(note("straddle_drop", 16, 0)).toBeNull();
+    expect(note("post_drop", 16, 0)).toBeNull();
+    expect(note("straddle_drop", 16, 8)).toBe(
+      "Moved to fit: EQ swap starts on the drop",
+    );
+    expect(note("post_drop", 16, 4)).toBe(
+      "Moved to fit: EQ swap starts 12 bars after the drop",
+    );
+    expect(note("post_drop", 16, 16)).toBe(
+      "Moved to fit: EQ swap starts on the drop",
+    );
+    expect(
+      eqBlendFitNote(defaultTransitionConfig("extended_phrase")),
+    ).toBeNull();
+  });
+
+  it("fades the bass strip with an EQ blend's Low knob only", () => {
+    expect(bassStripAlpha("double_drop", 0.5)).toBe(0);
+    expect(bassStripAlpha("double_drop", 0.51)).toBe(0.9);
+    expect(bassStripAlpha("eq_blend", 0)).toBe(0);
+    expect(bassStripAlpha("eq_blend", 0.25)).toBeCloseTo(0.45, 10);
+    expect(bassStripAlpha("eq_blend", 1)).toBe(0.9);
   });
 
   it("computes transitionWindowBars for all anchors and formats durations/echo divisions", () => {

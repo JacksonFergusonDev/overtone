@@ -1148,6 +1148,395 @@
         "echo_send": 0.0,
         "reverb_send": 0.0
       }
+    },
+    {
+      "preset": "eq_blend",
+      "progress": 0.25,
+      "bar_rel": -8.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "anchor": "straddle_drop",
+      "duration_bars": 16,
+      "eq_swap_bars": 16,
+      "a": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.5,
+        "low": 0.0,
+        "mid": 0.64,
+        "high": 0.64,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "eq_blend",
+      "progress": 0.5,
+      "bar_rel": 8.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "anchor": "straddle_drop",
+      "duration_bars": 16,
+      "eq_swap_bars": 16,
+      "a": {
+        "fader": 1.0,
+        "low": 0.25,
+        "mid": 0.81,
+        "high": 0.81,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 1.0,
+        "low": 0.25,
+        "mid": 0.81,
+        "high": 0.81,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "eq_blend",
+      "progress": 0.25,
+      "bar_rel": 0.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "anchor": "post_drop",
+      "duration_bars": 16,
+      "eq_swap_bars": 8,
+      "a": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.5,
+        "low": 0.0,
+        "mid": 0.64,
+        "high": 0.64,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "eq_blend",
+      "progress": 0.5,
+      "bar_rel": 12.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "anchor": "post_drop",
+      "duration_bars": 16,
+      "eq_swap_bars": 8,
+      "a": {
+        "fader": 1.0,
+        "low": 0.25,
+        "mid": 0.81,
+        "high": 0.81,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 1.0,
+        "low": 0.25,
+        "mid": 0.81,
+        "high": 0.81,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "eq_blend",
+      "progress": 0.25,
+      "bar_rel": -8.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "anchor": "straddle_drop",
+      "eq_swap_bars": 8,
+      "a": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.5,
+        "low": 0.0,
+        "mid": 0.64,
+        "high": 0.64,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "eq_blend",
+      "progress": 0.5,
+      "bar_rel": 0.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "anchor": "straddle_drop",
+      "eq_swap_bars": 8,
+      "a": {
+        "fader": 1.0,
+        "low": 0.25,
+        "mid": 0.81,
+        "high": 0.81,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 1.0,
+        "low": 0.25,
+        "mid": 0.81,
+        "high": 0.81,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "eq_blend",
+      "progress": 0.25,
+      "bar_rel": 4.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "anchor": "post_drop",
+      "a": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.5,
+        "low": 0.0,
+        "mid": 0.64,
+        "high": 0.64,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "eq_blend",
+      "progress": 0.75,
+      "bar_rel": 12.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "anchor": "post_drop",
+      "a": {
+        "fader": 0.5,
+        "low": 0.0,
+        "mid": 0.64,
+        "high": 0.64,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "eq_blend",
+      "progress": 0.25,
+      "bar_rel": -4.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "curve": "step_cut",
+      "a": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.0,
+        "low": 0.0,
+        "mid": 0.64,
+        "high": 0.64,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "eq_blend",
+      "progress": 0.75,
+      "bar_rel": 4.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "curve": "step_cut",
+      "a": {
+        "fader": 1.0,
+        "low": 0.0,
+        "mid": 0.64,
+        "high": 0.64,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "eq_blend",
+      "progress": 1.0,
+      "bar_rel": 12.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "curve": "step_cut",
+      "a": {
+        "fader": 0.0,
+        "low": 0.0,
+        "mid": 0.64,
+        "high": 0.64,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "eq_blend",
+      "progress": 0.25,
+      "bar_rel": -1.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "duration_bars": 0,
+      "a": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 0.0,
+        "low": 0.0,
+        "mid": 0.64,
+        "high": 0.64,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "eq_blend",
+      "progress": 0.75,
+      "bar_rel": 1.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "duration_bars": 0,
+      "a": {
+        "fader": 0.0,
+        "low": 0.0,
+        "mid": 0.64,
+        "high": 0.64,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "high": 1.0,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
+    },
+    {
+      "preset": "eq_blend",
+      "progress": 0.5,
+      "bar_rel": 4.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "solo": null,
+      "duration_bars": 0,
+      "eq_swap_bars": 8,
+      "a": {
+        "fader": 1.0,
+        "low": 0.25,
+        "mid": 0.81,
+        "high": 0.81,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "fader": 1.0,
+        "low": 0.25,
+        "mid": 0.81,
+        "high": 0.81,
+        "filter": 0.0,
+        "echo_send": 0.0,
+        "reverb_send": 0.0
+      }
     }
   ],
   "camelot": [

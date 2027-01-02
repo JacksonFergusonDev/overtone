@@ -1235,8 +1235,10 @@ mod tests {
             bar_sec: f32,
             bass_owner: DeckSide,
             solo: Option<DeckSide>,
-            #[serde(default)]
-            eq_swap_bars: f32,
+            eq_swap_bars: Option<f32>,
+            anchor: Option<overtone_model::TransitionAnchor>,
+            curve: Option<overtone_model::TransitionCurve>,
+            duration_bars: Option<f32>,
             a: DeckVector,
             b: DeckVector,
         }
@@ -1310,9 +1312,13 @@ mod tests {
         }
 
         for vec in &fixture.transitions {
+            let defaults = DoubleTransitionConfig::for_preset(vec.preset);
             let cfg = DoubleTransitionConfig {
-                eq_swap_bars: vec.eq_swap_bars,
-                ..DoubleTransitionConfig::for_preset(vec.preset)
+                eq_swap_bars: vec.eq_swap_bars.unwrap_or(defaults.eq_swap_bars),
+                anchor: vec.anchor.unwrap_or(defaults.anchor),
+                curve: vec.curve.unwrap_or(defaults.curve),
+                duration_bars: vec.duration_bars.unwrap_or(defaults.duration_bars),
+                ..defaults
             };
             let actual = overtone_audio::double::transition::evaluate_transition(
                 cfg,
