@@ -430,6 +430,7 @@ impl Renderer {
     /// On Android the window always claims a scale of 1, and the surface
     /// events carry the real size, so there is none.
     #[cfg_attr(not(target_os = "android"), allow(clippy::unnecessary_wraps))]
+    #[cfg_attr(target_os = "android", allow(clippy::unused_self))]
     pub fn scale(&self) -> Option<f64> {
         #[cfg(target_os = "android")]
         {
