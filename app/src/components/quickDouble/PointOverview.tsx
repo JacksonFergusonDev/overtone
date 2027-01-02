@@ -63,7 +63,9 @@ export function PointOverview({
 
   const grid: BarGrid = {
     downbeats: deck.downbeats,
-    barSec: deck.bar_sec,
+    // The track's own bar: `deck.bar_sec` is folded to Deck A's tempo, and
+    // the grid is in this track's time.
+    barSec: deck.bpm > 0 ? 240 / deck.bpm : deck.bar_sec,
     durationSec: deck.duration_sec,
   };
   const pointSec =
@@ -204,6 +206,7 @@ export function PointOverview({
         title="Click or drag to choose the place. Arrows move a beat, Shift a bar, Page Up and Down 8 bars."
         onKeyDown={onKeyDown}
         onPointerDown={(event) => {
+          if (event.button > 0) return;
           event.currentTarget.setPointerCapture?.(event.pointerId);
           setDragSec(secAt(event.clientX, event.currentTarget));
         }}

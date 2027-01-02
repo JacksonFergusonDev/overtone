@@ -22,7 +22,9 @@ Between two tracks you see how far the second one's tempo has to move to match t
 
 For a saved transition, **Edit transition** opens it the way you saved it. You can also change its kind and length in the block itself, without opening it. **Update transition** writes your changes over it, even if you moved where the tracks line up, and keeps your notes. **Save as new** keeps the old one and adds a second, and a menu in the block lets you choose which one it uses. A transition you save after opening the editor from a block becomes that block's choice, and **Back to** takes you to the block again. If a later analysis moved a drop, Overtone tells you so you can choose it again.
 
-Overtone asks before loading another pair would lose changes you haven't saved to a saved transition, or to one you started from a block. Switching views keeps them.
+Overtone asks before it would lose changes you haven't saved to a saved transition, or to one you started from a block: when you load another pair in Quick Double, or open another mix or saved transition. Looking at other views, opening the same pair again, and **Swap A ↔ B** keep your changes without asking. It doesn't ask about a pair you are only trying out, and it doesn't ask when you quit, so save before you do.
+
+Changing the kind in a block brings that kind's own effects. **Undo** in the message that follows brings back the ones you had.
 
 To start from a pair instead, choose **Add to block…** in Quick Double. It saves the transition and adds both tracks to the block you pick. If that block already ends with Deck A's track, it only adds Deck B's.
 

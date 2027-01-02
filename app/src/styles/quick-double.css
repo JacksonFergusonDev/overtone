@@ -43,6 +43,8 @@
   margin-left: auto;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
 }
 
@@ -133,7 +135,7 @@
 }
 
 .qd-bars-field input {
-  width: 52px;
+  width: 64px;
   padding: 3px 6px;
   border: 1px solid var(--line-strong);
   border-radius: 4px;
@@ -147,20 +149,51 @@
   color: var(--muted);
 }
 
+.qd-unit {
+  font-size: 12px;
+  color: var(--muted);
+}
+
 /* Inset like the timelines below it, so the two share a time axis. */
 .qd-lane {
-  position: relative;
-  height: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   margin: 0 11px;
-  border-radius: 4px;
-  background: var(--panel-2);
   touch-action: none;
 }
 
-.qd-lane > * {
+.qd-lane-track,
+.qd-lane-bass-row {
+  position: relative;
+  border-radius: 4px;
+  background: var(--panel-2);
+}
+
+.qd-lane-track {
+  height: 20px;
+}
+
+.qd-lane-bass-row {
+  height: 16px;
+  cursor: ew-resize;
+}
+
+.qd-lane-track > *,
+.qd-lane-bass-row > * {
   position: absolute;
   top: 0;
   height: 100%;
+}
+
+.qd-lane-bass-row > .qd-lane-hint {
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+  font-size: 10px;
+  color: var(--muted);
+  /* A press goes to the row under it. */
+  pointer-events: none;
 }
 
 .qd-lane-point {
@@ -190,15 +223,12 @@
   border-radius: 0 4px 4px 0;
 }
 
-.qd-lane > .qd-lane-bass {
-  top: 3px;
-  width: 16px;
-  height: 16px;
+.qd-lane-bass {
   translate: -50% 0;
   display: flex;
   align-items: center;
-  justify-content: center;
-  border-radius: 50%;
+  padding: 0 5px;
+  border-radius: 8px;
   border: 1px solid var(--warn);
   background: var(--warn);
   color: var(--bg);
@@ -208,24 +238,22 @@
 }
 
 /* Where the preset swaps, until you move it. */
-.qd-lane > .qd-lane-bass.preset {
+.qd-lane-bass.preset {
   background: var(--panel);
   color: var(--warn);
 }
 
 @media (pointer: coarse) {
-  .qd-lane {
+  .qd-lane-track {
     height: 32px;
+  }
+
+  .qd-lane-bass-row {
+    height: 24px;
   }
 
   .qd-lane-edge {
     width: 18px;
-  }
-
-  .qd-lane > .qd-lane-bass {
-    top: 6px;
-    width: 20px;
-    height: 20px;
   }
 }
 
@@ -323,7 +351,7 @@
 }
 
 .qd-deck-meta {
-  flex: 1 1 160px;
+  flex: 1 1 90px;
   min-width: 0;
 }
 
@@ -352,6 +380,10 @@
   align-items: center;
   gap: 6px;
   margin-left: auto;
+}
+
+.qd-deck-controls select {
+  max-width: 150px;
 }
 
 .qd-bass-btn.active {
@@ -603,6 +635,43 @@
 
   .qd-candidates {
     min-height: 220px;
+  }
+
+  /* Both decks and the lane fit above the fold: tighter, not smaller. */
+  .qd-view > .qd-header {
+    padding-block: 6px;
+    gap: 4px 10px;
+  }
+
+  .qd-view .qd-tool {
+    gap: 4px;
+    padding-top: 4px;
+  }
+
+  .qd-view .qd-tool-bar {
+    gap: 4px 12px;
+  }
+
+  .qd-view .qd-decks {
+    gap: 4px;
+    padding-block: 4px;
+  }
+
+  .qd-view .qd-deck {
+    gap: 4px;
+    padding-block: 4px;
+  }
+
+  .qd-view .qd-waveform {
+    height: 44px;
+  }
+
+  .qd-view .qd-overview-track {
+    height: 22px;
+  }
+
+  .qd-view > .qd-transport {
+    padding-block: 5px;
   }
 
   /* Play stays in reach while the decks scroll under it. */
@@ -902,4 +971,68 @@
 .qd-vibe-scope {
   max-width: min(230px, 100%);
   min-width: 0;
+}
+
+/* The fields flow with the rest of the bar, so it takes as few rows as fit. */
+.qd-window-fields {
+  display: contents;
+}
+
+.qd-tool-bar {
+  column-gap: 6px;
+}
+
+.qd-tool-bar .qd-tool-group:not(.qd-window-fields) {
+  margin-left: 6px;
+}
+
+/* Length stands apart from From and To. */
+.qd-from-unit {
+  margin-right: 12px;
+}
+
+/* On a narrow screen From, To and Length share a row, under their names. */
+@container (max-width: 520px) {
+  .qd-window-fields {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    align-items: start;
+    width: 100%;
+  }
+
+  .qd-window-fields > * {
+    grid-column: span 2;
+    order: 3;
+  }
+
+  .qd-window-fields .qd-bars-field {
+    order: 1;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .qd-window-fields .qd-bars-field input {
+    width: 100%;
+  }
+
+  .qd-window-fields .qd-from-unit {
+    order: 2;
+    grid-column: 1 / span 4;
+    margin: 0;
+    text-align: center;
+  }
+
+  .qd-window-fields > button {
+    grid-column: span 1;
+  }
+
+  /* Starts the row under the captions. */
+  .qd-window-fields > button:first-of-type {
+    grid-column-start: 1;
+  }
+
+  .qd-window-fields > select {
+    grid-column: span 4;
+    min-width: 0;
+  }
 }

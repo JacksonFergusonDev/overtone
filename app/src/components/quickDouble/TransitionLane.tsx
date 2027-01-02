@@ -30,7 +30,8 @@ export function TransitionLane({ plan }: { plan: DoublePlan }) {
 
   const [start, end] = transitionWindowBars(transition);
   const preset = presetBassSwapBar(transition, bassOwner);
-  const swap = transition.bass_swap_bar ?? preset ?? end;
+  // Null where nothing swaps: there is then no place to mark.
+  const swap = transition.bass_swap_bar ?? preset;
 
   const percent = (bar: number) => {
     const sec = plan.drop_timeline_sec + bar * plan.bar_duration_sec;
@@ -49,7 +50,7 @@ export function TransitionLane({ plan }: { plan: DoublePlan }) {
     start,
     end,
     window: start,
-    bass: swap,
+    bass: swap ?? 0,
   };
   const moved = (
     handle: Handle,
@@ -92,18 +93,30 @@ export function TransitionLane({ plan }: { plan: DoublePlan }) {
   };
   const onPointerDown = (event: PointerEvent) => {
     const handle = handleOf(event.target);
-    if (!handle) return;
+    if (!handle || event.button > 0) return;
     const element = event.target as HTMLElement;
     event.preventDefault();
     element.focus();
     element.setPointerCapture?.(event.pointerId);
-    // The handle keeps its distance from the pointer.
-    drag.current = { handle, grab: value[handle] - barAt(event.clientX) };
+    // The handle keeps its distance from the pointer. Pressing the bass row
+    // away from the marker brings the swap there.
+    const onRow = element.dataset.row !== undefined;
+    const grab = onRow ? 0 : value[handle] - barAt(event.clientX);
+    drag.current = { handle, grab };
+    if (onRow) dragTo(handle, barAt(event.clientX));
+  };
+  const dragTo = (handle: Handle, bar: number) => {
+    const patch = moved(handle, bar);
+    // Most moves stay on the same beat.
+    const changed = Object.entries(patch).some(
+      ([key, next]) => transition[key as keyof DoubleTransitionConfig] !== next,
+    );
+    if (changed) patchTransition(patch, true);
   };
   const onPointerMove = (event: PointerEvent) => {
     if (!drag.current) return;
     const { handle, grab } = drag.current;
-    patchTransition(moved(handle, barAt(event.clientX) + grab), true);
+    dragTo(handle, barAt(event.clientX) + grab);
   };
   const endDrag = () => {
     if (!drag.current) return;
@@ -121,31 +134,46 @@ export function TransitionLane({ plan }: { plan: DoublePlan }) {
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
     >
-      <span className="qd-lane-point" style={{ left: `${percent(0)}%` }} />
+      <div className="qd-lane-track">
+        <span className="qd-lane-point" style={{ left: `${percent(0)}%` }} />
+        <div
+          className="qd-lane-window"
+          style={{
+            left: `${percent(start)}%`,
+            width: `${percent(end) - percent(start)}%`,
+          }}
+          {...handleProps("window", "Transition position")}
+        />
+        <div
+          className="qd-lane-edge start"
+          style={{ left: `${percent(start)}%` }}
+          {...handleProps("start", "Transition start")}
+        />
+        <div
+          className="qd-lane-edge end"
+          style={{ left: `${percent(end)}%` }}
+          {...handleProps("end", "Transition end")}
+        />
+      </div>
+      {/* A row of its own, so the marker never covers an edge. */}
       <div
-        className="qd-lane-window"
-        style={{
-          left: `${percent(start)}%`,
-          width: `${percent(end) - percent(start)}%`,
-        }}
-        {...handleProps("window", "Transition position")}
-      />
-      <div
-        className="qd-lane-edge start"
-        style={{ left: `${percent(start)}%` }}
-        {...handleProps("start", "Transition start")}
-      />
-      <div
-        className="qd-lane-edge end"
-        style={{ left: `${percent(end)}%` }}
-        {...handleProps("end", "Transition end")}
-      />
-      <div
-        className={`qd-lane-bass${transition.bass_swap_bar === null ? " preset" : ""}`}
-        style={{ left: `${percent(swap)}%` }}
-        {...handleProps("bass", "Bass swap point")}
+        className="qd-lane-bass-row"
+        data-handle="bass"
+        data-row=""
+        title="Bass swap: press or drag here to set where Deck B takes the bass"
       >
-        B
+        {swap === null && (
+          <span className="qd-lane-hint">No bass swap. Press to set one.</span>
+        )}
+        {swap !== null && (
+          <div
+            className={`qd-lane-bass${transition.bass_swap_bar === null ? " preset" : ""}`}
+            style={{ left: `${percent(swap)}%` }}
+            {...handleProps("bass", "Bass swap point")}
+          >
+            Bass
+          </div>
+        )}
       </div>
     </div>
   );

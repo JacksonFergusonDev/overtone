@@ -48,6 +48,7 @@ export function SaveDoubleButtons({ disabled }: { disabled: boolean }) {
   const plan = useQuickDouble((s) => s.plan);
   const work = useQuickDouble((s) => s.work);
   const unsaved = useQuickDouble(hasUnsavedChanges);
+  const saving = useBlocks((s) => s.saving);
   const saved =
     plan !== null &&
     (editedTransition(
@@ -73,28 +74,34 @@ export function SaveDoubleButtons({ disabled }: { disabled: boolean }) {
   return (
     <>
       <BackButton />
-      {unsaved && <span className="qd-badge warn">Unsaved changes</span>}
+      {unsaved && (
+        <span className="visually-hidden" role="status">
+          Unsaved changes
+        </span>
+      )}
       <button
         type="button"
         className="btn btn-small"
         title={
           saved
-            ? "Replace the setup you saved"
+            ? `Replace the setup you saved${unsaved ? " (unsaved changes)" : ""}`
             : "Save this setup, to open it again from a block"
         }
-        disabled={disabled}
-        onClick={() => save(false)}
+        disabled={disabled || saving}
+        // The second click of a double click would save again.
+        onClick={(event) => event.detail > 1 || save(false)}
       >
         <Bookmark size={13} aria-hidden="true" />{" "}
         {saved ? "Update transition" : "Save transition"}
+        {unsaved && <span className="qd-tune-dot" aria-hidden="true" />}
       </button>
       {saved && (
         <button
           type="button"
           className="btn btn-small"
           title="Keep the saved one and save this as a second transition"
-          disabled={disabled}
-          onClick={() => save(true)}
+          disabled={disabled || saving}
+          onClick={(event) => event.detail > 1 || save(true)}
         >
           Save as new
         </button>

@@ -72,22 +72,42 @@ pub struct TransitionFrameTarget {
     pub deck_b: DeckAutomation,
 }
 
+/// How long a transition can play, and how far from the point. A phone has the
+/// memory to decode half as far as a desktop. The saved length and offset are
+/// never changed by this; only what plays is. `app/src/lib/quickDouble.ts` has
+/// the same limit.
+const REACH_BARS: f32 = if cfg!(target_os = "android") {
+    32.0
+} else {
+    MAX_TRANSITION_BARS
+};
+
 /// Returns `(start_bar, end_bar)` relative to the lined-up point: where
 /// `anchor` puts a window of `duration_bars`, moved by `offset_bars` and kept
-/// within [`MAX_TRANSITION_BARS`] of the point.
+/// within [`REACH_BARS`] of the point.
 #[inline]
 pub fn transition_window_bars(
     anchor: TransitionAnchor,
     duration_bars: f32,
     offset_bars: f32,
 ) -> (f32, f32) {
-    let d = duration_bars.clamp(0.0, MAX_TRANSITION_BARS);
+    window_within(REACH_BARS, anchor, duration_bars, offset_bars)
+}
+
+#[inline]
+fn window_within(
+    reach: f32,
+    anchor: TransitionAnchor,
+    duration_bars: f32,
+    offset_bars: f32,
+) -> (f32, f32) {
+    let d = duration_bars.clamp(0.0, reach);
     let placed = match anchor {
         TransitionAnchor::PreDrop => -d,
         TransitionAnchor::StraddleDrop => -0.5 * d,
         TransitionAnchor::PostDrop => 0.0,
     };
-    let start = (placed + offset_bars).clamp(-MAX_TRANSITION_BARS, MAX_TRANSITION_BARS - d);
+    let start = (placed + offset_bars).clamp(-reach, reach - d);
     (start, start + d)
 }
 
@@ -191,6 +211,13 @@ pub fn evaluate_transition(
     // A bass swap set by hand replaces the preset's low band on both decks.
     if let Some(swap_bar) = cfg.bass_swap_bar {
         let cut = cut_ramp(bar_rel, swap_bar, bar_sec);
+        // Double Drop dips the mids of the deck without the bass, so the dip
+        // moves with the swap.
+        if cfg.preset == DoubleTransitionPreset::DoubleDrop {
+            let dip = target.deck_a.mid.min(target.deck_b.mid) - 1.0;
+            target.deck_a.mid = 1.0 + dip * cut;
+            target.deck_b.mid = 1.0 + dip * (1.0 - cut);
+        }
         target.deck_a.low = 1.0 - cut;
         target.deck_b.low = cut;
     }
@@ -738,6 +765,33 @@ mod tests {
         assert!(after.deck_a.echo_send.abs() < 1e-5);
         assert!((after.deck_b.fader - 1.0).abs() < 1e-5);
         assert!((after.deck_b.low - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_mid_dip_follows_who_has_the_bass_when_the_swap_is_set_by_hand() {
+        let cfg = DoubleTransitionConfig {
+            bass_swap_bar: Some(4.0),
+            ..DoubleTransitionConfig::for_preset(DoubleTransitionPreset::DoubleDrop)
+        };
+        let dip = db_to_linear(-2.5);
+        for owner in [DeckSide::A, DeckSide::B] {
+            // Deck A keeps the bass until the swap, so Deck B is the one dipped.
+            let before = evaluate_transition(cfg, 2.0, 2.0, owner, None, 0.0, 0.0);
+            assert!((before.deck_a.mid - 1.0).abs() < 1e-5, "{owner:?}");
+            assert!((before.deck_b.mid - dip).abs() < 1e-4, "{owner:?}");
+            let after = evaluate_transition(cfg, 8.0, 2.0, owner, None, 0.0, 0.0);
+            assert!((after.deck_a.mid - dip).abs() < 1e-4, "{owner:?}");
+            assert!((after.deck_b.mid - 1.0).abs() < 1e-5, "{owner:?}");
+        }
+    }
+
+    #[test]
+    fn a_shorter_reach_caps_the_length_and_keeps_the_window_near_the_point() {
+        use TransitionAnchor::{PostDrop, PreDrop};
+        assert_eq!(window_within(32.0, PreDrop, 64.0, 0.0), (-32.0, 0.0));
+        assert_eq!(window_within(32.0, PostDrop, 8.0, 40.0), (24.0, 32.0));
+        assert_eq!(window_within(32.0, PreDrop, 8.0, -60.0), (-32.0, -24.0));
+        assert_eq!(window_within(64.0, PreDrop, 64.0, 0.0), (-64.0, 0.0));
     }
 
     #[test]

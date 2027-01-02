@@ -5,7 +5,6 @@ import {
   ChevronUp,
   Pause,
   Play,
-  RotateCcw,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { PHONE_LAYOUT, useMediaQuery } from "../hooks/useMediaQuery";
@@ -19,13 +18,7 @@ import {
 import { useLibrary } from "../store/library";
 import {
   jumpDoublePreRoll,
-  nudgeDeckB,
-  resetDeckBBars,
-  resetDeckBNudge,
-  setDoublePostDropBars,
   setDoubleSheetOpen,
-  setDoubleStretchMode,
-  shiftDeckBBars,
   swapDoubleDecks,
   toggleDoublePlay,
   useQuickDouble,
@@ -93,9 +86,6 @@ export function QuickDoubleView() {
   const bassOwner = useQuickDouble((s) => s.bassOwner);
   const solo = useQuickDouble((s) => s.solo);
   const stretchMode = useQuickDouble((s) => s.stretchMode);
-  const postDropBars = useQuickDouble((s) => s.postDropBars);
-  const barOffsetB = useQuickDouble((s) => s.barOffsetB);
-  const nudgeMs = useQuickDouble((s) => s.nudgeMs);
   const error = useQuickDouble((s) => s.error);
   const filters = useQuickDouble((s) => s.filters);
   const sheetOpen = useQuickDouble((s) => s.sheetOpen);
@@ -203,7 +193,7 @@ export function QuickDoubleView() {
   const controls = plan && (
     <>
       <TransitionTool plan={plan} />
-      {tuneOpen && <TransitionFineTune transition={transition} />}
+      {tuneOpen && <TransitionFineTune transition={transition} plan={plan} />}
 
       <div className={`qd-decks${loading ? " is-loading" : ""}`}>
         <DeckCard
@@ -276,111 +266,6 @@ export function QuickDoubleView() {
             duration={duration}
             onDrop={onDrop}
           />
-        </div>
-
-        <div className="qd-transport-group">
-          <button
-            type="button"
-            className="chip"
-            aria-pressed={stretchMode === "master_tempo"}
-            title="Toggle pitch-preserving Master Tempo vs. turntable Repitch (M)"
-            onClick={() =>
-              setDoubleStretchMode(
-                stretchMode === "master_tempo" ? "repitch" : "master_tempo",
-              )
-            }
-          >
-            {stretchMode === "master_tempo" ? "Master Tempo" : "Repitch"}
-          </button>
-          <button
-            type="button"
-            className="chip"
-            aria-pressed={postDropBars === 48}
-            title="Listen for 32 or 48 bars after the lined-up point"
-            onClick={() => setDoublePostDropBars(postDropBars === 32 ? 48 : 32)}
-          >
-            {postDropBars}b window
-          </button>
-        </div>
-
-        <div
-          className="qd-transport-group num"
-          role="group"
-          aria-label="Phrase and kick alignment"
-        >
-          <span className="qd-nudge-cluster">
-            <button
-              type="button"
-              className="chip"
-              title="Shift Deck B earlier by 4 bars (Shift+[)"
-              onClick={() => shiftDeckBBars(-4)}
-            >
-              -4b
-            </button>
-            <button
-              type="button"
-              className="chip"
-              title="Shift Deck B earlier by 1 bar ([)"
-              onClick={() => shiftDeckBBars(-1)}
-            >
-              -1b
-            </button>
-            <button
-              type="button"
-              className="chip qd-readout"
-              title="Reset Deck B bar phrase offset to 0"
-              onClick={() => resetDeckBBars()}
-            >
-              {barOffsetB > 0 ? `+${barOffsetB}` : barOffsetB}b
-            </button>
-            <button
-              type="button"
-              className="chip"
-              title="Shift Deck B later by 1 bar (])"
-              onClick={() => shiftDeckBBars(1)}
-            >
-              +1b
-            </button>
-            <button
-              type="button"
-              className="chip"
-              title="Shift Deck B later by 4 bars (Shift+])"
-              onClick={() => shiftDeckBBars(4)}
-            >
-              +4b
-            </button>
-          </span>
-
-          <span className="qd-nudge-cluster">
-            <button
-              type="button"
-              className="chip"
-              title="Nudge Deck B 5 ms earlier (, · Shift+, for 1 ms)"
-              onClick={() => nudgeDeckB(-5)}
-            >
-              -5ms
-            </button>
-            <button
-              type="button"
-              className="chip qd-readout"
-              title={`Auto kick-transient offset: ${plan.auto_micro_offset_ms >= 0 ? "+" : ""}${plan.auto_micro_offset_ms.toFixed(1)} ms. Click to reset.`}
-              onClick={() => resetDeckBNudge()}
-            >
-              {nudgeMs >= 0 ? "+" : ""}
-              {nudgeMs.toFixed(1)}ms
-              {Math.abs(nudgeMs - plan.auto_micro_offset_ms) > 0.15 && (
-                <RotateCcw size={10} aria-hidden="true" />
-              )}
-            </button>
-            <button
-              type="button"
-              className="chip"
-              title="Nudge Deck B 5 ms later (. · Shift+. for 1 ms)"
-              onClick={() => nudgeDeckB(5)}
-            >
-              +5ms
-            </button>
-          </span>
         </div>
       </div>
     </>

@@ -1,11 +1,18 @@
+import { AlignmentTune } from "./AlignmentTune";
 import { CURVE_OPTIONS, ECHO_DIVISION_OPTIONS } from "../../lib/quickDouble";
-import type { DoubleTransitionConfig, EchoDivision } from "../../lib/types";
+import type {
+  DoublePlan,
+  DoubleTransitionConfig,
+  EchoDivision,
+} from "../../lib/types";
 import { patchTransition, toggleVocalDucking } from "../../store/quickDouble";
 
 export function TransitionFineTune({
   transition,
+  plan,
 }: {
   transition: DoubleTransitionConfig;
+  plan: DoublePlan;
 }) {
   return (
     <div
@@ -170,6 +177,7 @@ export function TransitionFineTune({
       >
         Vocal Duck
       </button>
+      <AlignmentTune plan={plan} />
     </div>
   );
 }

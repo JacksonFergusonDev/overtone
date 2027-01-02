@@ -14,8 +14,11 @@ import {
   hasUnsavedChanges,
   loadDoublePair,
   useQuickDouble,
+  patchTransition,
+  setDoublePostDropBars,
 } from "../store/quickDouble";
 import { addToSetPlan, newSetPlan } from "../store/setPlans";
+import { undoLatest } from "../store/toasts";
 import { setView, useUi } from "../store/ui";
 import { backend, resetBackend } from "../test/backendMock";
 import { renderApp, resetStores } from "../test/render";
@@ -488,5 +491,60 @@ describe("BlocksView", () => {
       duration_bars: 32,
     });
     expect(hasUnsavedChanges(useQuickDouble.getState())).toBe(false);
+  });
+
+  it("offers Undo for a kind changed in the row, restoring the tuned effects", async () => {
+    const { user } = await openWith(1, 2);
+    await saveAlphaIntoBravo(user);
+    act(() => patchTransition({ filter_sweep: 0.9, reverb_wet: 0.33 }));
+    await act(async () => void (await saveDouble()));
+    const before = useBlocks.getState().transitions[0].settings!;
+    act(() => setView("blocks"));
+    await user.selectOptions(
+      screen.getByRole("combobox", {
+        name: "Kind of transition from Alpha into Bravo",
+      }),
+      "echo_out_wash",
+    );
+    await waitFor(() =>
+      expect(
+        useBlocks.getState().transitions[0].settings!.transition.preset,
+      ).toBe("echo_out_wash"),
+    );
+    act(() => undoLatest());
+    await waitFor(() =>
+      expect(useBlocks.getState().transitions[0].settings).toEqual(before),
+    );
+    expect(useQuickDouble.getState().transition).toEqual(before.transition);
+  });
+
+  it("leaves unsaved changes in Quick Double alone when the row changes", async () => {
+    const { user } = await openWith(1, 2);
+    await saveAlphaIntoBravo(user);
+    act(() => patchTransition({ filter_sweep: 0.9 }));
+    const unsaved = useQuickDouble.getState().transition;
+    act(() => setView("blocks"));
+    await user.selectOptions(
+      screen.getByRole("combobox", {
+        name: "Length of the transition from Alpha into Bravo",
+      }),
+      "32",
+    );
+    await waitFor(() =>
+      expect(
+        useBlocks.getState().transitions[0].settings!.transition.duration_bars,
+      ).toBe(32),
+    );
+    expect(useQuickDouble.getState().transition).toEqual(unsaved);
+    expect(hasUnsavedChanges(useQuickDouble.getState())).toBe(true);
+  });
+
+  it("counts a changed audition window as a change to save", async () => {
+    const { user } = await openWith(1, 2);
+    await saveAlphaIntoBravo(user);
+    act(() => setDoublePostDropBars(48));
+    await waitFor(() =>
+      expect(hasUnsavedChanges(useQuickDouble.getState())).toBe(true),
+    );
   });
 });

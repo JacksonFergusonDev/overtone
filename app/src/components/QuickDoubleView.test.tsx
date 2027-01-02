@@ -553,14 +553,17 @@ describe("Quick Double and the library player", () => {
     return app;
   }
   const sent = () => useQuickDouble.getState().transition;
-  const field = (name: string) => screen.getByRole("textbox", { name });
+  const field = (name: RegExp) => screen.getByRole("textbox", { name });
 
   it("moves the window the same by drag, keys and fields", async () => {
     const { user } = await openPair();
     const plan = useQuickDouble.getState().plan!;
     const lane = screen.getByRole("slider", { name: "Transition start" });
     // A lane 480 px wide, one bar every 10 px, with the drop at 160 px.
-    vi.spyOn(lane.parentElement!, "getBoundingClientRect").mockReturnValue({
+    vi.spyOn(
+      lane.closest(".qd-lane")!,
+      "getBoundingClientRect",
+    ).mockReturnValue({
       left: 0,
       width: (plan.timeline_duration_sec / plan.bar_duration_sec) * 10,
     } as DOMRect);
@@ -580,8 +583,8 @@ describe("Quick Double and the library player", () => {
     expect(sent()).toEqual(dragged);
 
     await user.click(screen.getByRole("button", { name: "Reset" }));
-    await user.clear(field("From"));
-    await user.type(field("From"), "-12{Enter}");
+    await user.clear(field(/^From/));
+    await user.type(field(/^From/), "-12{Enter}");
     expect(sent()).toEqual(dragged);
 
     // The middle moves both ends.
@@ -589,9 +592,9 @@ describe("Quick Double and the library player", () => {
     fireEvent.pointerDown(window, pointer(100));
     fireEvent.pointerMove(window, pointer(120));
     fireEvent.pointerUp(window, pointer(120));
-    expect(field("From")).toHaveValue("-10");
-    expect(field("To")).toHaveValue("2");
-    expect(field("Length")).toHaveValue("12");
+    expect(field(/^From/)).toHaveValue("-10");
+    expect(field(/^To/)).toHaveValue("2");
+    expect(field(/^Length/)).toHaveValue("12");
     expect(screen.getByRole("combobox", { name: "Placement" })).toHaveValue(
       "moved",
     );
@@ -600,10 +603,10 @@ describe("Quick Double and the library player", () => {
   it("keeps a length and position set by hand across kinds, until Reset", async () => {
     const { user } = await openPair();
     const kind = screen.getByRole("combobox", { name: "Kind of transition" });
-    await user.clear(field("Length"));
-    await user.type(field("Length"), "12.25{Enter}");
-    await user.clear(field("Bass swap"));
-    await user.type(field("Bass swap"), "-4{Enter}");
+    await user.clear(field(/^Length/));
+    await user.type(field(/^Length/), "12.25{Enter}");
+    await user.clear(field(/^Bass swap/));
+    await user.type(field(/^Bass swap/), "-4{Enter}");
     await user.selectOptions(kind, "extended_phrase");
     expect(sent()).toMatchObject({
       anchor: "pre_drop",
@@ -624,6 +627,8 @@ describe("Quick Double and the library player", () => {
 
   it("gives a deck the bass by dropping a swap set by hand", async () => {
     const { user } = await openPair();
+    // Double Drop with the bass on A has no swap, so one is typed first.
+    await user.type(field(/^Bass swap/), "-1{Enter}");
     const swap = screen.getByRole("slider", { name: "Bass swap point" });
     swap.focus();
     await user.keyboard("{ArrowLeft}");
@@ -641,11 +646,11 @@ describe("Quick Double and the library player", () => {
 
   it("prepares again only when the window outgrows the audio", async () => {
     const { user } = await openPair();
-    await user.clear(field("Length"));
-    await user.type(field("Length"), "16{Enter}");
+    await user.clear(field(/^Length/));
+    await user.type(field(/^Length/), "16{Enter}");
     expect(backend.doublePrepare).toHaveBeenCalledTimes(1);
-    await user.clear(field("Length"));
-    await user.type(field("Length"), "64{Enter}");
+    await user.clear(field(/^Length/));
+    await user.type(field(/^Length/), "64{Enter}");
     await waitFor(() => expect(backend.doublePrepare).toHaveBeenCalledTimes(2));
     expect(
       backend.doublePrepare.mock.calls[1][0].transition.duration_bars,

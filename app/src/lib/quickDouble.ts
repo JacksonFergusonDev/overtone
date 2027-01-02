@@ -1,4 +1,5 @@
 import { trackTitle } from "./format";
+import { isAndroid } from "./platform";
 import type {
   DeckSide,
   DoubleDeckSummary,
@@ -77,13 +78,13 @@ export const CURVE_OPTIONS: readonly {
   { value: "step_cut", label: "Cut" },
 ];
 
-export const ANCHOR_OPTIONS: readonly {
-  value: TransitionAnchor;
-  label: string;
-}[] = [
-  { value: "pre_drop", label: "Ends at 0" },
-  { value: "straddle_drop", label: "Centered on 0" },
-  { value: "post_drop", label: "Starts at 0" },
+/** The placements, named for the place that lines up ("the drop"). */
+export const anchorOptions = (
+  point: string,
+): readonly { value: TransitionAnchor; label: string }[] => [
+  { value: "pre_drop", label: `Ends at ${point}` },
+  { value: "straddle_drop", label: `Centered on ${point}` },
+  { value: "post_drop", label: `Starts at ${point}` },
 ];
 
 export const ECHO_DIVISION_OPTIONS: readonly {
@@ -252,6 +253,14 @@ export function isTransitionCustomized(
 /** The longest transition, and how far a window can reach from the point. */
 export const MAX_TRANSITION_BARS = 64;
 
+/**
+ * How long a transition can play, and how far from the point: half as far on a
+ * phone, which has less memory to decode into. A saved transition keeps its
+ * own numbers. The Rust side has the same limit.
+ */
+export const transitionReach = (): number =>
+  isAndroid() ? 32 : MAX_TRANSITION_BARS;
+
 /** Compact length label, e.g. `"8 bars"`, `"1 beat"`, or `"Cut"`. */
 export function formatTransitionDuration(durationBars: number): string {
   if (durationBars <= 0.001) return "Cut";
@@ -286,11 +295,12 @@ function clamp(value: number, min: number, max: number): number {
 export function transitionWindowBars(
   config: DoubleTransitionConfig,
 ): [number, number] {
-  const duration = clamp(config.duration_bars, 0, MAX_TRANSITION_BARS);
+  const reach = transitionReach();
+  const duration = clamp(config.duration_bars, 0, reach);
   const start = clamp(
     placedStart(config.anchor, duration) + config.offset_bars,
-    -MAX_TRANSITION_BARS,
-    MAX_TRANSITION_BARS - duration,
+    -reach,
+    reach - duration,
   );
   return [start, start + duration];
 }
@@ -318,8 +328,8 @@ export function setWindowStart(
   bar: number,
 ): DoubleTransitionConfig {
   const end = transitionWindowBars(config)[1];
-  const start = clamp(toBeat(bar), -MAX_TRANSITION_BARS, end);
-  return withWindow(config, Math.max(start, end - MAX_TRANSITION_BARS), end);
+  const start = clamp(toBeat(bar), -transitionReach(), end);
+  return withWindow(config, Math.max(start, end - transitionReach()), end);
 }
 
 /** Moves the end of the window, leaving its start. */
@@ -328,8 +338,8 @@ export function setWindowEnd(
   bar: number,
 ): DoubleTransitionConfig {
   const start = transitionWindowBars(config)[0];
-  const end = clamp(toBeat(bar), start, MAX_TRANSITION_BARS);
-  return withWindow(config, start, Math.min(end, start + MAX_TRANSITION_BARS));
+  const end = clamp(toBeat(bar), start, transitionReach());
+  return withWindow(config, start, Math.min(end, start + transitionReach()));
 }
 
 /** Moves the whole window to begin at `bar`. */
@@ -341,8 +351,8 @@ export function moveWindow(
   const length = to - from;
   const start = clamp(
     toBeat(bar),
-    -MAX_TRANSITION_BARS,
-    MAX_TRANSITION_BARS - length,
+    -transitionReach(),
+    transitionReach() - length,
   );
   return withWindow(config, start, start + length);
 }
@@ -354,12 +364,12 @@ export function setWindowLength(
 ): DoubleTransitionConfig {
   return {
     ...config,
-    duration_bars: clamp(toBeat(bars), 0, MAX_TRANSITION_BARS),
+    duration_bars: clamp(toBeat(bars), 0, transitionReach()),
   };
 }
 
 export function clampBassSwap(bar: number): number {
-  return clamp(toBeat(bar), -MAX_TRANSITION_BARS, MAX_TRANSITION_BARS);
+  return clamp(toBeat(bar), -transitionReach(), transitionReach());
 }
 
 /**
@@ -554,6 +564,13 @@ export function evaluateTransition(
   // A bass swap set by hand replaces the preset's low band on both decks.
   if (solo === null && config.bass_swap_bar !== null) {
     const cut = cutRamp(barRel, config.bass_swap_bar, barSec);
+    // Double Drop dips the mids of the deck without the bass, so the dip moves
+    // with the swap.
+    if (config.preset === "double_drop") {
+      const dip = Math.min(result.a.mid, result.b.mid) - 1;
+      result.a.mid = 1 + dip * cut;
+      result.b.mid = 1 + dip * (1 - cut);
+    }
     result.a.low = 1 - cut;
     result.b.low = cut;
   }

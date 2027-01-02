@@ -52,12 +52,16 @@ export function DeckCard({
   const level = deckAnalysisLevel(deck);
   const camelot =
     side === "a" ? plan.compatibility.camelot_a : plan.compatibility.camelot_b;
+  const folded =
+    plan.compatibility.octave_factor === 1
+      ? ""
+      : ` ×${plan.compatibility.octave_factor}`;
   const bpmLabel =
     side === "a"
       ? `${formatBpm(deck.bpm)} BPM`
-      : plan.compatibility.octave_factor !== 1
-        ? `${formatBpm(deck.bpm)} ×${plan.compatibility.octave_factor} → ${formatBpm(plan.deck_a.bpm)} (${formatStretchPct(plan.compatibility.stretch_pct)})`
-        : `${formatBpm(deck.bpm)} → ${formatBpm(plan.deck_a.bpm)} (${formatStretchPct(plan.compatibility.stretch_pct)})`;
+      : `${formatBpm(deck.bpm)}${folded} → ${formatBpm(plan.deck_a.bpm)}`;
+  // Kept off the row, so that it stays one line and both decks fit.
+  const loudness = `Drop loudness ${deck.drop_lufs.toFixed(1)} LUFS, trimmed ${deck.trim_db >= 0 ? "+" : ""}${deck.trim_db.toFixed(1)} dB toward -12.0 LUFS`;
 
   const [htmlDropOver, setHtmlDropOver] = useState(false);
   const nativeDropOver = useTrackDrag((s) => s.overDoubleDeck === side);
@@ -153,15 +157,18 @@ export function DeckCard({
           )}
         </div>
         <div className="qd-deck-facts num">
-          <span className="qd-fact">{bpmLabel}</span>
-          {camelot && <span className="qd-key-pill">{camelot}</span>}
           <span
-            className="qd-fact dim"
-            title="Measured drop loudness and pre-isolator level trim toward -12.0 LUFS"
+            className="qd-fact"
+            title={
+              side === "a"
+                ? loudness
+                : `Tempo ${formatStretchPct(plan.compatibility.stretch_pct)}. ${loudness}`
+            }
           >
-            {deck.drop_lufs.toFixed(1)} LUFS ({deck.trim_db >= 0 ? "+" : ""}
-            {deck.trim_db.toFixed(1)} dB)
+            {bpmLabel}
           </span>
+          {camelot && <span className="qd-key-pill">{camelot}</span>}
+          <span className="visually-hidden">{loudness}</span>
           {level && <AnalysisLevel level={level} />}
         </div>
         <div className="qd-deck-controls">

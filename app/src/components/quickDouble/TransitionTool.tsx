@@ -2,11 +2,12 @@ import { RotateCcw, SlidersHorizontal } from "lucide-react";
 import { useState, type KeyboardEvent } from "react";
 import type { Snap } from "../../lib/pointGrid";
 import {
-  ANCHOR_OPTIONS,
+  anchorOptions,
   barKeyStep,
   clampBassSwap,
   isDropPoint,
   isTransitionCustomized,
+  presetBassSwapBar,
   setWindowEnd,
   setWindowLength,
   setWindowStart,
@@ -38,23 +39,34 @@ const barText = (bars: number) => String(Math.round(bars * 100) / 100);
  */
 function BarsField({
   label,
+  unit,
   value,
+  suffix,
   placeholder,
   from = value ?? 0,
   onChange,
 }: {
   label: string;
+  /** Said after the label, for those who can't see the caption. */
+  unit: string;
   value: number | null;
+  /** The unit, written after the box. */
+  suffix?: string;
   placeholder?: string;
   /** Where the arrows start while there is no value. */
   from?: number;
   onChange: (bars: number) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  /** The number being typed, if it is one. */
+  const typed = () => {
+    const text = draft?.trim().replace("−", "-");
+    return text && Number.isFinite(Number(text)) ? Number(text) : null;
+  };
   const commit = () => {
-    const typed = draft?.trim().replace("−", "-");
+    const bars = typed();
     setDraft(null);
-    if (typed && Number.isFinite(Number(typed))) onChange(Number(typed));
+    if (bars !== null) onChange(bars);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter") commit();
@@ -64,8 +76,9 @@ function BarsField({
       const step = barKeyStep(event);
       if (step === null) return;
       event.preventDefault();
+      const base = typed() ?? from;
       setDraft(null);
-      onChange(from + step);
+      onChange(base + step);
     }
   };
   return (
@@ -74,12 +87,14 @@ function BarsField({
       <input
         type="text"
         className="num"
+        aria-label={`${label}, ${unit}`}
         value={draft ?? (value === null ? "" : barText(value))}
         placeholder={placeholder}
         onChange={(event) => setDraft(event.target.value)}
         onBlur={commit}
         onKeyDown={onKeyDown}
       />
+      {suffix && <span className="qd-unit">{suffix}</span>}
     </label>
   );
 }
@@ -95,8 +110,13 @@ export function TransitionTool({ plan }: { plan: DoublePlan }) {
   const customized = isTransitionCustomized(transition);
   const [start, end] = transitionWindowBars(transition);
   const length = end - start;
+  const bassOwner = useQuickDouble((s) => s.bassOwner);
+  const presetSwap = presetBassSwapBar(transition, bassOwner);
   const point =
-    isDropPoint(plan.deck_a) && isDropPoint(plan.deck_b) ? "drop" : "point";
+    isDropPoint(plan.deck_a) && isDropPoint(plan.deck_b)
+      ? "the drop"
+      : "the mix point";
+  const fromPoint = `bars from ${point}`;
 
   return (
     <div className="qd-tool" role="group" aria-label="Transition">
@@ -118,23 +138,27 @@ export function TransitionTool({ plan }: { plan: DoublePlan }) {
         </select>
 
         <span
-          className="qd-tool-group"
+          className="qd-tool-group qd-window-fields"
           role="group"
-          aria-label={`Window, in bars from the ${point}`}
-          title={`In bars from the ${point}, where 0 is the ${point}`}
+          aria-label={`Window, in ${fromPoint}`}
         >
           <BarsField
             label="From"
+            unit={fromPoint}
             value={start}
             onChange={(bar) => patchTransition(setWindowStart(transition, bar))}
           />
           <BarsField
             label="To"
+            unit={fromPoint}
             value={end}
             onChange={(bar) => patchTransition(setWindowEnd(transition, bar))}
           />
+          <span className="qd-unit qd-from-unit">{fromPoint}</span>
           <BarsField
             label="Length"
+            unit="bars"
+            suffix="bars"
             value={length}
             onChange={(bars) =>
               patchTransition(setWindowLength(transition, bars))
@@ -168,7 +192,7 @@ export function TransitionTool({ plan }: { plan: DoublePlan }) {
           <select
             aria-label="Placement"
             className="qd-select"
-            title={`Where the window sits on the ${point}, which is 0`}
+            title={`Where the window sits on ${point}`}
             value={transition.offset_bars === 0 ? transition.anchor : "moved"}
             onChange={(event) =>
               patchTransition({
@@ -182,7 +206,7 @@ export function TransitionTool({ plan }: { plan: DoublePlan }) {
                 Moved
               </option>
             )}
-            {ANCHOR_OPTIONS.map((option) => (
+            {anchorOptions(point).map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
               </option>
@@ -193,8 +217,10 @@ export function TransitionTool({ plan }: { plan: DoublePlan }) {
         <span className="qd-tool-group">
           <BarsField
             label="Bass swap"
+            unit={fromPoint}
             value={transition.bass_swap_bar}
-            placeholder="preset"
+            placeholder={presetSwap === null ? "No swap" : "Auto"}
+            from={transition.bass_swap_bar ?? presetSwap ?? 0}
             onChange={(bar) =>
               patchTransition({ bass_swap_bar: clampBassSwap(bar) })
             }

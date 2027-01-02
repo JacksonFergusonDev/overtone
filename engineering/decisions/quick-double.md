@@ -78,3 +78,7 @@ The longest windows are a 64-bar transition before the point (68 bars of pre-rol
 | 16 + 32 (usual) | 108 ms | 892 ms | 74 MB | 125 MB |
 | 68 + 32 | 212 ms | 1.65 s | 148 MB | 236 MB |
 | 68 + 72 (longest) | 312 ms | 2.67 s | 205 MB | 323 MB |
+
+**Swap** keeps the window and the bass swap, which describe the handover from the outgoing track to the incoming one, and turns round the alignment (anchors, bar shift, nudge, bass owner), so swapping twice restores the setup.
+
+On Android a window is capped at 32 bars of length and reach, in `transition_window_bars` and its TypeScript mirror, so the saved numbers are never changed, only what is decoded and played.

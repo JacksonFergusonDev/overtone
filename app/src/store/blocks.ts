@@ -51,6 +51,8 @@ interface BlocksState {
   plans: readonly SetPlan[];
   selectedPlan: SetPlanId | null;
   namingPlan: SetPlanId | null;
+  /** Whether Quick Double's transition is being saved. */
+  saving: boolean;
 }
 
 const initialState: BlocksState = {
@@ -63,6 +65,7 @@ const initialState: BlocksState = {
   plans: [],
   selectedPlan: null,
   namingPlan: null,
+  saving: false,
 };
 
 export const useBlocks = create<BlocksState>(() => initialState);
@@ -452,7 +455,7 @@ export async function saveDouble(
   asNew = false,
 ): Promise<SavedTransition | null> {
   const setup = loadedSetup();
-  if (!setup) return null;
+  if (!setup || useBlocks.getState().saving) return null;
   const s = useQuickDouble.getState();
   const editing = editedTransition(
     useBlocks.getState().transitions,
@@ -467,6 +470,7 @@ export async function saveDouble(
       : { transition: editing };
   const origin = s.work?.origin ?? null;
   const baseline = currentSetup(s);
+  useBlocks.setState({ saving: true });
   try {
     const saved = await edit(() =>
       backend.saveTransition(setup.a, setup.b, setup.settings, target),
@@ -489,49 +493,57 @@ export async function saveDouble(
   } catch (error) {
     notifyError(`Couldn't save the transition: ${errorMessage(error)}`);
     return null;
+  } finally {
+    useBlocks.setState({ saving: false });
   }
 }
 
 /**
- * Changes the kind or length of a saved transition where it is listed, and in
- * Quick Double too if that is the one open there.
+ * Changes the kind or length of a saved transition where it is listed. Quick
+ * Double follows if it has that one open with nothing changed; changes you
+ * haven't saved there are left alone. Returns what puts the old settings back.
  */
 export async function reshapeTransition(
   id: TransitionId,
   change: (config: DoubleTransitionConfig) => DoubleTransitionConfig,
-): Promise<void> {
+): Promise<(() => void) | null> {
   try {
-    await edit(async () => {
+    return await edit(async () => {
       // Read here, so that two changes in a row don't undo each other.
       const saved = useBlocks
         .getState()
         .transitions.find((other) => other.id === id);
-      if (!saved?.settings) return;
-      const { track_a, track_b, settings } = saved;
-      putTransition(
-        await backend.saveTransition(
-          track_a,
-          track_b,
-          { ...settings, transition: change(settings.transition) },
-          { transition: id },
-        ),
-      );
-      const { work, transition, trackAId, trackBId } =
-        useQuickDouble.getState();
-      if (work?.editing !== id) return;
-      if (trackAId !== track_a || trackBId !== track_b) return;
-      const { baseline } = work;
-      useQuickDouble.setState({
-        work: {
-          ...work,
-          baseline: { ...baseline, transition: change(baseline.transition) },
-        },
-      });
-      patchTransition(change(transition));
+      if (!saved?.settings) return null;
+      const old = saved.settings.transition;
+      await storeShape(saved, change(old));
+      return () => void reshapeTransition(id, () => old);
     });
   } catch (error) {
     notifyError(`Couldn't save the transition: ${errorMessage(error)}`);
+    return null;
   }
+}
+
+async function storeShape(
+  { id, track_a, track_b, settings }: SavedTransition,
+  transition: DoubleTransitionConfig,
+): Promise<void> {
+  if (!settings) return;
+  const updated = await backend.saveTransition(
+    track_a,
+    track_b,
+    { ...settings, transition },
+    { transition: id },
+  );
+  putTransition(updated);
+  const s = useQuickDouble.getState();
+  const { work } = s;
+  if (work?.editing !== id || hasUnsavedChanges(s)) return;
+  if (s.trackAId !== track_a || s.trackBId !== track_b) return;
+  useQuickDouble.setState({
+    work: { ...work, baseline: { ...work.baseline, transition } },
+  });
+  patchTransition(transition);
 }
 
 /**
@@ -740,10 +752,15 @@ export async function editTransition(
     return;
   }
   const { work } = useQuickDouble.getState();
-  // A pair already being tried out carries on as it is.
+  // A pair already being tried out carries on as it is, and what was opened or
+  // saved stays what its changes are measured from.
   if (isLoaded(a, b)) {
     setView("double");
-    keepWork(work?.editing ?? null, origin);
+    if (work?.a === a && work.b === b) {
+      useQuickDouble.setState({ work: { ...work, origin } });
+    } else {
+      keepWork(null, origin);
+    }
     return;
   }
   if (!(await confirmDiscard())) return;

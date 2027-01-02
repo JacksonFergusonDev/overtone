@@ -1,1 +1,1 @@
-- In **Quick Double**, saving a transition you opened now updates it even if you moved where the tracks line up, **Save as new** keeps both, and Overtone asks before unsaved changes would be lost.
+- In **Quick Double**, saving a transition you opened now updates it even if you moved where the tracks line up, and **Save as new** keeps both. Overtone asks before loading another pair or transition would lose unsaved changes to a saved one, or to one started from a block. It doesn't ask when you quit.

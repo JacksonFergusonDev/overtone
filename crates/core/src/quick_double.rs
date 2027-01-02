@@ -384,25 +384,50 @@ pub fn resolve_drop_lufs(
 
 /// The loudness a deck is leveled by. A free point can sit in a quiet
 /// breakdown, which would boost the whole deck, so it is leveled by the drop
-/// instead of by what follows the point.
-fn deck_lufs(input: &DeckInput, anchor: &DoubleAnchor, bar_sec: f32, following: &[f32]) -> f32 {
-    let (at, following) = if anchor.kind == DoubleAnchorKind::Free {
-        let drop = input
-            .anchors
-            .iter()
-            .find(|known| known.kind == DoubleAnchorKind::Drop);
-        (drop.unwrap_or(anchor).snapped_sec, &[] as &[f32])
+/// instead of by what follows the point. Without a loudness curve the drop's
+/// first bars are decoded and measured, as they are when the drop is the point.
+fn deck_lufs(
+    input: &DeckInput,
+    anchor: &DoubleAnchor,
+    bar_sec: f32,
+    following: &[f32],
+) -> Result<f32, CoreError> {
+    let drop = (anchor.kind == DoubleAnchorKind::Free)
+        .then(|| {
+            input
+                .anchors
+                .iter()
+                .find(|known| known.kind == DoubleAnchorKind::Drop)
+        })
+        .flatten();
+    let at = drop.unwrap_or(anchor).snapped_sec;
+    let mapped = input
+        .music_map
+        .as_ref()
+        .is_some_and(|map| !map.loudness.is_empty());
+    let measured;
+    let following = if anchor.kind != DoubleAnchorKind::Free {
+        following
+    } else if drop.is_some() && !mapped {
+        measured = decode_deck_window(
+            &input.path,
+            f64::from(at),
+            0.0,
+            8.0 * f64::from(bar_sec),
+            CANONICAL_SAMPLE_RATE,
+        )?;
+        &measured.samples[measured.anchor_frame * 2..]
     } else {
-        (anchor.snapped_sec, following)
+        &[]
     };
-    resolve_drop_lufs(
+    Ok(resolve_drop_lufs(
         input.music_map.as_ref(),
         at,
         bar_sec,
         following,
         CANONICAL_SAMPLE_RATE,
         input.integrated_lufs,
-    )
+    ))
 }
 
 /// Samples a `MusicMap`'s `Instrument::Vocal` curve at `step_frames` steps aligned
@@ -851,13 +876,13 @@ fn prepare_deck_audio(
         &timeline.anchor_a,
         timeline.bar_a_sec,
         drop_slice_a,
-    );
+    )?;
     let drop_lufs_b = deck_lufs(
         input_b,
         &timeline.anchor_b,
         timeline.bar_b_sec,
         drop_slice_b,
-    );
+    )?;
     let trim_db_a = trim_db_for_lufs(drop_lufs_a);
     let trim_db_b = trim_db_for_lufs(drop_lufs_b);
 
@@ -1081,7 +1106,7 @@ mod tests {
     use overtone_model::{
         DeckSide, DoubleStretchMode, InstrumentLane, KeyDisplay, TrackSection, activity_byte,
     };
-    use overtone_testkit::{Fixture, Signal, write_fixture};
+    use overtone_testkit::{Fixture, Signal, write_fixture, write_samples};
     use tempfile::TempDir;
 
     use super::*;
@@ -1589,5 +1614,73 @@ mod tests {
             assert_close(octave, vec.octave_factor, &format!("{tag}.octave_factor"));
             assert_close(stretch, vec.stretch_pct, &format!("{tag}.stretch_pct"));
         }
+    }
+
+    #[test]
+    fn a_free_point_without_a_music_map_is_leveled_by_the_measured_drop() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("quiet-then-loud.wav");
+        // 20 s of a quiet breakdown, then a drop 20 dB louder.
+        let signal = Signal {
+            seconds: 40.0,
+            ..Signal::cd(12_000.0)
+        };
+        let mut samples = signal.samples();
+        let half = samples.len() / 2;
+        for sample in &mut samples[..half] {
+            *sample *= 0.1;
+        }
+        write_samples(&path, &samples, &signal, Fixture::Wav { bits: 16 }).expect("wav");
+        let bpm = 120.0;
+        let structure = BeatStructure {
+            bpm,
+            beats: (0..80).map(|i| i as f32 * 0.5).collect(),
+            downbeats: (0..20).map(|i| i as f32 * 2.0).collect(),
+            phrase_boundaries: Vec::new(),
+            sections: vec![TrackSection {
+                start_sec: 20.0,
+                end_sec: 40.0,
+                kind: SectionKind::Drop,
+                energy: 0.9,
+            }],
+            duration_sec: 40.0,
+            model_used: "test".to_owned(),
+            grid_review: None,
+        };
+        let input = |id| DeckInput {
+            track_id: TrackId(id),
+            path: path.clone(),
+            duration_sec: 40.0,
+            key_bpm: key_bpm(f64::from(bpm), "8A"),
+            anchors: resolve_anchors(&path, &structure, bpm),
+            structure: structure.clone(),
+            music_map: None,
+            beats_estimated: false,
+            integrated_lufs: Some(-30.0),
+        };
+        let prepare = |anchor: &str| {
+            let request = DoublePrepareRequest {
+                track_a: TrackId(1),
+                track_b: TrackId(2),
+                anchor_a_id: Some(anchor.to_owned()),
+                anchor_b_id: Some(anchor.to_owned()),
+                pre_roll_bars: 4,
+                post_drop_bars: 8,
+                transition: DoubleTransitionConfig::default(),
+                bass_owner: DeckSide::A,
+                stretch_mode: DoubleStretchMode::MasterTempo,
+                bar_offset_b: 0,
+                nudge_ms: None,
+                autoplay: false,
+            };
+            let (plan, ..) =
+                build_double_session(&input(1), &input(2), &request, None).expect("session");
+            (plan.deck_a.drop_lufs, plan.deck_b.drop_lufs)
+        };
+
+        let (drop_a, drop_b) = prepare("drop-1");
+        let (free_a, free_b) = prepare("at:4000");
+        assert!((free_a - drop_a).abs() < 0.5, "{free_a} vs {drop_a}");
+        assert!((free_b - drop_b).abs() < 0.5, "{free_b} vs {drop_b}");
     }
 }

@@ -6,6 +6,7 @@ import {
   DURATION_OPTIONS,
   foldTempo,
   formatStretchPct,
+  formatTransitionDuration,
   STRETCH_WARNING_PCT,
   TRANSITION_PRESET_LABELS,
   TRANSITION_PRESET_ORDER,
@@ -28,6 +29,7 @@ import {
   useBlocks,
 } from "../../store/blocks";
 import type { Origin } from "../../store/quickDouble";
+import { notify } from "../../store/toasts";
 import { QuickDoubleIcon } from "../icons";
 import { NotesField } from "./Fields";
 
@@ -77,9 +79,10 @@ function Shape({ saved, pair }: { saved: SavedTransition; pair: string }) {
   const length = config.duration_bars;
   const lengths = DURATION_OPTIONS.some(({ value }) => value === length)
     ? DURATION_OPTIONS
-    : [...DURATION_OPTIONS, { value: length, label: `${length} bars` }].sort(
-        (x, y) => x.value - y.value,
-      );
+    : [
+        ...DURATION_OPTIONS,
+        { value: length, label: formatTransitionDuration(length) },
+      ].sort((x, y) => x.value - y.value);
   return (
     <>
       <select
@@ -88,7 +91,17 @@ function Shape({ saved, pair }: { saved: SavedTransition; pair: string }) {
         value={config.preset}
         onChange={(event) => {
           const preset = event.target.value as DoubleTransitionPreset;
-          void reshapeTransition(saved.id, (old) => withPreset(old, preset));
+          // A kind brings its own effects, so the tuned ones can be had back.
+          void reshapeTransition(saved.id, (old) =>
+            withPreset(old, preset),
+          ).then((undo) => {
+            if (!undo) return;
+            const label = TRANSITION_PRESET_LABELS[preset];
+            notify(`Changed the transition to ${label}`, {
+              label: "Undo",
+              onSelect: undo,
+            });
+          });
         }}
       >
         {TRANSITION_PRESET_ORDER.map((preset) => (
