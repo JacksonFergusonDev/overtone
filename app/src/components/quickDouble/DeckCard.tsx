@@ -26,6 +26,7 @@ import {
 import { openTrackInspect } from "../../store/ui";
 import { AnalysisLevel, deckAnalysisLevel } from "../AnalysisLevel";
 import { DropLockedWaveform } from "./DropLockedWaveform";
+import { PointOverview } from "./PointOverview";
 
 export function DeckCard({
   side,
@@ -181,7 +182,7 @@ export function DeckCard({
             type="button"
             className={`chip qd-bass-btn${ownsBass ? " active" : ""}`}
             aria-pressed={ownsBass}
-            title="Give this deck 100% Low band at the drop (X swaps bass owner)"
+            title="Give this deck 100% Low band in the mix (X swaps bass owner)"
             onClick={() => {
               if (!ownsBass) flipBassOwner();
             }}
@@ -208,6 +209,12 @@ export function DeckCard({
         solo={solo}
         muted={muted}
         ownsBass={ownsBass}
+      />
+      <PointOverview
+        side={side}
+        plan={plan}
+        deck={deck}
+        transition={transition}
       />
     </section>
   );

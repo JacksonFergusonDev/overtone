@@ -35,4 +35,8 @@ trim_db: number, has_music_map: boolean,
  * Beat This! couldn't run (for example offline before its model was
  * downloaded), so beats and sections come from a simple estimator.
  */
-beats_estimated: boolean, sections: Array<TrackSection>, };
+beats_estimated: boolean, sections: Array<TrackSection>, 
+/**
+ * The grid that free points snap to, in original track seconds.
+ */
+downbeats: Array<number>, };

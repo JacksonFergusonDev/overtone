@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { cssVar } from "../../lib/cssVar";
-import { timelineToTrackSec } from "../../lib/quickDouble";
+import { isDropPoint, timelineToTrackSec } from "../../lib/quickDouble";
 import type {
   DeckSide,
   DoubleDeckSummary,
@@ -67,6 +67,7 @@ export function DropLockedWaveform({
     return () => observer.disconnect();
   }, []);
 
+  const onDrop = isDropPoint(deck);
   const barOffset = side === "b" ? plan.bar_offset_b : 0;
   const nudge = side === "b" ? plan.nudge_ms : 0;
   const timelineDurationSec = plan.timeline_duration_sec;
@@ -278,7 +279,7 @@ export function DropLockedWaveform({
       ref={wrapRef}
       className={`qd-waveform${muted ? " muted" : ""}`}
       role="slider"
-      aria-label={`Deck ${side.toUpperCase()} drop-locked timeline`}
+      aria-label={`Deck ${side.toUpperCase()} ${onDrop ? "drop-locked " : ""}timeline`}
       aria-valuemin={0}
       aria-valuemax={Math.round(timelineDurationSec)}
       aria-valuenow={Math.round(
@@ -313,7 +314,7 @@ export function DropLockedWaveform({
           }%`,
         }}
       >
-        DROP
+        {onDrop ? "DROP" : "MIX"}
       </span>
     </div>
   );

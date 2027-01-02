@@ -39,6 +39,7 @@ import type {
   CommandError,
   CommentChange,
   DjApp,
+  DoubleAnchor,
   DoublePlaybackState,
   ErrorCode,
   LibraryRoot,
@@ -2014,10 +2015,30 @@ export function createMockBackend(): Backend {
           color: "#f472b6",
         },
       ];
-      const selA =
-        anchorsA.find((a) => a.id === req.anchor_a_id) ?? anchorsA[0];
-      const selB =
-        anchorsB.find((a) => a.id === req.anchor_b_id) ?? anchorsB[0];
+      // A free point (`at:<ms>`) joins the list, as the app does.
+      const select = (
+        anchors: DoubleAnchor[],
+        id: string | null,
+        barSec: number,
+      ) => {
+        const ms = /^at:(\d+)$/.exec(id ?? "")?.[1];
+        if (ms !== undefined) {
+          const sec = Number(ms) / 1000;
+          anchors.push({
+            id: id as string,
+            label: `Bar ${Math.round(sec / barSec) + 1}`,
+            kind: "free",
+            position_sec: sec,
+            snapped_sec: sec,
+            color: null,
+          });
+        }
+        return anchors.find((a) => a.id === id) ?? anchors[0];
+      };
+      const selA = select(anchorsA, req.anchor_a_id, barA);
+      const selB = select(anchorsB, req.anchor_b_id, barB);
+      const downbeats = (barSec: number) =>
+        Array.from({ length: 128 }, (_, bar) => bar * barSec);
       const autoMicro = -3.5;
       const nudge = req.nudge_ms ?? autoMicro;
       const startSec = Math.max(
@@ -2049,6 +2070,7 @@ export function createMockBackend(): Backend {
             duration_sec: (trackA.properties.duration_ms ?? 210_000) / 1000,
             anchors: anchorsA,
             selected_anchor_id: selA.id,
+            downbeats: downbeats(barA),
             anchor_sec: selA.snapped_sec,
             window_start_sec: selA.snapped_sec - preBars * barA,
             window_end_sec: selA.snapped_sec + postBars * barA,
@@ -2080,6 +2102,7 @@ export function createMockBackend(): Backend {
             duration_sec: (trackB.properties.duration_ms ?? 210_000) / 1000,
             anchors: anchorsB,
             selected_anchor_id: selB.id,
+            downbeats: downbeats(barB),
             anchor_sec: selB.snapped_sec,
             window_start_sec: selB.snapped_sec - preBars * barB,
             window_end_sec: selB.snapped_sec + postBars * barB,

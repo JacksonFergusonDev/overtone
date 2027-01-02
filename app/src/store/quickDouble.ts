@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { backend, errorMessage, isCommandError } from "../lib/backend";
 import { PlaybackClock, TransportPoller } from "../lib/playbackClock";
+import type { Snap } from "../lib/pointGrid";
 import {
   TRANSITION_PRESET_ORDER,
   defaultTransitionConfig,
@@ -58,6 +59,8 @@ export interface QuickDoubleStore {
   sheetOpen: boolean;
   /** Whether Tune, with the transition's details, is showing. */
   tuneOpen: boolean;
+  /** What a point chosen in a track's overview moves to. */
+  snap: Snap;
 }
 
 const NO_FILTERS: CandidateFilters = {
@@ -89,6 +92,7 @@ const initialState: QuickDoubleStore = {
   filters: NO_FILTERS,
   sheetOpen: false,
   tuneOpen: false,
+  snap: "bar",
 };
 
 export const useQuickDouble = create<QuickDoubleStore>(() => initialState);
@@ -197,6 +201,10 @@ export function setDoubleSheetOpen(open: boolean): void {
 
 export function toggleTune(): void {
   useQuickDouble.setState((s) => ({ tuneOpen: !s.tuneOpen }));
+}
+
+export function setSnap(snap: Snap): void {
+  useQuickDouble.setState({ snap });
 }
 
 export function setCandidateFilters(patch: Partial<CandidateFilters>): void {

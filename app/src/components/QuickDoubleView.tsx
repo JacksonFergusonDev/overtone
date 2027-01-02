@@ -17,6 +17,7 @@ import {
   TRANSITION_PRESET_LABELS,
   TRANSITION_PRESET_ORDER,
   formatStretchPct,
+  isDropPoint,
   isTransitionCustomized,
 } from "../lib/quickDouble";
 import { useLibrary } from "../store/library";
@@ -28,6 +29,7 @@ import {
   setDoublePostDropBars,
   setDoubleSheetOpen,
   setDoubleStretchMode,
+  setSnap,
   setTransitionPreset,
   shiftDeckBBars,
   swapDoubleDecks,
@@ -37,6 +39,7 @@ import {
   useQuickDouble,
 } from "../store/quickDouble";
 import { useUi } from "../store/ui";
+import type { Snap } from "../lib/pointGrid";
 import { InfoButton } from "./InfoButton";
 import { QuickDoubleIcon } from "./icons";
 import { CandidateList } from "./quickDouble/CandidateList";
@@ -51,10 +54,13 @@ function QuickDoubleClock({
   dropTimelineSec,
   barDurationSec,
   duration,
+  onDrop,
 }: {
   dropTimelineSec: number;
   barDurationSec: number;
   duration: number;
+  /** Whether both decks are lined up on a drop. */
+  onDrop: boolean;
 }) {
   const position = useQuickDouble((s) => s.position);
   const relativeBarLabel = useMemo(() => {
@@ -63,8 +69,10 @@ function QuickDoubleClock({
     if (rel < -0.05) {
       return `${Math.floor(rel)} bars`;
     }
-    return `Bar ${Math.floor(rel) + 1}`;
-  }, [dropTimelineSec, barDurationSec, position]);
+    return onDrop
+      ? `Bar ${Math.floor(rel) + 1}`
+      : `+${Math.max(0, Math.floor(rel))} bars`;
+  }, [dropTimelineSec, barDurationSec, position, onDrop]);
 
   return (
     <span className="qd-clock num">
@@ -98,6 +106,7 @@ export function QuickDoubleView() {
   const nudgeMs = useQuickDouble((s) => s.nudgeMs);
   const error = useQuickDouble((s) => s.error);
   const filters = useQuickDouble((s) => s.filters);
+  const snap = useQuickDouble((s) => s.snap);
   const sheetOpen = useQuickDouble((s) => s.sheetOpen);
   // On a phone the controls fold into a sheet under the candidate list.
   const phone = useMediaQuery(PHONE_LAYOUT);
@@ -120,6 +129,9 @@ export function QuickDoubleView() {
       : null;
 
   const comp = plan?.compatibility;
+  const onDrop =
+    plan !== null && isDropPoint(plan.deck_a) && isDropPoint(plan.deck_b);
+  const point = onDrop ? "drop" : "lined-up point";
 
   const pairSummary = (
     <>
@@ -248,7 +260,7 @@ export function QuickDoubleView() {
           <button
             type="button"
             className="chip"
-            title="Jump 16 bars before the drop (Shift+R)"
+            title={`Jump 16 bars before the ${point} (Shift+R)`}
             onClick={() => jumpDoublePreRoll(16)}
           >
             -16b
@@ -256,7 +268,7 @@ export function QuickDoubleView() {
           <button
             type="button"
             className="chip"
-            title="Jump 8 bars before the drop (R)"
+            title={`Jump 8 bars before the ${point} (R)`}
             onClick={() => jumpDoublePreRoll(8)}
           >
             -8b
@@ -264,15 +276,16 @@ export function QuickDoubleView() {
           <button
             type="button"
             className="chip"
-            title="Jump straight to the aligned drop downbeat (0)"
+            title={`Jump straight to the ${point} (0)`}
             onClick={() => jumpDoublePreRoll(0)}
           >
-            Drop
+            {onDrop ? "Drop" : "Mix point"}
           </button>
           <QuickDoubleClock
             dropTimelineSec={plan.drop_timeline_sec}
             barDurationSec={plan.bar_duration_sec}
             duration={duration}
+            onDrop={onDrop}
           />
         </div>
 
@@ -335,11 +348,22 @@ export function QuickDoubleView() {
           >
             {stretchMode === "master_tempo" ? "Master Tempo" : "Repitch"}
           </button>
+          <select
+            aria-label="Snap points to"
+            className="qd-select"
+            title="What a point chosen in a track's overview moves to"
+            value={snap}
+            onChange={(event) => setSnap(event.target.value as Snap)}
+          >
+            <option value="bar">Snap: Bar</option>
+            <option value="beat">Snap: Beat</option>
+            <option value="off">Snap: Off</option>
+          </select>
           <button
             type="button"
             className="chip"
             aria-pressed={postDropBars === 48}
-            title="Switch post-drop audition window between 32 and 48 bars"
+            title="Listen for 32 or 48 bars after the lined-up point"
             onClick={() => setDoublePostDropBars(postDropBars === 32 ? 48 : 32)}
           >
             {postDropBars}b window
@@ -463,7 +487,8 @@ export function QuickDoubleView() {
         <div className="qd-empty" role="status">
           <StrobeLoader size={28} className="qd-loading-strobe" />
           <p className="dim">
-            Aligning drops, time-stretching Deck B, and locking kick transients…
+            Lining up the decks, time-stretching Deck B, and locking kick
+            transients…
           </p>
         </div>
       )}

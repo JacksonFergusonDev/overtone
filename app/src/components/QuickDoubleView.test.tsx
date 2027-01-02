@@ -539,4 +539,38 @@ describe("Quick Double and the library player", () => {
     await waitFor(() => expect(backend.doublePlay).toHaveBeenCalledTimes(1));
     expect(useQuickDouble.getState().playing).toBe(true);
   });
+
+  it("moves a point by beats and bars to anywhere in the track", async () => {
+    const { user } = await renderApp();
+    await user.click(screen.getByRole("row", { name: /Alpha/ }));
+    await user.keyboard("d");
+    await screen.findByText(/Match 91/);
+    const anchorA = () =>
+      backend.doublePrepare.mock.calls.at(-1)?.[0].anchor_a_id;
+    const bar = (4 * 60) / 174;
+
+    await user.click(
+      screen.getByRole("button", { name: "Move Deck A point 8 bars later" }),
+    );
+    // Drop 1 is at 44.1 s, and the grid's bar 33 is the nearest before it.
+    const first = anchorA() ?? "";
+    expect(Number(first.slice(3)) / 1000).toBeCloseTo(44.1 + 8 * bar, 2);
+    await screen.findByRole("slider", { name: "Deck A point in the track" });
+    expect(screen.getByRole("button", { name: "Mix point" })).toBeVisible();
+
+    const overview = screen.getByRole("slider", {
+      name: "Deck A point in the track",
+    });
+    overview.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(Number((anchorA() ?? "").slice(3)) / 1000).toBeCloseTo(
+      44.1 + 8.25 * bar,
+      2,
+    );
+    await user.keyboard("{Shift>}{ArrowLeft}{/Shift}");
+    expect(Number((anchorA() ?? "").slice(3)) / 1000).toBeCloseTo(
+      44.1 + 7.25 * bar,
+      2,
+    );
+  });
 });

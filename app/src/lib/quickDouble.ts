@@ -1,6 +1,7 @@
 import { trackTitle } from "./format";
 import type {
   DeckSide,
+  DoubleDeckSummary,
   DoubleTransitionConfig,
   DoubleTransitionPreset,
   EchoDivision,
@@ -289,6 +290,13 @@ export function transitionWindowBars(
     MAX_TRANSITION_BARS - duration,
   );
   return [start, start + duration];
+}
+
+/** Whether a deck is lined up on a detected drop, which the wording can say. */
+export function isDropPoint(deck: DoubleDeckSummary): boolean {
+  return deck.anchors.some(
+    ({ id, kind }) => id === deck.selected_anchor_id && kind === "drop",
+  );
 }
 
 export interface DeckTransitionState {

@@ -142,7 +142,16 @@ Overtone lines up both tracks' drops on a shared bar grid (16 bars of buildup pl
 
 Toggle **Vocal Duck** alongside any preset to duck the non-vocal deck's mids automatically when only one track sings, and press `T` (or click **Tune**) to adjust anchor placement, transition duration (`Cut` to `32` bars), curve shape, filter sweep and resonance, echo division/wet/feedback, and reverb wet/decay live while the dual waveforms preview the volume curve, bass handoff, filter sweep, and FX tail.
 
-Each deck's anchor menu lists every detected drop alongside any Serato hot cues saved in the file. Below the two drop-locked waveforms, the candidate list ranks playable tracks by tempo closeness, Camelot key compatibility, and vocal overlap; press `J` and `K` (or click any row) to cycle candidate Track Bs while Deck A stays cached in memory, drag any candidate onto Deck A or Deck B (or click its **A** / **B** buttons) to replace either deck, drag 1 or 2 tracks from the track table onto **Quick Double** in the sidebar, or right-click tracks anywhere in the table or candidate list. A library track that is playing carries on when you open Quick Double, and the decks you pick load paused; press `Space` or **Play** to stop the track and start the double. A playing double likewise carries on when you leave, until you play a track. Overtone never writes anything to your audio files or DJ crates from Quick Double.
+### Choose where the mix happens
+
+Each deck's anchor menu lists every detected drop alongside any Serato hot cues saved in the file. To mix anywhere else, use the whole-track view under the deck: click or drag to the place you want. The shaded part is where the transition plays.
+
+- The **−8**, **−1**, and **−¼** buttons, and their **+** counterparts, move the place by 8 bars, 1 bar, or 1 beat. With the track view focused, `←` and `→` move a beat, `Shift` with them a bar, and `Page Up` and `Page Down` 8 bars.
+- **Snap** sets where a click or drag lands: on a bar (the default), on a beat, or exactly where you point. The step buttons move by their own amount whatever **Snap** says.
+
+The two places you choose are what line up. Overtone names one by its bar, such as **Bar 33**, and levels a place you chose yourself by the track's drop, so a quiet breakdown isn't turned up.
+
+Below the two drop-locked waveforms, the candidate list ranks playable tracks by tempo closeness, Camelot key compatibility, and vocal overlap; press `J` and `K` (or click any row) to cycle candidate Track Bs while Deck A stays cached in memory, drag any candidate onto Deck A or Deck B (or click its **A** / **B** buttons) to replace either deck, drag 1 or 2 tracks from the track table onto **Quick Double** in the sidebar, or right-click tracks anywhere in the table or candidate list. A library track that is playing carries on when you open Quick Double, and the decks you pick load paused; press `Space` or **Play** to stop the track and start the double. A playing double likewise carries on when you leave, until you play a track. Overtone never writes anything to your audio files or DJ crates from Quick Double.
 
 Choose **Save transition** to keep a setup, or **Add to block…** to save it and chain the two tracks in a [block](blocks.md).
 

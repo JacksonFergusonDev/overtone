@@ -316,6 +316,8 @@ pub enum DoubleAnchorKind {
     SeratoCue,
     /// First downbeat or fallback grid anchor.
     Downbeat,
+    /// A place the DJ chose, whose id carries its time (`at:61234`, in ms).
+    Free,
 }
 
 /// A selectable drop or hot-cue anchor on one deck.
@@ -391,6 +393,8 @@ pub struct DoubleDeckSummary {
     /// downloaded), so beats and sections come from a simple estimator.
     pub beats_estimated: bool,
     pub sections: Vec<TrackSection>,
+    /// The grid that free points snap to, in original track seconds.
+    pub downbeats: Vec<f32>,
 }
 
 /// Complete alignment, EQ, and loudness plan for a loaded Quick Double pair.
