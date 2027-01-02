@@ -23,6 +23,9 @@ interface DeckVector {
   filter: number;
   echo_send: number;
   reverb_send: number;
+  source_offset_bars?: number;
+  platter_speed?: number;
+  loop_bars?: number;
 }
 
 interface TransitionVector {
@@ -91,11 +94,23 @@ function expectDeckClose(
     Math.abs(actual.reverbSend - expected.reverb_send),
     `${label}.reverbSend`,
   ).toBeLessThan(EPS);
+  expect(
+    Math.abs(actual.sourceOffsetBars - (expected.source_offset_bars ?? 0)),
+    `${label}.sourceOffsetBars`,
+  ).toBeLessThan(EPS);
+  expect(
+    Math.abs(actual.platterSpeed - (expected.platter_speed ?? 1)),
+    `${label}.platterSpeed`,
+  ).toBeLessThan(EPS);
+  expect(
+    Math.abs(actual.loopBars - (expected.loop_bars ?? 0)),
+    `${label}.loopBars`,
+  ).toBeLessThan(EPS);
 }
 
 describe("Quick Double Rust <-> TypeScript golden parity", () => {
-  it("matches DoubleTransitionConfig::for_preset across all 7 presets", () => {
-    expect(fixture.presets).toHaveLength(7);
+  it("matches DoubleTransitionConfig::for_preset across all 12 presets", () => {
+    expect(fixture.presets).toHaveLength(12);
     for (const expected of fixture.presets) {
       const actual = defaultTransitionConfig(expected.preset);
       expect(actual.preset).toBe(expected.preset);
@@ -126,7 +141,7 @@ describe("Quick Double Rust <-> TypeScript golden parity", () => {
     }
   });
 
-  it("matches evaluate_transition across all 7 presets and progress points", () => {
+  it("matches evaluate_transition across all 12 presets and progress points", () => {
     for (const vec of fixture.transitions) {
       const defaults = defaultTransitionConfig(vec.preset);
       const cfg = {

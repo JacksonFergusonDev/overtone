@@ -416,9 +416,14 @@ pub fn detect_vocal_clashes(
         if target.deck_a.fader <= 0.15 || target.deck_b.fader <= 0.15 {
             continue;
         }
+        // Deck A's platter or loop may have it reading somewhere else.
+        #[allow(clippy::cast_possible_truncation)]
+        let moved_a = (f64::from(target.deck_a.source.offset_bars) * bar_frames.max(1) as f64)
+            .round() as isize;
         let idx_a = isize::try_from(anchor_a_frame)
             .unwrap_or(0)
-            .saturating_add(rel);
+            .saturating_add(rel)
+            .saturating_add(moved_a);
         let idx_b = isize::try_from(anchor_b_frame)
             .unwrap_or(0)
             .saturating_add(rel)
@@ -1225,6 +1230,9 @@ mod tests {
             filter: f32,
             echo_send: f32,
             reverb_send: f32,
+            source_offset_bars: Option<f32>,
+            platter_speed: Option<f32>,
+            loop_bars: Option<f32>,
         }
 
         #[derive(serde::Deserialize)]
@@ -1281,7 +1289,7 @@ mod tests {
             serde_json::from_str(include_str!("../../../app/src/lib/quickDoubleParity.json"))
                 .expect("parse quickDoubleParity.json");
 
-        assert_eq!(fixture.presets.len(), 7);
+        assert_eq!(fixture.presets.len(), 12);
         for expected in &fixture.presets {
             let actual = DoubleTransitionConfig::for_preset(expected.preset);
             assert_eq!(actual.preset, expected.preset);
@@ -1368,6 +1376,26 @@ mod tests {
                 vec.b.reverb_send,
                 &format!("{tag}.b.reverb_send"),
             );
+            for (side, actual, expected) in
+                [("a", actual.deck_a, &vec.a), ("b", actual.deck_b, &vec.b)]
+            {
+                let source = actual.source;
+                assert_close(
+                    source.offset_bars,
+                    expected.source_offset_bars.unwrap_or(0.0),
+                    &format!("{tag}.{side}.source_offset_bars"),
+                );
+                assert_close(
+                    source.speed,
+                    expected.platter_speed.unwrap_or(1.0),
+                    &format!("{tag}.{side}.platter_speed"),
+                );
+                assert_close(
+                    source.loop_bars,
+                    expected.loop_bars.unwrap_or(0.0),
+                    &format!("{tag}.{side}.loop_bars"),
+                );
+            }
         }
 
         for vec in &fixture.camelot {

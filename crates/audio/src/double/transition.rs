@@ -12,6 +12,7 @@ use overtone_model::{
 };
 
 use super::dsp::db_to_linear;
+use super::platter::{self, DeckSource};
 
 /// Vocal activity threshold (`0.0..=1.0`) above which a deck counts as having active vocals.
 pub const VOCAL_ACTIVE_THRESHOLD: f32 = 0.30;
@@ -19,6 +20,9 @@ pub const VOCAL_ACTIVE_THRESHOLD: f32 = 0.30;
 pub const VOCAL_QUIET_THRESHOLD: f32 = 0.15;
 /// Anti-click boundary ramp duration in seconds for `StepCut` and drop cuts.
 const CUT_RAMP_SEC: f32 = 0.030;
+/// How long after a closing cut the platter or loop goes back to normal: long enough that the
+/// mixer's smoothed fader is fully shut.
+const SOURCE_RELEASE_SEC: f32 = 0.150;
 
 /// Bars before and after Drop 0 that every Quick Double timeline has.
 const PRE_ROLL_BARS: f32 = 16.0;
@@ -44,6 +48,8 @@ pub struct DeckAutomation {
     pub echo_send: f32,
     /// Pre-fader send into the shared Dattorro plate reverb (`0.0..=1.0`).
     pub reverb_send: f32,
+    /// Where the deck's platter or loop has it reading.
+    pub source: DeckSource,
 }
 
 impl DeckAutomation {
@@ -57,6 +63,7 @@ impl DeckAutomation {
             filter_res,
             echo_send: 0.0,
             reverb_send: 0.0,
+            source: DeckSource::NORMAL,
         }
     }
 
@@ -70,6 +77,7 @@ impl DeckAutomation {
             filter_res,
             echo_send: 0.0,
             reverb_send: 0.0,
+            source: DeckSource::NORMAL,
         }
     }
 }
@@ -187,6 +195,38 @@ pub fn evaluate_transition(
     vocal_a: f32,
     vocal_b: f32,
 ) -> TransitionFrameTarget {
+    let mut target = evaluate_moves(config, bar_rel, bar_sec, bass_owner, solo);
+    duck_vocals(&mut target, config, vocal_a, vocal_b);
+    target
+}
+
+/// Orthogonal vocal ducking: when both decks are audible and only one has active vocals,
+/// ducks the opposing deck's Mid band by -3.5 dB (~0.668). The vocal levels are the ones at
+/// the positions [`evaluate_moves`] says the decks read.
+pub fn duck_vocals(
+    target: &mut TransitionFrameTarget,
+    config: DoubleTransitionConfig,
+    vocal_a: f32,
+    vocal_b: f32,
+) {
+    if config.vocal_ducking && target.deck_a.fader > 0.05 && target.deck_b.fader > 0.05 {
+        let duck = db_to_linear(-3.5);
+        if vocal_a > VOCAL_ACTIVE_THRESHOLD && vocal_b < VOCAL_QUIET_THRESHOLD {
+            target.deck_b.mid *= duck;
+        } else if vocal_b > VOCAL_ACTIVE_THRESHOLD && vocal_a < VOCAL_QUIET_THRESHOLD {
+            target.deck_a.mid *= duck;
+        }
+    }
+}
+
+/// [`evaluate_transition`] without vocal ducking: every move the preset makes.
+pub fn evaluate_moves(
+    config: DoubleTransitionConfig,
+    bar_rel: f32,
+    bar_sec: f32,
+    bass_owner: DeckSide,
+    solo: Option<DeckSide>,
+) -> TransitionFrameTarget {
     if let Some(side) = solo {
         let clean = DeckAutomation::full(0.0);
         let mute = DeckAutomation::muted(0.0);
@@ -207,7 +247,7 @@ pub fn evaluate_transition(
     let span = end_bar - start_bar;
     let res = cfg.filter_resonance;
 
-    let mut target = match cfg.preset {
+    match cfg.preset {
         DoubleTransitionPreset::BreakdownBlend => {
             eval_breakdown_blend(cfg, bar_rel, start_bar, end_bar, span, bar_sec, res)
         }
@@ -227,20 +267,14 @@ pub fn evaluate_transition(
             eval_echo_out_wash(cfg, bar_rel, start_bar, end_bar, span, bar_sec, res)
         }
         DoubleTransitionPreset::EqBlend => eval_eq_blend(cfg, bar_rel, bar_sec, res),
-    };
-
-    // Orthogonal vocal ducking: when both decks are audible and only one has active vocals,
-    // duck the opposing deck's Mid band by -3.5 dB (~0.668).
-    if cfg.vocal_ducking && target.deck_a.fader > 0.05 && target.deck_b.fader > 0.05 {
-        let duck = db_to_linear(-3.5);
-        if vocal_a > VOCAL_ACTIVE_THRESHOLD && vocal_b < VOCAL_QUIET_THRESHOLD {
-            target.deck_b.mid *= duck;
-        } else if vocal_b > VOCAL_ACTIVE_THRESHOLD && vocal_a < VOCAL_QUIET_THRESHOLD {
-            target.deck_a.mid *= duck;
+        DoubleTransitionPreset::Backspin
+        | DoubleTransitionPreset::Brake
+        | DoubleTransitionPreset::EchoOut
+        | DoubleTransitionPreset::ReverbOut
+        | DoubleTransitionPreset::LoopRoll => {
+            eval_effect_out(cfg, bar_rel, start_bar, end_bar, span, bar_sec, res)
         }
     }
-
-    target
 }
 
 fn eval_breakdown_blend(
@@ -309,6 +343,7 @@ fn eval_breakdown_blend(
                 0.0
             },
             reverb_send: cfg.reverb_wet * rev_env,
+            source: DeckSource::NORMAL,
         },
         deck_b: DeckAutomation {
             fader: b_fader,
@@ -319,6 +354,7 @@ fn eval_breakdown_blend(
             filter_res: res,
             echo_send: 0.0,
             reverb_send: 0.5 * cfg.reverb_wet * rev_env,
+            source: DeckSource::NORMAL,
         },
     }
 }
@@ -351,6 +387,7 @@ fn eval_drop_switchup(
                 filter_res: res,
                 echo_send: cfg.echo_wet * kiss,
                 reverb_send: cfg.reverb_wet * kiss,
+                source: DeckSource::NORMAL,
             },
             deck_b: DeckAutomation {
                 fader: 0.55 * u,
@@ -361,6 +398,7 @@ fn eval_drop_switchup(
                 filter_res: res,
                 echo_send: 0.0,
                 reverb_send: 0.0,
+                source: DeckSource::NORMAL,
             },
         };
     }
@@ -381,6 +419,7 @@ fn eval_drop_switchup(
             filter_res: res,
             echo_send: 0.0,
             reverb_send: 0.0,
+            source: DeckSource::NORMAL,
         },
         deck_b: DeckAutomation {
             fader: b_pre + (1.0 - b_pre) * cut,
@@ -391,6 +430,7 @@ fn eval_drop_switchup(
             filter_res: res,
             echo_send: 0.0,
             reverb_send: 0.0,
+            source: DeckSource::NORMAL,
         },
     }
 }
@@ -426,6 +466,7 @@ fn eval_double_drop(
                 filter_res: res,
                 echo_send: 0.0,
                 reverb_send: 0.0,
+                source: DeckSource::NORMAL,
             },
         };
     }
@@ -448,6 +489,7 @@ fn eval_double_drop(
                 filter_res: res,
                 echo_send: 0.0,
                 reverb_send: 0.0,
+                source: DeckSource::NORMAL,
             },
         },
         DeckSide::B => TransitionFrameTarget {
@@ -460,6 +502,7 @@ fn eval_double_drop(
                 filter_res: res,
                 echo_send: 0.0,
                 reverb_send: 0.0,
+                source: DeckSource::NORMAL,
             },
             deck_b: DeckAutomation {
                 fader: cut,
@@ -470,6 +513,7 @@ fn eval_double_drop(
                 filter_res: res,
                 echo_send: 0.0,
                 reverb_send: 0.0,
+                source: DeckSource::NORMAL,
             },
         },
     }
@@ -535,6 +579,7 @@ fn eval_extended_phrase(
                 filter_res: res,
                 echo_send: 0.0,
                 reverb_send: 0.0,
+                source: DeckSource::NORMAL,
             },
         }
     } else {
@@ -556,6 +601,7 @@ fn eval_extended_phrase(
                 filter_res: res,
                 echo_send: 0.0,
                 reverb_send: 0.0,
+                source: DeckSource::NORMAL,
             },
             deck_b: DeckAutomation {
                 fader: mid_cut,
@@ -566,6 +612,7 @@ fn eval_extended_phrase(
                 filter_res: res,
                 echo_send: 0.0,
                 reverb_send: 0.0,
+                source: DeckSource::NORMAL,
             },
         }
     }
@@ -627,6 +674,7 @@ fn eval_filter_sweep(
             filter_res: res,
             echo_send: 0.0,
             reverb_send: 0.0,
+            source: DeckSource::NORMAL,
         },
         deck_b: DeckAutomation {
             fader: b_fader,
@@ -637,6 +685,7 @@ fn eval_filter_sweep(
             filter_res: res,
             echo_send: 0.0,
             reverb_send: 0.0,
+            source: DeckSource::NORMAL,
         },
     }
 }
@@ -672,6 +721,7 @@ fn eval_echo_out_wash(
                 filter_res: res,
                 echo_send: 0.0,
                 reverb_send: 0.0,
+                source: DeckSource::NORMAL,
             },
             deck_b: DeckAutomation {
                 fader: cut,
@@ -682,6 +732,7 @@ fn eval_echo_out_wash(
                 filter_res: res,
                 echo_send: 0.0,
                 reverb_send: 0.0,
+                source: DeckSource::NORMAL,
             },
         };
     }
@@ -706,6 +757,7 @@ fn eval_echo_out_wash(
             filter_res: res,
             echo_send: cfg.echo_wet * u,
             reverb_send: cfg.reverb_wet * u,
+            source: DeckSource::NORMAL,
         },
         deck_b: DeckAutomation::muted(res),
     }
@@ -760,6 +812,68 @@ fn eval_eq_blend(
             high: b_mid_high,
             ..DeckAutomation::full(res)
         },
+    }
+}
+
+/// The effect transitions: Deck A leaves with a turntable, loop, echo or reverb move, and
+/// Deck B comes in full-range where the window ends.
+fn eval_effect_out(
+    cfg: DoubleTransitionConfig,
+    bar_rel: f32,
+    start_bar: f32,
+    end_bar: f32,
+    span: f32,
+    bar_sec: f32,
+    res: f32,
+) -> TransitionFrameTarget {
+    let cut = cut_ramp(bar_rel, end_bar, bar_sec);
+    let mut a = DeckAutomation {
+        fader: 1.0 - cut,
+        low: 1.0 - cut,
+        ..DeckAutomation::full(res)
+    };
+    let b = DeckAutomation {
+        fader: cut,
+        low: cut,
+        ..DeckAutomation::full(res)
+    };
+    let release = SOURCE_RELEASE_SEC / bar_sec.max(0.1);
+    let moving = span > 1e-4 && bar_rel > start_bar;
+    if moving {
+        let elapsed = bar_rel - start_bar;
+        let u = (elapsed / span).clamp(0.0, 1.0);
+        let released = bar_rel >= end_bar + release;
+        let sending = bar_rel < end_bar;
+        match cfg.preset {
+            DoubleTransitionPreset::Backspin if !released => {
+                a.source = platter::backspin(elapsed, span);
+            }
+            DoubleTransitionPreset::Brake if !released => {
+                a.source = platter::brake(elapsed, span);
+            }
+            DoubleTransitionPreset::LoopRoll if !released => {
+                // The roll engages on a beat, a quarter of a bar.
+                let engaged = (start_bar * 4.0).round() / 4.0;
+                a.source = platter::loop_roll(bar_rel - engaged, span, bar_sec);
+            }
+            DoubleTransitionPreset::EchoOut if sending => {
+                a.echo_send = cfg.echo_wet * (u * FRAC_PI_2).sin();
+            }
+            DoubleTransitionPreset::ReverbOut => {
+                // The lows go first so the tail stays clear, then the channel fades into it.
+                let lows_out = (u / 0.25).min(1.0);
+                a.low = eq_gain_from_angle(EQ_LOW_OFF_DEG * lows_out);
+                a.fader = 1.0 - ((u - 0.5) / 0.5).clamp(0.0, 1.0);
+                if sending {
+                    a.reverb_send = cfg.reverb_wet * ((u / 0.5).min(1.0) * FRAC_PI_2).sin();
+                }
+            }
+            _ => {}
+        }
+    }
+    TransitionFrameTarget {
+        deck_a: a,
+        deck_b: b,
     }
 }
 
@@ -1090,5 +1204,83 @@ mod tests {
                 prev_b = t.deck_b.fader;
             }
         }
+    }
+
+    #[test]
+    fn effect_transitions_close_deck_a_and_land_deck_b_on_the_drop() {
+        for preset in [
+            DoubleTransitionPreset::Backspin,
+            DoubleTransitionPreset::Brake,
+            DoubleTransitionPreset::EchoOut,
+            DoubleTransitionPreset::ReverbOut,
+            DoubleTransitionPreset::LoopRoll,
+        ] {
+            let cfg = DoubleTransitionConfig::for_preset(preset);
+            let (start, end) = transition_window_bars(cfg);
+            assert_eq!(end, 0.0, "{preset:?}");
+
+            let before = at(cfg, start - 0.5);
+            assert_eq!(before.deck_a, DeckAutomation::full(0.0), "{preset:?}");
+            assert_eq!(before.deck_b.fader, 0.0, "{preset:?}");
+
+            let landed = at(cfg, 0.05);
+            assert_eq!(
+                (
+                    landed.deck_a.fader,
+                    landed.deck_a.echo_send,
+                    landed.deck_a.reverb_send
+                ),
+                (0.0, 0.0, 0.0),
+                "{preset:?}"
+            );
+            assert_eq!(
+                (landed.deck_b.fader, landed.deck_b.low),
+                (1.0, 1.0),
+                "{preset:?}"
+            );
+
+            // The platter or loop stays where it is until the cut has fully shut the fader.
+            let just_after = at(cfg, 0.02);
+            let moved = matches!(
+                preset,
+                DoubleTransitionPreset::Backspin
+                    | DoubleTransitionPreset::Brake
+                    | DoubleTransitionPreset::LoopRoll
+            );
+            assert_eq!(
+                just_after.deck_a.source != DeckSource::NORMAL,
+                moved,
+                "{preset:?}"
+            );
+            assert_eq!(at(cfg, 0.1).deck_a.source, DeckSource::NORMAL, "{preset:?}");
+
+            let cut = DoubleTransitionConfig {
+                duration_bars: 0.0,
+                ..cfg
+            };
+            assert_eq!(at(cut, -0.5).deck_a.fader, 1.0, "{preset:?}");
+            assert_eq!(at(cut, 0.05).deck_b.fader, 1.0, "{preset:?}");
+        }
+    }
+
+    #[test]
+    fn echo_out_uses_only_echo_and_reverb_out_only_reverb_with_the_lows_first() {
+        let echo = DoubleTransitionConfig::for_preset(DoubleTransitionPreset::EchoOut);
+        let reverb = DoubleTransitionConfig::for_preset(DoubleTransitionPreset::ReverbOut);
+        for step in 0..100_u8 {
+            let bar = -5.0 + f32::from(step) * 0.06;
+            let a = at(echo, bar).deck_a;
+            assert_eq!((a.reverb_send, a.filter), (0.0, 0.0), "echo out at {bar}");
+            let a = at(reverb, bar).deck_a;
+            assert_eq!((a.echo_send, a.filter), (0.0, 0.0), "reverb out at {bar}");
+        }
+        // Echo Out keeps Deck A at full level until the cut.
+        assert_eq!(at(echo, -0.01).deck_a.fader, 1.0);
+        assert!((at(echo, -0.01).deck_a.echo_send - echo.echo_wet).abs() < 1e-3);
+        let lows_gone = at(reverb, -3.0).deck_a;
+        assert_eq!((lows_gone.low, lows_gone.fader), (0.0, 1.0));
+        let fading = at(reverb, -1.0).deck_a;
+        assert!((fading.fader - 0.5).abs() < 1e-5);
+        assert!((fading.reverb_send - reverb.reverb_wet).abs() < 1e-5);
     }
 }

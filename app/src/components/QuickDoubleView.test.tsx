@@ -91,15 +91,15 @@ describe("QuickDoubleView", () => {
       expect.objectContaining({ solo: null }),
     );
 
-    // E cycles from Double Drop to Ext. Phrase.
+    // E cycles on from Double Drop, the last cut, to the first effect.
     await user.keyboard("e");
     expect(backend.doubleSetControls).toHaveBeenLastCalledWith(
       expect.objectContaining({
         transition: expect.objectContaining({
-          preset: "extended_phrase",
-          anchor: "straddle_drop",
-          duration_bars: 16,
-          curve: "s_curve",
+          preset: "echo_out_wash",
+          anchor: "pre_drop",
+          duration_bars: 4,
+          curve: "exponential",
         }),
       }),
     );
@@ -111,13 +111,13 @@ describe("QuickDoubleView", () => {
     );
   });
 
-  it("switches all 7 transition presets, toggles Vocal Duck, and tunes/resets Fine-Tune parameters", async () => {
+  it("switches transition presets, toggles Vocal Duck, and tunes/resets Fine-Tune parameters", async () => {
     const { user } = await renderApp();
     await user.click(screen.getByRole("row", { name: /Alpha/ }));
     await user.keyboard("d");
     await screen.findByText(/Match 91/);
 
-    // Verify all 6 preset buttons are visible and Double Drop is active initially.
+    // The presets are grouped, and Double Drop is active initially.
     const presetGroup = screen.getByRole("group", {
       name: "Transition preset",
     });
@@ -275,6 +275,27 @@ describe("QuickDoubleView", () => {
       within(fineTune).getByRole("button", { name: "Straddle" }),
     );
     expect(within(fineTune).getByText(moved)).toBeInTheDocument();
+
+    // Tune shows only what an effect transition uses.
+    for (const [preset, shown, lengths] of [
+      ["Echo Out", ["Echo"], ["1 beat", "1 bar", "2 bars", "4 bars"]],
+      ["Reverb Out", ["Reverb"], ["2 bars", "4 bars", "8 bars"]],
+      ["Backspin", [], ["1 beat", "2 beats", "1 bar"]],
+      ["Brake", [], ["1 beat", "2 beats", "1 bar", "2 bars"]],
+      ["Loop Roll", [], ["1 bar", "2 bars", "4 bars"]],
+    ] as const) {
+      await user.click(screen.getByRole("button", { name: preset }));
+      for (const name of ["Curve", "Filter", "Echo", "Reverb", "EQ swap"]) {
+        expect(group(name) !== null, `${preset} ${name}`).toBe(
+          (shown as readonly string[]).includes(name),
+        );
+      }
+      expect(
+        within(group("Duration")!)
+          .getAllByRole("button")
+          .map((button) => button.textContent),
+      ).toEqual(lengths);
+    }
   });
 
   it("loads two explicitly selected library tracks as Deck A and Deck B", async () => {

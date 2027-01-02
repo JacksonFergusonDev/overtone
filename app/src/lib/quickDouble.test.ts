@@ -105,15 +105,44 @@ describe("quickDouble helpers", () => {
     expect(timelineToTrackSec(34, 32, 48, 2.0, 2.4, 1, 0)).toBeCloseTo(48, 5);
   });
 
-  it("matches Rust DoubleTransitionConfig::for_preset defaults for all 7 presets", () => {
+  it("moves Deck A's platter and loop as the audio engine does", () => {
+    const at = (preset: "backspin" | "brake" | "loop_roll", bar: number) =>
+      evaluateTransition(defaultTransitionConfig(preset), bar, 2, "a", null).a;
+
+    // Halfway through a 1-bar brake the platter runs at half speed.
+    expect(at("brake", -0.5).platterSpeed).toBeCloseTo(0.5, 10);
+    expect(at("brake", -0.5).sourceOffsetBars).toBeCloseTo(-0.125, 10);
+    // The throw ends in 4x reverse.
+    expect(at("backspin", -0.5 + 0.15 * 0.5).platterSpeed).toBeCloseTo(-4, 10);
+    // A loop jumps back with the platter still turning.
+    expect(at("loop_roll", -0.4)).toMatchObject({
+      loopBars: 0.125,
+      platterSpeed: 1,
+      sourceOffsetBars: -0.5,
+    });
+    // Both go back to normal once the cut has shut the fader.
+    expect(at("brake", 0.5)).toMatchObject({
+      fader: 0,
+      platterSpeed: 1,
+      sourceOffsetBars: 0,
+    });
+  });
+
+  it("matches Rust DoubleTransitionConfig::for_preset defaults", () => {
+    // `E` cycles the presets in the order the controls group them.
     expect(TRANSITION_PRESET_ORDER).toEqual([
       "breakdown_blend",
+      "extended_phrase",
+      "eq_blend",
+      "filter_sweep",
       "drop_switchup",
       "double_drop",
-      "extended_phrase",
-      "filter_sweep",
       "echo_out_wash",
-      "eq_blend",
+      "echo_out",
+      "reverb_out",
+      "backspin",
+      "brake",
+      "loop_roll",
     ]);
 
     expect(defaultTransitionConfig("breakdown_blend")).toEqual({
@@ -281,7 +310,8 @@ describe("quickDouble helpers", () => {
     ).toEqual([0, 4]);
 
     expect(formatTransitionDuration(0)).toBe("Cut");
-    expect(formatTransitionDuration(0.25)).toBe("1b");
+    expect(formatTransitionDuration(0.25)).toBe("1 beat");
+    expect(formatTransitionDuration(0.5)).toBe("2 beats");
     expect(formatTransitionDuration(16)).toBe("16b");
 
     expect(echoDivisionBarFraction("quarter")).toBeCloseTo(1 / 16, 6);

@@ -11,8 +11,10 @@ pub mod align;
 pub mod dsp;
 pub mod fx;
 pub mod mixer;
+pub mod platter;
 pub mod stretch;
 pub mod transition;
+mod varispeed;
 pub mod window;
 
 pub use align::{MAX_MICRO_ALIGN_MS, micro_align_offset_ms};

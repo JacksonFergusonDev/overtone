@@ -1,0 +1,1 @@
+- **Quick Double** has five more transitions: **Backspin**, **Brake**, **Echo Out**, **Reverb Out**, and **Loop Roll**. The presets are now grouped into **Blend**, **Cut**, and **Effects**.

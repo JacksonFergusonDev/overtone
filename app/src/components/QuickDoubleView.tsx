@@ -15,7 +15,7 @@ import { bars, formatClock, trackTitle } from "../lib/format";
 import {
   TRANSITION_PRESET_DESCRIPTIONS,
   TRANSITION_PRESET_LABELS,
-  TRANSITION_PRESET_ORDER,
+  TRANSITION_PRESET_GROUPS,
   formatStretchPct,
   isTransitionCustomized,
 } from "../lib/quickDouble";
@@ -281,17 +281,29 @@ export function QuickDoubleView() {
           role="group"
           aria-label="Transition preset"
         >
-          {TRANSITION_PRESET_ORDER.map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              className="chip"
-              aria-pressed={transition.preset === preset}
-              title={`${TRANSITION_PRESET_DESCRIPTIONS[preset]} (E cycles)`}
-              onClick={() => setTransitionPreset(preset)}
+          {TRANSITION_PRESET_GROUPS.map((group) => (
+            <div
+              key={group.label}
+              className="qd-preset-family"
+              role="group"
+              aria-label={`${group.label} transitions`}
             >
-              {TRANSITION_PRESET_LABELS[preset]}
-            </button>
+              <span className="qd-tune-label" aria-hidden="true">
+                {group.label}
+              </span>
+              {group.presets.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  className="chip"
+                  aria-pressed={transition.preset === preset}
+                  title={`${TRANSITION_PRESET_DESCRIPTIONS[preset]} (E cycles)`}
+                  onClick={() => setTransitionPreset(preset)}
+                >
+                  {TRANSITION_PRESET_LABELS[preset]}
+                </button>
+              ))}
+            </div>
           ))}
           <button
             type="button"
