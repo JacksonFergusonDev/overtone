@@ -8,7 +8,7 @@ The audio crate owns them. `DeckTimeline` (`crates/audio/src/double/view.rs`) is
 
 The drawing thread asks once per frame. The position advances once per output buffer, up to about 85 ms apart, so the thread extrapolates from the last new report for up to 150 ms and then holds. Only a new report can show a seek: one behind the last, or more than 50 ms ahead of the extrapolation. Between seeks the time shown never goes back. Knob and fader values follow with a 15 ms time constant, short enough that a 30 ms cut still shows; platters and loop lengths don't smooth.
 
-While paused the values are exact and the thread sleeps until a message wakes it. `PlaybackEngine::on_deck_change` sends one after the engine applies any command, so a seek, a solo, or a new preset shows at once and nothing polls.
+While paused the values are exact and the thread sleeps until a message wakes it. `PlaybackEngine::on_deck_change` sends one after the engine applies any command, so a seek, a solo, or a new preset shows at once and nothing polls. A resize or a display change wakes it too, and 100 ms after a pause it looks once more, for the callback that was still in flight.
 
 Output latency is not compensated, as nowhere else in playback does it: the position is the frames handed to the device. With Bluetooth output the picture leads the sound by the device's delay.
 

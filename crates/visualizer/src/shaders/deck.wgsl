@@ -21,6 +21,8 @@ struct Item {
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> items: array<Item>;
 
+/// The middle of the badge from its panel's corner, as in `deck/layout.rs`.
+const BADGE_CENTER: f32 = 30.0;
 const PANEL: u32 = 0u;
 const PLATTER: u32 = 1u;
 const KNOB: u32 = 2u;
@@ -153,7 +155,7 @@ fn panel(p: vec2f, half: vec2f, px: f32, color: vec3f, mixer: bool) -> vec4f {
         out = over(out, vec3f(0.06), 0.5 * cover(lip, px));
     } else {
         // The plate the deck's letter sits on, edged in its color.
-        let badge = p - vec2f(30.0, 30.0) + half;
+        let badge = p - vec2f(BADGE_CENTER) + half;
         let b = rounded(badge, vec2f(21.0), 8.0);
         out = over(out, vec3f(0.004, 0.0045, 0.007), cover(b, px));
         out = over(out, color, 0.8 * cover(abs(b + 1.0) - 1.1, px));

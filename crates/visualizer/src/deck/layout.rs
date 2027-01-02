@@ -32,6 +32,12 @@ const EQ_TOP: f32 = 50.0;
 const SEND_RADIUS: f32 = 27.0;
 /// Tall enough for 11 px text in the smallest deck view.
 const LABEL_HEIGHT: f32 = 19.0;
+/// Taller under a caption strip, which makes everything smaller.
+const STRIPPED_LABEL_HEIGHT: f32 = 22.0;
+/// Where the shader puts the middle of the badge behind a deck's letter, from
+/// its panel's top left corner, and the size of the letter's label.
+const BADGE_CENTER: f32 = 30.0;
+const LETTER: f32 = 44.0;
 /// Gap between a knob and its label, clear of the tick ring.
 const LABEL_GAP: f32 = 9.0;
 
@@ -39,6 +45,7 @@ const LABEL_GAP: f32 = 9.0;
 fn deck_items(
     side: DeckSide,
     panel_x: f32,
+    label_height: f32,
     items: &mut Vec<(DeckSide, DeckControl, Area, Option<Area>)>,
 ) {
     use DeckControl::{Loop, Platter, Tempo};
@@ -47,19 +54,24 @@ fn deck_items(
         side,
         Platter,
         [panel_x + 12.0, 148.0, 256.0, 256.0],
-        Some([panel_x + 14.0, 14.0, 44.0, 44.0]),
+        Some([
+            panel_x + BADGE_CENTER - LETTER * 0.5,
+            PANEL_A[1] + BADGE_CENTER - LETTER * 0.5,
+            LETTER,
+            LETTER,
+        ]),
     ));
     items.push((
         side,
         Loop,
         [panel_x + 160.0, 20.0, 132.0, 52.0],
-        Some([panel_x + 160.0, 74.0, 132.0, LABEL_HEIGHT]),
+        Some([panel_x + 160.0, 74.0, 132.0, label_height]),
     ));
     items.push((
         side,
         Tempo,
         [panel_x + 274.0, 160.0, 28.0, 210.0],
-        Some([panel_x + 238.0, 126.0, 68.0, LABEL_HEIGHT]),
+        Some([panel_x + 238.0, 126.0, 68.0, label_height]),
     ));
 }
 
@@ -69,13 +81,14 @@ fn channel_items(
     side: DeckSide,
     outer: f32,
     inner: f32,
+    label_height: f32,
     items: &mut Vec<(DeckSide, DeckControl, Area, Option<Area>)>,
 ) {
     use DeckControl::{Echo, Fader, Filter, High, Low, Mid, Reverb};
     let knob = |x: f32, y: f32, r: f32| {
         (
             [x - r, y - r, 2.0 * r, 2.0 * r],
-            [x - 40.0, y + r + LABEL_GAP, 80.0, LABEL_HEIGHT],
+            [x - 40.0, y + r + LABEL_GAP, 80.0, label_height],
         )
     };
     let mut y = EQ_TOP;
@@ -139,11 +152,17 @@ pub fn layout(width: f32, height: f32, captions: bool) -> DeckLayout {
         height: h * scale,
     };
 
+    // A caption strip is the only margin that takes height from the hardware.
+    let label_height = if margins.len() == 1 {
+        STRIPPED_LABEL_HEIGHT
+    } else {
+        LABEL_HEIGHT
+    };
     let mut items = Vec::new();
-    deck_items(DeckSide::A, PANEL_A[0], &mut items);
-    channel_items(DeckSide::A, 362.0, 446.0, &mut items);
-    channel_items(DeckSide::B, 638.0, 554.0, &mut items);
-    deck_items(DeckSide::B, PANEL_B[0], &mut items);
+    deck_items(DeckSide::A, PANEL_A[0], label_height, &mut items);
+    channel_items(DeckSide::A, 362.0, 446.0, label_height, &mut items);
+    channel_items(DeckSide::B, 638.0, 554.0, label_height, &mut items);
+    deck_items(DeckSide::B, PANEL_B[0], label_height, &mut items);
 
     let mut controls: Vec<_> = items
         .into_iter()
@@ -310,9 +329,27 @@ mod tests {
 
     #[test]
     fn labels_have_room_for_readable_text_in_the_smallest_window() {
-        let labels = layout(618.0, 280.0, false).controls.into_iter();
-        for label in labels.filter_map(|item| item.label) {
-            assert!(label.height >= 11.0, "{}", label.height);
+        for (height, captions) in [(280.0, false), (280.0, true), (283.0, true)] {
+            let labels = layout(618.0, height, captions).controls.into_iter();
+            for label in labels.filter_map(|item| item.label) {
+                assert!(label.height >= 11.0, "{} {captions}", label.height);
+            }
+        }
+    }
+
+    #[test]
+    fn a_deck_letter_is_centered_on_its_badge() {
+        let shader = include_str!("../shaders/deck.wgsl");
+        assert!(shader.contains(&format!("const BADGE_CENTER: f32 = {BADGE_CENTER:?};")));
+        let layout = layout(WIDTH, HEIGHT, false);
+        let letters = layout
+            .controls
+            .iter()
+            .filter(|item| item.id.control == DeckControl::Platter);
+        for (item, panel) in letters.zip([layout.panels[0], layout.panels[2]]) {
+            let label = item.label.expect("the letter");
+            assert_eq!(label.x + label.width * 0.5, panel.x + BADGE_CENTER);
+            assert_eq!(label.y + label.height * 0.5, panel.y + BADGE_CENTER);
         }
     }
 }

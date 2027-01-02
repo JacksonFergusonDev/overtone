@@ -14,6 +14,9 @@ use overtone_visualizer::stage::{Drawn, Stage};
 const PLAYING_WAIT: Duration = Duration::from_millis(8);
 /// How long to wait before drawing again while the window is covered.
 const COVERED_WAIT: Duration = Duration::from_millis(100);
+/// How long after a pause to look once more. Longer than any output buffer, so
+/// that a callback still in flight can't leave the platter a buffer behind.
+const SETTLE: Duration = Duration::from_millis(100);
 
 /// What the drawing thread waits for before the next frame of the deck.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,6 +130,7 @@ struct Picture {
     pose: DeckPose,
     size: (u32, u32),
     format: wgpu::TextureFormat,
+    captions: bool,
 }
 
 /// The deck view while it has the stage.
@@ -139,6 +143,11 @@ pub struct Deck {
     shown: Option<(DeckPose, Instant)>,
     drawn: Option<Picture>,
     wait: Wait,
+    /// Whether the layout keeps room for captions.
+    captions: bool,
+    was_playing: bool,
+    /// Until when a pause is still settling.
+    settle: Option<Instant>,
     /// Pages waiting for the first frame.
     waiting: Vec<Sender<Result<(), String>>>,
 }
@@ -157,6 +166,9 @@ impl Deck {
             shown: None,
             drawn: None,
             wait: Wait::Display,
+            captions: false,
+            was_playing: false,
+            settle: None,
             waiting: Vec::new(),
         }
     }
@@ -185,6 +197,29 @@ impl Deck {
 
     pub fn wait(&self) -> Wait {
         self.wait
+    }
+
+    /// Keeps room for captions, as the page's layout must then too.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no captions yet"))]
+    pub fn set_captions(&mut self, captions: bool) {
+        self.captions = captions;
+        self.wait = Wait::Display;
+    }
+
+    /// What to wait for once the picture is up to date.
+    fn rest(&mut self, playing: bool, now: Instant) -> Wait {
+        if playing {
+            self.was_playing = true;
+            self.settle = None;
+            return Wait::For(PLAYING_WAIT);
+        }
+        if std::mem::take(&mut self.was_playing) {
+            self.settle = Some(now + SETTLE);
+        }
+        match self.settle {
+            Some(at) if now < at => Wait::For(at - now),
+            _ => Wait::Message,
+        }
     }
 
     /// The controls as they are now.
@@ -216,12 +251,9 @@ impl Deck {
             pose,
             size: stage.size(),
             format: stage.format(),
+            captions: self.captions,
         };
-        let rest = if playing {
-            Wait::For(PLAYING_WAIT)
-        } else {
-            Wait::Message
-        };
+        let rest = self.rest(playing, now);
         if self.drawn.as_ref() == Some(&picture) && self.waiting.is_empty() {
             self.wait = rest;
             return None;
@@ -233,7 +265,8 @@ impl Deck {
         {
             self.painter = Some(DeckPainter::new(stage.device(), picture.format));
         }
-        let painter = self.painter.as_ref()?;
+        let painter = self.painter.as_mut()?;
+        painter.set_captions(picture.captions);
         let colors = self.colors;
         let drawn = stage.paint(|queue, encoder, view| {
             painter.draw(queue, encoder, view, picture.size, &picture.pose, colors);
@@ -242,11 +275,7 @@ impl Deck {
             Drawn::Presented => {
                 self.drawn = Some(picture);
                 // The display paces a moving picture; a still one is done.
-                self.wait = if playing {
-                    Wait::Display
-                } else {
-                    Wait::Message
-                };
+                self.wait = if playing { Wait::Display } else { rest };
                 self.answer(&Ok(()));
             }
             Drawn::Occluded => {
@@ -259,10 +288,11 @@ impl Deck {
         Some(drawn)
     }
 
-    /// Draws again next time, as after the surface was replaced.
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    /// Draws again now, as after the surface or the display changed, even
+    /// while paused and asleep.
     pub fn disturb(&mut self) {
         self.drawn = None;
+        self.wait = Wait::Display;
     }
 }
 
@@ -383,5 +413,33 @@ mod tests {
             shown = follow(&shown, &to, 0.06);
         }
         assert_eq!(shown, to);
+    }
+
+    #[test]
+    fn a_pause_is_looked_at_once_more() {
+        let colors = DeckColors::default();
+        let mut deck = Deck::new(colors, false);
+        let start = Instant::now();
+        assert_eq!(deck.rest(true, start), Wait::For(PLAYING_WAIT));
+        assert_eq!(deck.rest(false, start), Wait::For(SETTLE));
+        // Another message soon after doesn't use the last look up.
+        let soon = start + SETTLE / 4;
+        assert_eq!(deck.rest(false, soon), Wait::For(SETTLE * 3 / 4));
+        assert_eq!(deck.rest(false, start + SETTLE), Wait::Message);
+    }
+
+    #[test]
+    fn turning_captions_on_while_paused_redraws() {
+        let mut deck = Deck::new(DeckColors::default(), false);
+        deck.wait = Wait::Message;
+        let picture = |captions| Picture {
+            pose: DeckPose::neutral(),
+            size: (1, 1),
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            captions,
+        };
+        deck.set_captions(true);
+        assert_eq!(deck.wait(), Wait::Display);
+        assert_ne!(picture(false), picture(deck.captions));
     }
 }

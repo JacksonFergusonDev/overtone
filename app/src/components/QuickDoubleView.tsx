@@ -292,7 +292,7 @@ export function QuickDoubleView() {
       type="button"
       className="chip qd-tune-btn"
       aria-expanded={tuneOpen}
-      aria-controls="qd-fine-tune"
+      aria-controls={compact ? "qd-tune-drawer" : "qd-fine-tune"}
       title="Toggle Fine-Tune transition parameters (T)"
       onClick={toggleTune}
     >
@@ -556,7 +556,7 @@ export function QuickDoubleView() {
       {tuneOpen &&
         (compact ? (
           // Over the deck, so the waveforms and transport stay in view.
-          <div className="qd-tune-drawer">
+          <div id="qd-tune-drawer" className="qd-tune-drawer">
             <div className="qd-tune-sheet">
               {moreInTune}
               <TransitionFineTune

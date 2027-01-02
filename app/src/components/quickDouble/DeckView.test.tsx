@@ -156,7 +156,15 @@ describe("the deck view", () => {
       }),
     );
 
-    await user.click(screen.getByRole("button", { name: /Tune/ }));
+    const tune = screen.getByRole("button", { name: /Tune/ });
+    await user.click(tune);
+    // Tune names the whole drawer, not only its fine-tune part.
+    const drawer = document.getElementById(
+      tune.getAttribute("aria-controls")!,
+    )!;
+    expect(
+      within(drawer).getByRole("button", { name: "-5ms" }),
+    ).toBeInTheDocument();
     for (const name of [
       "-5ms",
       "+4b",

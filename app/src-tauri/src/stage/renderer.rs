@@ -305,6 +305,7 @@ impl Renderer {
             messages: messages.clone(),
             look_up,
             player: Arc::clone(player),
+            others: VISUALIZERS,
             conductor: Conductor::default(),
             size: (1, 1),
             tenant: Tenant::Nobody,
@@ -566,6 +567,8 @@ struct Thread {
     messages: Sender<Message>,
     look_up: LookUp,
     player: Arc<PlaybackEngine>,
+    /// What to get ready once the Visualizer has drawn.
+    others: &'static [&'static str],
     /// The beats and music map of the playing track, and the music events
     /// that every visualizer shares.
     conductor: Conductor,
@@ -656,6 +659,13 @@ impl Thread {
                 .inbox
                 .recv()
                 .map_err(|_| RecvTimeoutError::Disconnected),
+        }
+    }
+
+    /// Has the deck view draw again, which it wouldn't on its own while paused.
+    fn disturb_deck(&mut self) {
+        if let Tenant::Deck(deck) = &mut self.tenant {
+            deck.disturb();
         }
     }
 
@@ -832,6 +842,7 @@ impl Thread {
                 #[cfg(not(target_os = "android"))]
                 Ok(Message::Resize(width, height)) => {
                     self.size = (width, height);
+                    self.disturb_deck();
                     continue;
                 }
                 Ok(Message::ShowDeck {
@@ -896,6 +907,7 @@ impl Thread {
                     if let Some(stage) = &mut stage {
                         self.apply_hdr(stage);
                     }
+                    self.disturb_deck();
                     continue;
                 }
                 Ok(Message::Hue(hue)) => {
@@ -929,6 +941,7 @@ impl Thread {
                         self.apply_hdr(stage);
                         stage.set_headroom(headroom.current);
                     }
+                    self.disturb_deck();
                     continue;
                 }
                 #[cfg(target_os = "android")]
@@ -963,15 +976,14 @@ impl Thread {
                                     }
                                 }
                             }
-                            if let Tenant::Deck(deck) = &mut self.tenant {
-                                deck.disturb();
-                            }
+                            self.disturb_deck();
                             self.size = size;
                             covered = false;
                             last = Instant::now();
                         }
                         overtone_underlay::SurfaceEvent::Changed(width, height) => {
                             self.size = (width, height);
+                            self.disturb_deck();
                         }
                         overtone_underlay::SurfaceEvent::Destroyed(ack) => {
                             if let Some(stage) = &mut stage {
@@ -1081,7 +1093,7 @@ impl Thread {
                         // The Visualizer opened: get the others ready to
                         // switch to, once this one has drawn.
                         self.prepare
-                            .extend(VISUALIZERS.iter().map(ToString::to_string));
+                            .extend(self.others.iter().map(ToString::to_string));
                     }
                     self.on = true;
                     last = Instant::now();
@@ -1281,6 +1293,7 @@ mod tests {
             messages: messages.clone(),
             look_up: Box::new(|| {}),
             player: Arc::new(PlaybackEngine::new()),
+            others: VISUALIZERS,
             conductor: Conductor::default(),
             size: (320, 200),
             tenant: Tenant::Nobody,
@@ -1368,6 +1381,7 @@ mod tests {
             messages: messages.clone(),
             look_up: Box::new(|| {}),
             player: Arc::new(PlaybackEngine::new()),
+            others: &["fractal"],
             conductor: Conductor::default(),
             size: (320, 200),
             tenant: Tenant::Nobody,
@@ -1417,6 +1431,16 @@ mod tests {
         };
         let green =
             |(w, h, corner): (u32, u32, [u8; 4])| (w, h, corner) == (640, 280, [0, 255, 0, 255]);
+
+        // Paused, so the thread sleeps until a message: a new size alone
+        // must wake it and be drawn.
+        deck((640, 280));
+        wait_for_frame("the deck at first", &green);
+        messages.send(Message::Resize(600, 260)).unwrap();
+        wait_for_frame("the paused deck at a new size", &|(w, h, _)| {
+            (w, h) == (600, 260)
+        });
+        messages.send(Message::Hide(Owner::Deck)).unwrap();
 
         show(&messages, "fractal");
         deck((640, 280));
