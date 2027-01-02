@@ -3,4 +3,4 @@
 /**
  * High-level DJ transition preset for Quick Double.
  */
-export type DoubleTransitionPreset = "breakdown_blend" | "drop_switchup" | "double_drop" | "extended_phrase" | "filter_sweep" | "echo_out_wash";
+export type DoubleTransitionPreset = "breakdown_blend" | "drop_switchup" | "double_drop" | "extended_phrase" | "filter_sweep" | "echo_out_wash" | "eq_blend";

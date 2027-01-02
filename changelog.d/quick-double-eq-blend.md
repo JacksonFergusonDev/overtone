@@ -1,0 +1,1 @@
+- **Quick Double** has an **EQ Blend** transition that uses only faders and EQ: the incoming track fades in with its bass off, the two decks swap EQ on the drop or over 4, 8, or 16 bars, then the outgoing track fades out.

@@ -12,6 +12,10 @@ import {
   rankDeckBCandidates,
   timelineToTrackSec,
   transitionWindowBars,
+  bassStripAlpha,
+  eqAngleFromGain,
+  eqBlendFitNote,
+  eqGainFromAngle,
 } from "./quickDouble";
 import type { MusicSummary, Track, TransitionCurve } from "./types";
 
@@ -101,7 +105,7 @@ describe("quickDouble helpers", () => {
     expect(timelineToTrackSec(34, 32, 48, 2.0, 2.4, 1, 0)).toBeCloseTo(48, 5);
   });
 
-  it("matches Rust DoubleTransitionConfig::for_preset defaults for all 6 presets", () => {
+  it("matches Rust DoubleTransitionConfig::for_preset defaults for all 7 presets", () => {
     expect(TRANSITION_PRESET_ORDER).toEqual([
       "breakdown_blend",
       "drop_switchup",
@@ -109,6 +113,7 @@ describe("quickDouble helpers", () => {
       "extended_phrase",
       "filter_sweep",
       "echo_out_wash",
+      "eq_blend",
     ]);
 
     expect(defaultTransitionConfig("breakdown_blend")).toEqual({
@@ -124,6 +129,7 @@ describe("quickDouble helpers", () => {
       reverb_wet: 0.18,
       reverb_decay: 0.55,
       vocal_ducking: false,
+      eq_swap_bars: 0,
     });
     expect(defaultTransitionConfig("drop_switchup")).toMatchObject({
       anchor: "pre_drop",
@@ -164,6 +170,16 @@ describe("quickDouble helpers", () => {
       reverb_decay: 0.72,
     });
 
+    expect(defaultTransitionConfig("eq_blend")).toMatchObject({
+      anchor: "pre_drop",
+      duration_bars: 8,
+      curve: "linear",
+      filter_sweep: 0,
+      echo_wet: 0,
+      reverb_wet: 0,
+      eq_swap_bars: 0,
+    });
+
     for (const preset of TRANSITION_PRESET_ORDER) {
       expect(isTransitionCustomized(defaultTransitionConfig(preset))).toBe(
         false,
@@ -181,6 +197,64 @@ describe("quickDouble helpers", () => {
         duration_bars: 16,
       }),
     ).toBe(true);
+  });
+
+  it("maps EQ knob angles to band gains and back", () => {
+    expect(eqGainFromAngle(0)).toBe(1);
+    expect(eqGainFromAngle(-150)).toBe(0);
+    expect(eqGainFromAngle(-30)).toBeCloseTo(0.64, 10);
+    expect(eqGainFromAngle(90)).toBe(1);
+    for (let angle = -150; angle <= 0; angle += 5) {
+      expect(eqAngleFromGain(eqGainFromAngle(angle))).toBeCloseTo(angle, 8);
+    }
+  });
+
+  it("covers all three moves of an EQ blend and keeps them in the timeline", () => {
+    const blend = defaultTransitionConfig("eq_blend");
+    expect(transitionWindowBars(blend)).toEqual([-8, 8]);
+    expect(transitionWindowBars({ ...blend, eq_swap_bars: 8 })).toEqual([
+      -8, 16,
+    ]);
+    const longest = { ...blend, duration_bars: 16, eq_swap_bars: 16 };
+    for (const anchor of ["pre_drop", "straddle_drop", "post_drop"] as const) {
+      expect(transitionWindowBars({ ...longest, anchor })).toEqual([-16, 32]);
+    }
+    expect(isTransitionCustomized({ ...blend, eq_swap_bars: 4 })).toBe(true);
+  });
+
+  it("says where a moved EQ swap now starts", () => {
+    const blend = defaultTransitionConfig("eq_blend");
+    const note = (
+      anchor: "pre_drop" | "straddle_drop" | "post_drop",
+      duration_bars: number,
+      eq_swap_bars: number,
+    ) => eqBlendFitNote({ ...blend, anchor, duration_bars, eq_swap_bars });
+
+    expect(note("pre_drop", 16, 16)).toBeNull();
+    expect(note("straddle_drop", 8, 16)).toBeNull();
+    expect(note("post_drop", 8, 16)).toBeNull();
+    expect(note("straddle_drop", 16, 0)).toBeNull();
+    expect(note("post_drop", 16, 0)).toBeNull();
+    expect(note("straddle_drop", 16, 8)).toBe(
+      "Moved to fit: EQ swap starts on the drop",
+    );
+    expect(note("post_drop", 16, 4)).toBe(
+      "Moved to fit: EQ swap starts 12 bars after the drop",
+    );
+    expect(note("post_drop", 16, 16)).toBe(
+      "Moved to fit: EQ swap starts on the drop",
+    );
+    expect(
+      eqBlendFitNote(defaultTransitionConfig("extended_phrase")),
+    ).toBeNull();
+  });
+
+  it("fades the bass strip with an EQ blend's Low knob only", () => {
+    expect(bassStripAlpha("double_drop", 0.5)).toBe(0);
+    expect(bassStripAlpha("double_drop", 0.51)).toBe(0.9);
+    expect(bassStripAlpha("eq_blend", 0)).toBe(0);
+    expect(bassStripAlpha("eq_blend", 0.25)).toBeCloseTo(0.45, 10);
+    expect(bassStripAlpha("eq_blend", 1)).toBe(0.9);
   });
 
   it("computes transitionWindowBars for all anchors and formats durations/echo divisions", () => {

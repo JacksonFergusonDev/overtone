@@ -23,6 +23,7 @@ export const TRANSITION_PRESET_ORDER: readonly DoubleTransitionPreset[] = [
   "extended_phrase",
   "filter_sweep",
   "echo_out_wash",
+  "eq_blend",
 ];
 
 export const TRANSITION_PRESET_LABELS: Record<DoubleTransitionPreset, string> =
@@ -33,6 +34,7 @@ export const TRANSITION_PRESET_LABELS: Record<DoubleTransitionPreset, string> =
     extended_phrase: "Ext. Phrase",
     filter_sweep: "Filter Sweep",
     echo_out_wash: "Echo Wash",
+    eq_blend: "EQ Blend",
   };
 
 export const TRANSITION_PRESET_DESCRIPTIONS: Record<
@@ -51,7 +53,34 @@ export const TRANSITION_PRESET_DESCRIPTIONS: Record<
     "8-bar exponential HPF sweep out on Deck A paired with an LPF sweep in on Deck B into Drop 0",
   echo_out_wash:
     "4-bar dotted 3/4 beat-synced stereo echo and plate reverb wash on Deck A whose wet tail rings over Deck B's drop",
+  eq_blend:
+    "EQ only: Deck B fades in over 8 bars with Low off and Mid and High turned down, the two decks swap EQ on the drop, then Deck A fades out over 8 bars",
 };
+
+/** Degrees an EQ knob travels each side of noon. */
+export const EQ_KNOB_TRAVEL_DEG = 150;
+
+/**
+ * Linear band gain for an EQ knob `angleDeg` from noon (negative is left),
+ * matching `eq_gain_from_angle` in `crates/model/src/double.rs`.
+ */
+export function eqGainFromAngle(angleDeg: number): number {
+  const travel =
+    1 +
+    Math.max(-EQ_KNOB_TRAVEL_DEG, Math.min(0, angleDeg)) / EQ_KNOB_TRAVEL_DEG;
+  return travel * travel;
+}
+
+/** Knob angle from noon for a band gain: the inverse of `eqGainFromAngle`. */
+export function eqAngleFromGain(gain: number): number {
+  return (Math.sqrt(Math.max(0, Math.min(1, gain))) - 1) * EQ_KNOB_TRAVEL_DEG;
+}
+
+const PRE_ROLL_BARS = 16;
+const POST_DROP_BARS = 32;
+const EQ_BLEND_MAX_FADE_BARS = 16;
+const EQ_LOW_OFF_DEG = -150;
+const EQ_TURNED_DOWN_DEG = -30;
 
 export const DURATION_OPTIONS: readonly { value: number; label: string }[] = [
   { value: 0, label: "Cut" },
@@ -60,6 +89,18 @@ export const DURATION_OPTIONS: readonly { value: number; label: string }[] = [
   { value: 8, label: "8b" },
   { value: 16, label: "16b" },
   { value: 32, label: "32b" },
+];
+
+/** Fader lengths offered for `eq_blend`, whose three moves must all fit. */
+export const EQ_BLEND_DURATION_OPTIONS = DURATION_OPTIONS.filter(
+  (option) => option.value >= 4 && option.value <= EQ_BLEND_MAX_FADE_BARS,
+);
+
+export const EQ_SWAP_OPTIONS: readonly { value: number; label: string }[] = [
+  { value: 0, label: "Instant" },
+  { value: 4, label: "4b" },
+  { value: 8, label: "8b" },
+  { value: 16, label: "16b" },
 ];
 
 export const CURVE_OPTIONS: readonly {
@@ -132,6 +173,7 @@ export function defaultTransitionConfig(
         reverb_wet: 0.18,
         reverb_decay: 0.55,
         vocal_ducking: false,
+        eq_swap_bars: 0,
       };
     case "drop_switchup":
       return {
@@ -147,6 +189,7 @@ export function defaultTransitionConfig(
         reverb_wet: 0,
         reverb_decay: 0.45,
         vocal_ducking: false,
+        eq_swap_bars: 0,
       };
     case "double_drop":
       return {
@@ -162,6 +205,7 @@ export function defaultTransitionConfig(
         reverb_wet: 0,
         reverb_decay: 0.5,
         vocal_ducking: false,
+        eq_swap_bars: 0,
       };
     case "extended_phrase":
       return {
@@ -177,6 +221,7 @@ export function defaultTransitionConfig(
         reverb_wet: 0,
         reverb_decay: 0.5,
         vocal_ducking: false,
+        eq_swap_bars: 0,
       };
     case "filter_sweep":
       return {
@@ -192,6 +237,7 @@ export function defaultTransitionConfig(
         reverb_wet: 0,
         reverb_decay: 0.5,
         vocal_ducking: false,
+        eq_swap_bars: 0,
       };
     case "echo_out_wash":
       return {
@@ -207,6 +253,23 @@ export function defaultTransitionConfig(
         reverb_wet: 0.48,
         reverb_decay: 0.72,
         vocal_ducking: false,
+        eq_swap_bars: 0,
+      };
+    case "eq_blend":
+      return {
+        preset,
+        anchor: "pre_drop",
+        duration_bars: 8,
+        curve: "linear",
+        filter_sweep: 0,
+        filter_resonance: 0,
+        echo_division: "half",
+        echo_wet: 0,
+        echo_feedback: 0.4,
+        reverb_wet: 0,
+        reverb_decay: 0.5,
+        vocal_ducking: false,
+        eq_swap_bars: 0,
       };
   }
 }
@@ -222,6 +285,7 @@ export function isTransitionCustomized(
     config.curve !== def.curve ||
     config.echo_division !== def.echo_division ||
     diff(config.duration_bars, def.duration_bars) ||
+    diff(config.eq_swap_bars, def.eq_swap_bars) ||
     diff(config.filter_sweep, def.filter_sweep) ||
     diff(config.filter_resonance, def.filter_resonance) ||
     diff(config.echo_wet, def.echo_wet) ||
@@ -238,10 +302,76 @@ export function formatTransitionDuration(durationBars: number): string {
   return `${Math.round(durationBars)}b`;
 }
 
-/** Returns `[startBar, endBar]` of the transition window relative to Drop 0. */
+/**
+ * When the three moves of an EQ blend happen: Deck B fades in over `fade` bars
+ * up to `swapStart`, the EQ swaps over `swap` bars, then Deck A fades out. The
+ * anchor places the swap on Drop 0, around it, or after a fade-in from it, and
+ * long settings pull it back inside the timeline.
+ */
+function eqBlendPhases(config: DoubleTransitionConfig): {
+  swapStart: number;
+  /** Where the anchor alone would start the swap. */
+  preferred: number;
+  fade: number;
+  swap: number;
+} {
+  const fade = Math.max(
+    0,
+    Math.min(EQ_BLEND_MAX_FADE_BARS, config.duration_bars),
+  );
+  const swap = Math.max(0, Math.min(16, config.eq_swap_bars));
+  const preferred = {
+    pre_drop: 0,
+    straddle_drop: -0.5 * swap,
+    post_drop: fade,
+  }[config.anchor];
+  const swapStart = Math.max(
+    fade - PRE_ROLL_BARS,
+    Math.min(POST_DROP_BARS - swap - fade, preferred),
+  );
+  return { swapStart, preferred, fade, swap };
+}
+
+/**
+ * Says where an EQ blend's swap starts when its settings didn't fit the anchor,
+ * or `null` when it is where the anchor puts it.
+ */
+export function eqBlendFitNote(config: DoubleTransitionConfig): string | null {
+  if (config.preset !== "eq_blend") return null;
+  const { swapStart, preferred } = eqBlendPhases(config);
+  if (Math.abs(swapStart - preferred) < 1e-3) return null;
+  const bars = Math.round(Math.abs(swapStart));
+  const where =
+    bars === 0
+      ? "on the drop"
+      : `${bars} ${bars === 1 ? "bar" : "bars"} ${swapStart > 0 ? "after" : "before"} the drop`;
+  return `Moved to fit: EQ swap starts ${where}`;
+}
+
+/**
+ * Opacity of the waveform's bass strip for a deck whose Low gain is `low`; `0`
+ * hides it. An EQ blend turns the Low knobs slowly, so its strip fades with
+ * them. Other presets show it while the deck has most of its Low.
+ */
+export function bassStripAlpha(
+  preset: DoubleTransitionPreset,
+  low: number,
+): number {
+  if (preset !== "eq_blend") return low > 0.5 ? 0.9 : 0;
+  return low > 0.02 ? 0.9 * Math.sqrt(Math.min(1, low)) : 0;
+}
+
+/**
+ * Returns `[startBar, endBar]` of the whole transition relative to Drop 0. For
+ * `eq_blend` that covers the fade-in, the EQ swap, and the fade-out.
+ */
 export function transitionWindowBars(
   config: DoubleTransitionConfig,
 ): [number, number] {
+  if (config.preset === "eq_blend") {
+    const { swapStart, fade, swap } = eqBlendPhases(config);
+    return [swapStart - fade, swapStart + swap + fade];
+  }
   const dur = Math.max(0, config.duration_bars);
   switch (config.anchor) {
     case "pre_drop":
@@ -691,6 +821,43 @@ export function evaluateTransition(
           reverbSend: config.reverb_wet * u,
         },
         b: { ...SILENT_DECK },
+      };
+    }
+
+    case "eq_blend": {
+      const { swapStart, fade, swap } = eqBlendPhases(config);
+      const progress = (from: number, bars: number) =>
+        clamp01((barRel - from) / Math.max(bars, cutBars));
+      const faders = (from: number) =>
+        crossfadePair(
+          progress(from, fade),
+          config.curve,
+          barRel,
+          from + Math.max(fade, cutBars),
+          barSec,
+        );
+      const [, faderB] = faders(swapStart - fade);
+      const [faderA] = faders(swapStart + swap);
+      const t = progress(swapStart, swap);
+      const knob = (from: number, to: number) =>
+        eqGainFromAngle(from + (to - from) * t);
+      const midHighA = knob(0, EQ_TURNED_DOWN_DEG);
+      const midHighB = knob(EQ_TURNED_DOWN_DEG, 0);
+      return {
+        a: {
+          ...FULL_DECK,
+          fader: faderA,
+          low: knob(0, EQ_LOW_OFF_DEG),
+          mid: midHighA,
+          high: midHighA,
+        },
+        b: {
+          ...FULL_DECK,
+          fader: faderB,
+          low: knob(EQ_LOW_OFF_DEG, 0),
+          mid: midHighB,
+          high: midHighB,
+        },
       };
     }
   }

@@ -111,7 +111,7 @@ describe("QuickDoubleView", () => {
     );
   });
 
-  it("switches all 6 transition presets, toggles Vocal Duck, and tunes/resets Fine-Tune parameters", async () => {
+  it("switches all 7 transition presets, toggles Vocal Duck, and tunes/resets Fine-Tune parameters", async () => {
     const { user } = await renderApp();
     await user.click(screen.getByRole("row", { name: /Alpha/ }));
     await user.keyboard("d");
@@ -232,6 +232,49 @@ describe("QuickDoubleView", () => {
     expect(
       screen.queryByLabelText("Customized from preset defaults"),
     ).not.toBeInTheDocument();
+
+    // Only EQ Blend has an EQ swap length, and it has no filter or effects.
+    const group = (name: string) =>
+      within(fineTune).queryByRole("group", { name });
+    expect(group("EQ swap")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "EQ Blend" }));
+    for (const name of ["Filter", "Echo", "Reverb"]) {
+      expect(group(name)).not.toBeInTheDocument();
+    }
+    expect(
+      within(group("Duration")!)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["4b", "8b", "16b"]);
+    const swap = within(group("EQ swap")!);
+    expect(swap.getByRole("button", { name: "Instant" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await user.click(swap.getByRole("button", { name: "16b" }));
+    expect(backend.doubleSetControls).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        transition: expect.objectContaining({
+          preset: "eq_blend",
+          duration_bars: 8,
+          eq_swap_bars: 16,
+        }),
+      }),
+    );
+    expect(
+      screen.getByLabelText("Customized from preset defaults"),
+    ).toBeInTheDocument();
+
+    // A setting that doesn't fit its anchor says where the swap moved to.
+    const moved = "Moved to fit: EQ swap starts on the drop";
+    expect(within(fineTune).queryByText(moved)).not.toBeInTheDocument();
+    await user.click(
+      within(group("Duration")!).getByRole("button", { name: "16b" }),
+    );
+    await user.click(
+      within(fineTune).getByRole("button", { name: "Straddle" }),
+    );
+    expect(within(fineTune).getByText(moved)).toBeInTheDocument();
   });
 
   it("loads two explicitly selected library tracks as Deck A and Deck B", async () => {

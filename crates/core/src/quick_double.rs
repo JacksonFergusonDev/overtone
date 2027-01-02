@@ -1091,6 +1091,39 @@ mod tests {
         );
         assert!(shifted_spans.is_empty());
         assert_eq!(shifted_bars, 0);
+
+        // An EQ blend plays both decks before and after the drop: Deck B's fader passes
+        // 0.15 early in its fade-in, and Deck A stays up through the swap and its fade-out.
+        let all_vocals = vec![0.85_f32; steps];
+        let (blend_spans, _) = detect_vocal_clashes(
+            &all_vocals,
+            drop_frame,
+            &all_vocals,
+            drop_frame,
+            total_frames,
+            drop_frame,
+            bar_frames,
+            CURVE_STEP_FRAMES,
+            sr,
+            DoubleTransitionConfig {
+                eq_swap_bars: 4.0,
+                ..DoubleTransitionConfig::for_preset(
+                    overtone_model::DoubleTransitionPreset::EqBlend,
+                )
+            },
+            0,
+            0.0,
+        );
+        // Bars -6.8 to +10.8 around the drop at 16 s, in 2 s bars.
+        assert_eq!(blend_spans.len(), 1);
+        assert!(
+            (blend_spans[0].start_sec - 2.4).abs() < 0.2,
+            "{blend_spans:?}"
+        );
+        assert!(
+            (blend_spans[0].end_sec - 37.6).abs() < 0.2,
+            "{blend_spans:?}"
+        );
     }
 
     #[test]
@@ -1202,6 +1235,10 @@ mod tests {
             bar_sec: f32,
             bass_owner: DeckSide,
             solo: Option<DeckSide>,
+            eq_swap_bars: Option<f32>,
+            anchor: Option<overtone_model::TransitionAnchor>,
+            curve: Option<overtone_model::TransitionCurve>,
+            duration_bars: Option<f32>,
             a: DeckVector,
             b: DeckVector,
         }
@@ -1244,7 +1281,7 @@ mod tests {
             serde_json::from_str(include_str!("../../../app/src/lib/quickDoubleParity.json"))
                 .expect("parse quickDoubleParity.json");
 
-        assert_eq!(fixture.presets.len(), 6);
+        assert_eq!(fixture.presets.len(), 7);
         for expected in &fixture.presets {
             let actual = DoubleTransitionConfig::for_preset(expected.preset);
             assert_eq!(actual.preset, expected.preset);
@@ -1271,10 +1308,18 @@ mod tests {
             );
             assert_close(actual.reverb_wet, expected.reverb_wet, "reverb_wet");
             assert_close(actual.reverb_decay, expected.reverb_decay, "reverb_decay");
+            assert_close(actual.eq_swap_bars, expected.eq_swap_bars, "eq_swap_bars");
         }
 
         for vec in &fixture.transitions {
-            let cfg = DoubleTransitionConfig::for_preset(vec.preset);
+            let defaults = DoubleTransitionConfig::for_preset(vec.preset);
+            let cfg = DoubleTransitionConfig {
+                eq_swap_bars: vec.eq_swap_bars.unwrap_or(defaults.eq_swap_bars),
+                anchor: vec.anchor.unwrap_or(defaults.anchor),
+                curve: vec.curve.unwrap_or(defaults.curve),
+                duration_bars: vec.duration_bars.unwrap_or(defaults.duration_bars),
+                ..defaults
+            };
             let actual = overtone_audio::double::transition::evaluate_transition(
                 cfg,
                 vec.bar_rel,
