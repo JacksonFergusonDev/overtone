@@ -15,6 +15,7 @@ import { selectedTrackIds } from "../store/actions";
 import { useApple } from "../store/apple";
 import { EXPORT_FORMATS } from "../store/jobRunners";
 import { useJobs } from "../store/jobs";
+import { useHistory } from "../store/history";
 import { useLibrary } from "../store/library";
 import { usePlayer } from "../store/player";
 import { useQuickDouble } from "../store/quickDouble";
@@ -529,6 +530,8 @@ describe("running items", () => {
 
   it("has no play history to export before there is one", async () => {
     await renderApp();
+    // On a busy machine the background load can be done by now.
+    act(() => useHistory.setState({ report: null }));
     run("file.exportHistoryJson");
     expect(
       await screen.findByText("There's no play history to export yet."),
