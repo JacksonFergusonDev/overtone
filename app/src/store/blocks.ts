@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { backend, errorMessage } from "../lib/backend";
+import type { PlannedTrack } from "../lib/energy";
 import { trackTitle } from "../lib/format";
 import { isAndroid } from "../lib/platform";
 import type {
@@ -11,6 +12,7 @@ import type {
   SavedTransition,
   SetPlan,
   SetPlanId,
+  Track,
   TrackId,
   TransitionId,
   TransitionSettings,
@@ -334,6 +336,37 @@ export function transitionsBetween(
   return transitions.filter(
     ({ track_a, track_b }) => track_a === a && track_b === b,
   );
+}
+
+/**
+ * The transition that counts between two tracks: the one picked, or else the
+ * newest.
+ */
+export function transitionFor(
+  transitions: readonly SavedTransition[],
+  a: TrackId,
+  b: TrackId,
+  chosen: TransitionId | null = null,
+): SavedTransition | undefined {
+  const saved = transitionsBetween(transitions, a, b);
+  return saved.find(({ id }) => id === chosen) ?? saved.at(0);
+}
+
+/** Tracks in order, each with the saved setup for the mix into the next. */
+export function plannedTracks(
+  entries: readonly BlockTrack[],
+  tracks: ReadonlyMap<TrackId, Track>,
+  transitions: readonly SavedTransition[],
+): PlannedTrack[] {
+  return entries.flatMap(({ track_id, transition_id }, index) => {
+    const track = tracks.get(track_id);
+    const next = entries.at(index + 1);
+    if (!track) return [];
+    const into =
+      next &&
+      transitionFor(transitions, track_id, next.track_id, transition_id);
+    return { track, into: into?.settings ?? null };
+  });
 }
 
 const point = (anchor: DoubleAnchor): MixPoint => ({

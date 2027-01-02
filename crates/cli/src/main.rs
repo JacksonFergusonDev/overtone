@@ -16,8 +16,8 @@ use clap::{Parser, Subcommand};
 use overtone_core::CoreError;
 
 use crate::commands::{
-    apple, audit, backup, blocks, check, convert, duplicates, export, health, history, identify,
-    key_bpm, meta, plans, repair, roots, scan, sync, tag, tracks, usb, vibes,
+    apple, audit, backup, blocks, check, convert, duplicates, energy, export, health, history,
+    identify, key_bpm, meta, plans, repair, roots, scan, sync, tag, tracks, usb, vibes,
 };
 use crate::output::Output;
 
@@ -79,6 +79,9 @@ enum Command {
     /// Plan sets: blocks in the order you mean to play them.
     #[command(subcommand)]
     Plan(plans::PlanCommand),
+    /// Rate how much energy your tracks have, for planning sets.
+    #[command(subcommand)]
+    Energy(energy::EnergyCommand),
     /// See where each metadata value came from, set your own values, and
     /// review lookup suggestions.
     #[command(subcommand)]
@@ -175,6 +178,7 @@ fn run(cli: &Cli, out: &Output) -> Result<(), CoreError> {
         Command::Vibe(command) => vibes::run(&mut library, command, out),
         Command::Block(command) => blocks::run(&library, command, out),
         Command::Plan(command) => plans::run(&library, command, out),
+        Command::Energy(command) => energy::run(&library, command, out),
         Command::Convert(args) => convert::run(&library, args, out),
         Command::Export(args) => export::run(&library, args, out),
         Command::Usb(command) => usb::run(&library, command, out),

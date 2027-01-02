@@ -14,6 +14,7 @@ import {
   annotatePair,
   deleteTransitionWithConfirm,
   openTransition,
+  transitionFor,
   transitionsBetween,
   useBlocks,
 } from "../../store/blocks";
@@ -78,7 +79,7 @@ export function Join({
     () => transitionsBetween(transitions, a.id, b.id),
     [transitions, a.id, b.id],
   );
-  const chosen = saved.find(({ id }) => id === chosenId) ?? saved.at(0);
+  const chosen = transitionFor(saved, a.id, b.id, chosenId);
   const setup = chosen?.settings ? chosen : undefined;
   const practiced = chosen?.practiced ?? false;
   const pair = `${trackTitle(a)} into ${trackTitle(b)}`;

@@ -1,4 +1,5 @@
 import { blockCommands } from "./api/blocks";
+import { energyCommands } from "./api/energy";
 import { checkCommands } from "./api/check";
 import { companionCommands } from "./api/companion";
 import { doubleCommands } from "./api/double";
@@ -147,6 +148,7 @@ export const commands = {
   ...playerCommands,
   ...doubleCommands,
   ...blockCommands,
+  ...energyCommands,
   ...syncCommands,
   ...metadataCommands,
   ...filesCommands,

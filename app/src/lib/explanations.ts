@@ -131,6 +131,7 @@ export const EXPLANATIONS = {
     intro: [
       "A block is a short run of tracks, often two to six, that you know mix well in that order. Use it as a building block: play it whole in a set, or start it when the moment fits and freestyle around it.",
       "Between two tracks you see how far the tempo has to move and whether the keys mix. Keep notes there, or open the pair in Quick Double to work out the transition. Once you save it, it shows here too.",
+      "Rate each track's energy from 1 to 5 to see how a block or set rises and falls. You set how high a track reaches, and its track map shows where its drops and breakdowns are. Overtone never rates a track for you.",
       "Line up blocks in a planned set to see how each one leads into the next. Sync puts each block and each planned set in your DJ software as a crate or playlist in the same order. The transitions and notes stay in Overtone. Serato lists a track only once per crate, so one that comes back later is exported at its first place.",
     ],
   },

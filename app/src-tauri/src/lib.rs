@@ -24,7 +24,7 @@ use commands::history;
 #[cfg(desktop)]
 use commands::mirror;
 use commands::{
-    apple, backups, blocks, check, collection, companion, double, files, identify, library,
+    apple, backups, blocks, check, collection, companion, double, energy, files, identify, library,
     metadata, player, quality, set_plans, sets, stage as native, sync, tags, update, vibes,
 };
 pub use error::CommandError;
@@ -118,6 +118,9 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         set_plans::update_set_plan_notes,
         set_plans::update_set_plan_blocks,
         set_plans::delete_set_plan,
+        energy::list_track_energy,
+        energy::set_track_energy,
+        energy::track_sections,
         sync::dj_apps_running,
         sync::plan_serato_sync,
         sync::apply_serato_sync,
@@ -509,6 +512,8 @@ mod tests {
             ("list_blocks", serde_json::json!({})),
             ("list_transitions", serde_json::json!({})),
             ("list_set_plans", serde_json::json!({})),
+            ("list_track_energy", serde_json::json!({})),
+            ("track_sections", serde_json::json!({ "trackIds": [] })),
             ("double_stop", serde_json::json!({})),
             ("play_history_report", serde_json::json!({ "query": {} })),
             ("play_history_log", serde_json::json!({ "query": {} })),

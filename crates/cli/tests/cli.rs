@@ -1421,3 +1421,14 @@ fn planned_sets_hold_blocks_by_name() {
         assert_eq!(err["error"]["code"], code, "{args:?}: {err}");
     }
 }
+
+#[test]
+fn energy_levels_go_from_one_to_five() {
+    let dir = TempDir::new().expect("tempdir");
+    let (ok, levels) = run_json(&dir, &["energy", "ls"]);
+    assert!(ok, "{levels}");
+    assert_eq!(levels, serde_json::json!([]));
+    let (ok, err) = run_json(&dir, &["energy", "set", "4", "999"]);
+    assert!(!ok);
+    assert_eq!(err["error"]["code"], "not_found", "{err}");
+}

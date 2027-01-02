@@ -32,7 +32,22 @@ To start from a pair instead, choose **Add to block…** in Quick Double. It sav
 
 Between two blocks you see the mix from the last track of one into the first track of the next, with the same notes, **Practiced** button, and **Quick Double** as inside a block. If you saved several transitions for those two tracks, the set shows the newest.
 
-A change to a block shows in every set that has it. Above the blocks you see how long the set is if you play every track in full.
+A change to a block shows in every set that has it.
+
+### Choose what comes next
+
+**Add a block** lists the blocks that best follow the end of your set first, by the same score as Quick Double, from your set's last track into the block's first. Blocks that start with a mix you marked **Practiced** come before the rest. While you look at a block, **Blocks that can follow** gives you the same list for that block, which helps when you freestyle between blocks.
+
+## Plan the energy
+
+1. In a block, choose a level from 1 (calm) to 5 (peak) beside each track. To rate many tracks at once, select them in any list, right-click, and choose **Set Energy…**.
+2. Look at the chart above the tracks. It shows each track's intro, buildups, drops, breakdowns, and outro over time. A planned set shows all its blocks in one chart.
+
+You decide how high a track reaches. Its [track map](desktop-app.md) only shapes the line below that, because a map measures each section against that track's own loudest part. Overtone never sets a level for you. A track has one level, which holds in every block.
+
+A [saved transition](#work-out-a-transition) sets where the chart leaves one track and enters the next: at the two drops or cues you lined up. That shows runs of drop into drop the way you play them. Where you have no saved transition, the track counts in full, so the real set is likely shorter than the chart.
+
+Above the chart you see how long the block or set is, and the longest stretch without a breather: an intro, a breakdown, or an outro. That number needs a track map for every track. Tracks with no level are drawn faded at 3, and tracks with no map are drawn as a flat dashed box. Play a track to map it, or choose **Settings > Track maps > Map new tracks**.
 
 ## Take blocks to your DJ software
 
@@ -41,7 +56,7 @@ Every sync to Serato, Rekordbox (as XML), and Traktor includes your blocks, in a
 - **Order in Serato:** The crate of a new block or set opens in its own order. If you click another column header in Serato, click **#** to get it back. Change the order in Overtone: the next sync replaces a new order you made in Serato. The preview shows it first, and Overtone backs up the crate.
 - **Repeated tracks:** A track that comes back later in a block or set is listed once, at its first place, because Serato keeps a track only once per crate.
 - **Missing files:** Tracks whose file is missing are left out.
-- **What stays in Overtone:** Saved transitions, notes, and **Practiced** aren't exported. Neither are blocks and planned sets when you sync Rekordbox My Tags or export to a USB stick.
+- **What stays in Overtone:** Saved transitions, notes, **Practiced**, and energy levels aren't exported. Neither are blocks and planned sets when you sync Rekordbox My Tags or export to a USB stick.
 
 ## In the terminal
 
@@ -54,3 +69,9 @@ overtone-cli block delete "Peak chain 174"
 ```
 
 `block set` replaces the block's tracks with the ones you list, in that order. `overtone-cli plan` has the same commands for planned sets and takes block names, as in `plan create "Friday" "Warm up" "Peak chain"`. Deleting a block keeps its tracks and their transitions, and the next sync removes its crate or playlist.
+
+```sh
+overtone-cli energy set 5 <track> <track>
+overtone-cli energy ls
+overtone-cli energy clear <track>
+```

@@ -40,7 +40,7 @@ The maintainer handoff: where things stand, what's open, and what's next. Update
 
 ## Next
 
-Set planning: saved Quick Double transitions, [blocks, and planned sets made of blocks](docs/blocks.md) are implemented. Next are energy over time and suggestions for what can follow a block, then cue export and a cue sheet for the phone.
+Set planning: saved Quick Double transitions, [blocks, planned sets made of blocks, and their energy over time](docs/blocks.md) are implemented. Next are cue export and a cue sheet for the phone.
 
 The proposed [similar tracks plan](engineering/plans/track-similarity.md) finds tracks that sound like a chosen one, in the library and online, in four pull requests. It starts with a benchmark that chooses the model.
 

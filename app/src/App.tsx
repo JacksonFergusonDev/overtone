@@ -40,6 +40,7 @@ import {
 import { connectMenuBar, hasMenuBar } from "./menu/bridge";
 import { loadAppleFeatures } from "./store/apple";
 import { loadBlocks } from "./store/blocks";
+import { loadEnergy } from "./store/energy";
 import { preloadHistory, subscribePlayedOnSelection } from "./store/history";
 import { loadLibrary, useLibrary } from "./store/library";
 import { restoreVolume, subscribeMediaCommands } from "./store/player";
@@ -174,6 +175,7 @@ export default function App() {
     void loadLibrary();
     void loadAppleFeatures();
     void loadBlocks();
+    void loadEnergy();
     if (!isAndroid()) void recoverSyncsAtStart();
     const unsubscribeMedia = subscribeMediaCommands();
     restoreVolume();

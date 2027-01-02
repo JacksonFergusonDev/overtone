@@ -114,6 +114,8 @@ export type { OutputDevice } from "../bindings/OutputDevice";
 export type { OutputDevices } from "../bindings/OutputDevices";
 export type { PlaybackState } from "../bindings/PlaybackState";
 export type { SectionKind } from "../bindings/SectionKind";
+export type { TrackEnergy } from "../bindings/TrackEnergy";
+export type { TrackSections } from "../bindings/TrackSections";
 export type { TrackSection } from "../bindings/TrackSection";
 export type { KeyBpm } from "../bindings/KeyBpm";
 export type { KeyBpmImportReport } from "../bindings/KeyBpmImportReport";

@@ -18,6 +18,7 @@ pub mod check;
 pub mod collection;
 pub mod companion;
 pub mod double;
+pub mod energy;
 pub mod files;
 #[cfg(desktop)]
 pub mod history;

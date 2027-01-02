@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-track-energy"
+description = "Enables the set_track_energy command without any pre-configured scope."
+commands.allow = ["set_track_energy"]
+
+[[permission]]
+identifier = "deny-set-track-energy"
+description = "Denies the set_track_energy command without any pre-configured scope."
+commands.deny = ["set_track_energy"]

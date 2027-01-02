@@ -1,5 +1,6 @@
 import { resetApple } from "../store/apple";
 import { resetBlocks } from "../store/blocks";
+import { resetEnergy } from "../store/energy";
 import { useConfirm } from "../store/confirm";
 import { closeContextMenu } from "../store/contextMenu";
 import { resetDetails } from "../store/details";
@@ -30,6 +31,7 @@ export function resetStores(): void {
   resetQueue();
   resetQuickDouble();
   resetBlocks();
+  resetEnergy();
   resetHistory();
   resetJobs();
   resetDetails();

@@ -1,0 +1,2 @@
+- **Energy over time** in blocks and planned sets. Give each track a level from 1 to 5, and a chart shows your drops, breakdowns, and buildups across the set, with the longest stretch without a breather. Saved transitions set where the chart leaves one track and enters the next. `overtone-cli energy` sets levels in the terminal. See [Plan the energy](../docs/blocks.md#plan-the-energy).
+- **Blocks that can follow** ranks your blocks by how well they follow the one you're looking at, or the end of a planned set. Mixes you marked **Practiced** come first.

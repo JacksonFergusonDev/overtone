@@ -10,6 +10,7 @@ mod collection_import;
 mod companion;
 mod conversions;
 mod edit_times;
+mod energy;
 mod error;
 mod health;
 mod import_checks;

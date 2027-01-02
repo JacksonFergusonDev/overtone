@@ -238,6 +238,8 @@ Use a throwaway Serato library for the sync checks. Serato's own handling of ord
 - [ ] Import the Rekordbox XML and load the Traktor collection: the block's playlist is in order in both.
 - [ ] In the packaged app, save a transition in Quick Double with a changed nudge, bar offset, and preset. Open it from the block after a restart: it sounds the same.
 - [ ] Make a planned set of two blocks and sync. Serato shows it under **Overtone > Planned Sets** with the tracks of both blocks in order.
+- [ ] Rate the tracks of a set you have played and look at its energy chart. Judge whether the peaks and breathers match how the set felt, including a run of saved drop to drop transitions.
+- [ ] Judge whether the first blocks under **Blocks that can follow** are ones you would play next.
 - [ ] Judge whether the good matches under a block are useful next tracks, and whether the facts between two tracks are the ones you want to see.
 
 ### Serato smart crates

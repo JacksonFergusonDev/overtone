@@ -13,6 +13,7 @@ mod companion;
 mod conversion;
 mod dj_set;
 mod double;
+mod energy;
 mod error_code;
 mod identify;
 mod import_check;
@@ -42,6 +43,7 @@ pub use double::{
     DoubleSessionSnapshot, DoubleStretchMode, DoubleTransitionConfig, DoubleTransitionPreset,
     EchoDivision, TransitionAnchor, TransitionCurve,
 };
+pub use energy::{EnergyLevel, EnergyLevelError, TrackEnergy, TrackSections};
 pub use error_code::ErrorCode;
 pub use identify::{IdentifiedSong, IdentifyProvider};
 pub use import_check::{ImportCheck, ImportFinding, ImportIssue, ImportSeverity};
