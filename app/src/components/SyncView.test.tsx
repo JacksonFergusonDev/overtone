@@ -75,6 +75,7 @@ describe("Sync view", () => {
 
   it("offers both orders for a crate reordered in Serato", async () => {
     const { user } = await openSync();
+    const folder = "/Volumes/DJ Drive/_Serato_";
     const reorder = {
       block_id: 3,
       name: "Peak",
@@ -85,6 +86,7 @@ describe("Sync view", () => {
     };
     const held = (keep_overtone: boolean) => ({
       ...SERATO_PLAN,
+      serato_dir: folder,
       files: [
         {
           filename: reorder.filename,
@@ -119,13 +121,16 @@ describe("Sync view", () => {
         .getAllByRole("listitem")
         .map((item) => item.textContent),
     ).toEqual(["second.flac", "first.flac"]);
+    // A library change doesn't take away what is being decided.
+    await act(() => toggleVibe([1], 1));
+    expect(box).toBeInTheDocument();
     // Nothing else to write, and it isn't up to date either.
     expect(button("Apply")).toBeDisabled();
     expect(within(serato).queryByText(/already up to date/)).toBeNull();
 
     await user.click(button("Keep Overtone's order"));
     expect(backend.planSeratoSync).toHaveBeenLastCalledWith(null, [
-      { serato_dir: SERATO_PLAN.serato_dir, block_id: 3 },
+      { serato_dir: folder, block_id: 3, seen: reorder.tracks },
     ]);
     await waitFor(() => expect(button("Apply")).toBeEnabled());
     expect(button("Keep Overtone's order")).toHaveAttribute(
@@ -149,7 +154,7 @@ describe("Sync view", () => {
     await user.click(button("Use Serato's order"));
     expect(backend.takeSeratoOrder).toHaveBeenCalledWith(
       null,
-      SERATO_PLAN.serato_dir,
+      folder,
       3,
       reorder.tracks,
     );

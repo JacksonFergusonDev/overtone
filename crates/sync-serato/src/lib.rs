@@ -11,6 +11,7 @@
 //! - [`names`] builds and parses `A%%B.crate` file names.
 //! - [`neworder`] reads and edits `neworder.pref`.
 //! - [`plan`] makes a dry-run [`SeratoSyncPlan`] for the crates Overtone owns.
+//! - [`reorder`] finds block crates reordered in Serato, which a plan leaves alone.
 //! - [`apply`] turns a plan into a journaled write.
 //! - [`restore`] plans putting a backup back.
 //! - [`smart`] reads smart crates (`.scrate`), never writes them.
@@ -29,6 +30,7 @@ pub mod names;
 pub mod neworder;
 pub mod paths;
 pub mod plan;
+pub mod reorder;
 pub mod restore;
 pub mod running;
 pub mod smart;
@@ -47,10 +49,10 @@ pub use names::{
 pub use neworder::NewOrder;
 pub use paths::{SERATO_DIR_NAME, absolute_path_for, path_key, same_path, serato_dir_for};
 pub use plan::{
-    BlockCrate, DEFAULT_ROOT_CRATE, DesiredCrate, FileAction, NEWORDER_FILE, NewOrderChange,
-    SeratoFilePlan, SeratoReorder, SeratoSyncPlan, SkippedTrack, WrittenCrate, plan_sync,
-    plan_sync_blocks,
+    DEFAULT_ROOT_CRATE, DesiredCrate, FileAction, NEWORDER_FILE, NewOrderChange, SeratoFilePlan,
+    SeratoSyncPlan, SkippedTrack, plan_sync, plan_sync_blocks,
 };
+pub use reorder::{BlockCrate, KeepOvertone, SeratoReorder, WrittenCrate};
 pub use restore::{
     CrateBackup, CrateChange, RestoredCrate, SeratoRestore, SeratoRestorePlan, plan_restore,
 };

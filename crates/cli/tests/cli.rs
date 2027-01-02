@@ -192,8 +192,9 @@ fn an_order_changed_in_serato_is_reported_kept_or_taken() {
     assert_eq!(preview()[0]["name"], "Peak");
     let shown = cli(&dir).args(sync).arg("--dry-run").output().expect("run");
     let text = String::from_utf8_lossy(&shown.stdout);
+    let suggested = format!("serato-use-order 'Peak' --serato-dir '{serato}'");
     assert!(
-        text.contains("Reordered in Serato: Peak") && text.contains("serato-use-order \"Peak\""),
+        text.contains("Reordered in Serato: Peak") && text.contains(&suggested),
         "{text}"
     );
     let (ok, report) = run_json(&dir, &sync);

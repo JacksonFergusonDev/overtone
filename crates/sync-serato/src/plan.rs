@@ -23,6 +23,7 @@ use crate::names::{
 };
 use crate::neworder::NewOrder;
 use crate::paths::{path_key, serato_dir_for, subcrates_dir};
+use crate::reorder::{self, BlockCrate, SeratoReorder, WrittenCrate};
 use crate::smart::{SmartCrateSummary, read_smart_crates};
 
 /// Name of the top-level crate Overtone manages by default.
@@ -42,48 +43,6 @@ pub struct DesiredCrate {
     /// Whether the crate has to hold the tracks in exactly this order. If
     /// not, an existing crate keeps its order and new tracks go at the end.
     pub ordered: bool,
-}
-
-/// A block's crate: what was last written to it, so that an order changed in
-/// Serato can be told apart from one changed in Overtone.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BlockCrate {
-    /// As in the block's [`DesiredCrate`].
-    pub segments: Vec<String>,
-    pub block_id: i64,
-    /// `None` if this library has no record of writing it.
-    pub written: Option<WrittenCrate>,
-    /// Whether the block can take over Serato's order. Not when it repeats a
-    /// track, since a crate lists each one once.
-    pub can_take: bool,
-    /// Writes Overtone's order over Serato's.
-    pub keep_overtone: bool,
-}
-
-/// A crate file and the `ptrk` strings written to it, in order.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WrittenCrate {
-    pub filename: String,
-    pub tracks: Vec<String>,
-}
-
-/// A block's crate whose tracks were put in another order in Serato.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-#[ts(export)]
-pub struct SeratoReorder {
-    pub block_id: i64,
-    /// The block's crate name.
-    pub name: String,
-    /// The crate file that has the new order.
-    pub filename: String,
-    /// The crate's tracks in Serato's order, without any the block no longer
-    /// has.
-    pub tracks: Vec<PathBuf>,
-    /// Whether Overtone's track list changed too since the last sync.
-    pub block_changed: bool,
-    /// Whether this plan writes Overtone's order over it. If not, the crate
-    /// is left as it is.
-    pub keep_overtone: bool,
 }
 
 /// What a plan does to one crate file.
@@ -226,6 +185,11 @@ fn is_volume_dir(dir: &Path) -> bool {
         .is_ok_and(|rest| rest.components().count() == 2)
 }
 
+/// Whether tracks whose folder is `dir` are written into `target`.
+fn belongs(dir: &Path, target: &Path, home: &Path) -> bool {
+    dir == target || (is_startup_disk_dir(dir, home) && !is_volume_dir(target))
+}
+
 pub fn plan_sync(
     serato_dir: &Path,
     home: &Path,
@@ -261,7 +225,6 @@ pub fn plan_sync_blocks(
             Some((name_key(&name), block))
         })
         .collect();
-    let mut library_paths: HashMap<String, &PathBuf> = HashMap::new();
     let mut skipped = Vec::new();
     // Crates left out because no file name can hold theirs.
     let mut unnamed = Vec::new();
@@ -281,9 +244,7 @@ pub fn plan_sync_blocks(
         let mut ptrks = Vec::new();
         for track in &crate_spec.tracks {
             let (dir, ptrk) = serato_dir_for(track, home);
-            if dir == serato_dir || (is_startup_disk_dir(&dir, home) && !is_volume_dir(serato_dir))
-            {
-                library_paths.insert(path_key(&ptrk), track);
+            if belongs(&dir, serato_dir, home) {
                 ptrks.push(ptrk);
             } else {
                 skipped.push(SkippedTrack {
@@ -334,15 +295,34 @@ pub fn plan_sync_blocks(
     let smart_keys: HashSet<&str> = smart_crates.iter().map(|s| s.key.as_str()).collect();
     let mut shadowed: HashSet<String> = HashSet::new();
     let mut shadowed_names: Vec<String> = Vec::new();
-    let mut reorders = Vec::new();
+    let block_slots: Vec<reorder::PlannedBlock<'_>> = wanted
+        .iter()
+        .filter_map(|slot| {
+            let key = name_key(&crate_name(&slot.segments).ok()?);
+            let block = *blocks.get(&key)?;
+            Some((key, block, slot.tracks.as_deref()?))
+        })
+        .collect();
+    let mut reorders = reorder::find(&dir, &existing, &block_slots, |track| {
+        let (of, ptrk) = serato_dir_for(track, home);
+        belongs(&of, serato_dir, home).then_some(ptrk)
+    })?;
     let mut written = Vec::new();
-    // Old crates of renamed blocks that are held back from deletion.
-    let mut held_old = HashSet::new();
 
     for slot in &wanted {
         let name = crate_name(&slot.segments)?;
         let key = name_key(&name);
         wanted_keys.insert(key.clone());
+        if reorders.waiting.contains(&key)
+            || reorders.held.contains_key(&key)
+            || reorders.damaged.contains(&key)
+        {
+            // A new crate under a held name still belongs in neworder.pref.
+            if let Some(held) = reorders.held.get(&key) {
+                plan_names.push(stem(&held.filename));
+            }
+            continue;
+        }
         let found = existing.get(&key);
         // Serato lists smart crates and crates in one tree, so a new crate
         // named like a smart crate (or below one) would collide with it.
@@ -365,60 +345,9 @@ pub fn plan_sync_blocks(
             Some(entry) => Some(std::fs::read(dir.join(&entry.filename))?),
             None => None,
         };
-        if let (Some(block), Some(tracks)) = (blocks.get(&key), &slot.tracks) {
-            if let Some(last) = &block.written
-                && block.can_take
-            {
-                // The crate last written, which a rename leaves behind.
-                let old_key = parse_crate_filename(&last.filename)
-                    .map(|s| name_key(&s.join(crate::names::SUBCRATE_SEPARATOR)))
-                    .filter(|old| *old == key || !index.contains_key(old));
-                let seen = match old_key.as_ref().and_then(|old| existing.get(old)) {
-                    Some(entry) if entry.filename != filename => Some((
-                        entry.filename.clone(),
-                        std::fs::read(dir.join(&entry.filename))?,
-                    )),
-                    Some(_) => on_disk.clone().map(|bytes| (filename.clone(), bytes)),
-                    None => None,
-                };
-                if let Some((seen_name, bytes)) = seen
-                    && let Some(order) = serato_order(&seen_name, &bytes, &last.tracks, tracks)?
-                {
-                    let keys =
-                        |list: &[String]| list.iter().map(|p| path_key(p)).collect::<Vec<_>>();
-                    reorders.push(SeratoReorder {
-                        block_id: block.block_id,
-                        name: slot.segments.last().cloned().unwrap_or_default(),
-                        filename: seen_name.clone(),
-                        tracks: order
-                            .iter()
-                            .filter_map(|key| library_paths.get(key).map(|&p| p.clone()))
-                            .collect(),
-                        block_changed: keys(tracks) != keys(&last.tracks),
-                        keep_overtone: block.keep_overtone,
-                    });
-                    if !block.keep_overtone {
-                        if seen_name == filename {
-                            plan_names.push(
-                                filename
-                                    .strip_suffix(CRATE_EXTENSION)
-                                    .unwrap_or(&filename)
-                                    .to_owned(),
-                            );
-                        } else {
-                            held_old.extend(old_key);
-                        }
-                        files.push(SeratoFilePlan {
-                            filename: seen_name,
-                            action: FileAction::Held,
-                            track_count: order.len(),
-                            original: Some(bytes),
-                            new_bytes: None,
-                        });
-                        continue;
-                    }
-                }
-            }
+        if let (Some(block), Some(tracks)) = (blocks.get(&key), &slot.tracks)
+            && !reorders.unrecorded.contains(&key)
+        {
             written.push((
                 block.block_id,
                 WrittenCrate {
@@ -427,12 +356,7 @@ pub fn plan_sync_blocks(
                 },
             ));
         }
-        plan_names.push(
-            filename
-                .strip_suffix(CRATE_EXTENSION)
-                .unwrap_or(&filename)
-                .to_owned(),
-        );
+        plan_names.push(stem(&filename));
         files.push(plan_file(
             filename,
             slot.tracks.as_deref(),
@@ -440,6 +364,11 @@ pub fn plan_sync_blocks(
             on_disk,
         )?);
     }
+
+    // Held and unreadable files are neither written nor deleted.
+    wanted_keys.extend(reorders.held.keys().cloned());
+    wanted_keys.extend(reorders.damaged.drain());
+    files.extend(std::mem::take(&mut reorders.held).into_values());
 
     let mut deletes: Vec<(&String, &Existing)> = existing
         .iter()
@@ -449,7 +378,6 @@ pub fn plan_sync_blocks(
                 .first()
                 .is_some_and(|first| name_key(first) == root_key)
                 && !wanted_keys.contains(*key)
-                && !held_old.contains(*key)
         })
         .collect();
     deletes.sort_by(|a, b| {
@@ -464,13 +392,7 @@ pub fn plan_sync_blocks(
         let tracks = CrateFile::parse(&bytes)
             .and_then(|file| file.track_paths())
             .map_or(0, |paths| paths.len());
-        delete_names.push(
-            entry
-                .filename
-                .strip_suffix(CRATE_EXTENSION)
-                .unwrap_or(&entry.filename)
-                .to_owned(),
-        );
+        delete_names.push(stem(&entry.filename));
         files.push(SeratoFilePlan {
             filename: entry.filename.clone(),
             action: FileAction::Delete { tracks },
@@ -480,7 +402,7 @@ pub fn plan_sync_blocks(
         });
     }
 
-    let mut warnings = Vec::new();
+    let mut warnings = reorders.warnings;
     if !unnamed.is_empty() {
         warnings.push(format!(
             "Not created because the name is too long for a Serato crate file: {}. Shorten the vibe's name",
@@ -506,7 +428,7 @@ pub fn plan_sync_blocks(
         root_crate: root_name.to_owned(),
         files,
         neworder,
-        reorders,
+        reorders: reorders.found,
         written,
         skipped_tracks: skipped,
         smart_crates,
@@ -514,38 +436,12 @@ pub fn plan_sync_blocks(
     })
 }
 
-/// The `ptrk` keys of a crate in the order Serato left them, if it holds the
-/// tracks last written in another order and writing `tracks` would move them.
-fn serato_order(
-    filename: &str,
-    on_disk: &[u8],
-    last: &[String],
-    tracks: &[String],
-) -> Result<Option<Vec<String>>, SeratoError> {
-    let keys = |list: &[String]| list.iter().map(|p| path_key(p)).collect::<Vec<_>>();
-    let order = keys(&CrateFile::parse(on_disk)?.track_paths()?);
-    let last = keys(last);
-    let sorted = |mut list: Vec<String>| {
-        list.sort();
-        list
-    };
-    if order == last || sorted(order.clone()) != sorted(last) {
-        return Ok(None);
-    }
-    let planned = plan_file(
-        filename.to_owned(),
-        Some(tracks),
-        true,
-        Some(on_disk.to_vec()),
-    )?;
-    let moves = matches!(
-        planned.action,
-        FileAction::Update {
-            reordered: true,
-            ..
-        }
-    );
-    Ok(moves.then_some(order))
+/// A crate's name as `neworder.pref` has it.
+fn stem(filename: &str) -> String {
+    filename
+        .strip_suffix(CRATE_EXTENSION)
+        .unwrap_or(filename)
+        .to_owned()
 }
 
 /// Crate files already in `Subcrates`, keyed by [`name_key`].
@@ -573,7 +469,7 @@ pub(crate) fn list_existing(dir: &Path) -> Result<HashMap<String, Existing>, Ser
 }
 
 /// Plans one wanted crate against what is on disk.
-fn plan_file(
+pub(crate) fn plan_file(
     filename: String,
     tracks: Option<&[String]>,
     ordered: bool,

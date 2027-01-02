@@ -235,14 +235,14 @@ function SeratoReorders({
   return (
     <>
       {plan.reorders.map((reorder) => {
-        const headingId = `reorder-${plan.serato_dir}-${reorder.block_id}`;
+        const title = `Reordered in Serato: ${reorder.name}`;
         return (
           <section
             key={reorder.block_id}
             className="serato-reorder"
-            aria-labelledby={headingId}
+            aria-label={title}
           >
-            <h4 id={headingId}>Reordered in Serato: {reorder.name}</h4>
+            <h4>{title}</h4>
             <p className="dim">
               {reorder.block_changed
                 ? "The block changed in Overtone too. This is the order in Serato:"
@@ -272,9 +272,7 @@ function SeratoReorders({
                 className="btn"
                 disabled={busy}
                 aria-pressed={reorder.keep_overtone}
-                onClick={() =>
-                  void toggleKeptOrder(plan.serato_dir, reorder.block_id)
-                }
+                onClick={() => void toggleKeptOrder(plan.serato_dir, reorder)}
               >
                 Keep Overtone's order
               </button>

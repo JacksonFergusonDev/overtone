@@ -8,4 +8,9 @@ export type SeratoKeptOrder = { block_id: BlockId,
 /**
  * The `_Serato_` folder of the crate, or `None` for every folder.
  */
-serato_dir: string | null, };
+serato_dir: string | null, 
+/**
+ * The order in Serato the DJ chose to replace: a newer one is left
+ * alone again. `None` replaces whatever is there.
+ */
+seen: Array<string> | null, };

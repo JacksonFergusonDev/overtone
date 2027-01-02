@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
 use overtone_core::CoreError;
@@ -126,7 +126,8 @@ pub struct RekordboxArgs {
 
 #[derive(Debug, Args)]
 pub struct SeratoArgs {
-    /// Show what would change without writing anything.
+    /// Show what would change without writing anything to Serato. Overtone
+    /// still notes which block crates already match their block.
     #[arg(long)]
     dry_run: bool,
     /// Sync into this `_Serato_` folder instead of each volume's own.
@@ -512,12 +513,13 @@ fn serato(library: &Library, args: &SeratoArgs, out: &Output) -> Result<(), Core
             Ok(SeratoKeptOrder {
                 block_id: blocks::find(library, name)?.id,
                 serato_dir: None,
+                seen: None,
             })
         })
         .collect::<Result<Vec<_>, CoreError>>()?;
     let plans = sync::plan_serato_keeping(library, args.serato_dir.as_deref(), &keep)?;
     if args.dry_run {
-        out.emit(&plans, || print_plans(&plans));
+        out.emit(&plans, || print_plans(&plans, args.serato_dir.as_deref()));
         return Ok(());
     }
     let report = sync::apply_serato(library, &plans, ProtectedRoots::global())?;
@@ -537,7 +539,7 @@ fn serato(library: &Library, args: &SeratoArgs, out: &Output) -> Result<(), Core
             }
         }
         for plan in &plans {
-            print_reorders(plan);
+            print_reorders(plan, args.serato_dir.as_deref());
         }
         println!("Restart Serato DJ to see the changes.");
     });
@@ -559,8 +561,12 @@ fn serato_use_order(
 }
 
 /// Says which block crates have an order of their own in Serato, and what to
-/// do about the ones left alone.
-fn print_reorders(plan: &SeratoSyncPlan) {
+/// do about the ones left alone. `serato_dir` is the one given, which the
+/// suggested commands need too.
+fn print_reorders(plan: &SeratoSyncPlan, serato_dir: Option<&Path>) {
+    let folder = serato_dir.map_or_else(String::new, |dir| {
+        format!(" --serato-dir {}", quoted(&dir.display().to_string()))
+    });
     for reorder in plan.reorders.iter().filter(|r| !r.keep_overtone) {
         let both = if reorder.block_changed {
             " (the block changed in Overtone too)"
@@ -572,11 +578,16 @@ fn print_reorders(plan: &SeratoSyncPlan) {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             println!("    {}. {name}", number + 1);
         }
+        let name = quoted(&reorder.name);
         println!(
-            "    Its crate is left as it is. Use that order with `overtone-cli sync serato-use-order \"{0}\"`, or replace it with `overtone-cli sync serato --keep-overtone-order \"{0}\"`.",
-            reorder.name
+            "    Its crate is left as it is. Use that order with `overtone-cli sync serato-use-order {name}{folder}`, or replace it with `overtone-cli sync serato --keep-overtone-order {name}{folder}`."
         );
     }
+}
+
+/// `text` as one word in a shell.
+fn quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
 }
 
 fn serato_smart_crates(args: &SeratoSmartArgs, out: &Output) -> Result<(), CoreError> {
@@ -752,7 +763,7 @@ fn traktor_sync(library: &Library, args: &TraktorArgs, out: &Output) -> Result<(
     Ok(())
 }
 
-fn print_plans(plans: &[SeratoSyncPlan]) {
+fn print_plans(plans: &[SeratoSyncPlan], serato_dir: Option<&Path>) {
     for plan in plans {
         println!("{}", plan.serato_dir.display());
         let changes: Vec<_> = plan
@@ -789,7 +800,7 @@ fn print_plans(plans: &[SeratoSyncPlan]) {
             }
             println!("{t}");
         }
-        print_reorders(plan);
+        print_reorders(plan, serato_dir);
         print_smart_crates(&plan.smart_crates, false);
         for warning in &plan.warnings {
             println!("  note: {warning}");

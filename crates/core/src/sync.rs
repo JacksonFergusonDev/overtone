@@ -101,9 +101,15 @@ fn desired_with_blocks(
                 block_crates.push(serato::BlockCrate {
                     segments: segments.clone(),
                     block_id: block.id.0,
+                    name: block.name.clone(),
+                    tracks: block
+                        .tracks
+                        .iter()
+                        .map(|t| Ok(PathBuf::from(library.track(t.track_id)?.path)))
+                        .collect::<Result<_, CoreError>>()?,
                     written: None,
                     can_take: !repeats(block),
-                    keep_overtone: false,
+                    keep: serato::KeepOvertone::No,
                 });
             }
             crates.push(serato::DesiredCrate {
@@ -128,6 +134,9 @@ pub struct SeratoKeptOrder {
     pub block_id: BlockId,
     /// The `_Serato_` folder of the crate, or `None` for every folder.
     pub serato_dir: Option<PathBuf>,
+    /// The order in Serato the DJ chose to replace: a newer one is left
+    /// alone again. `None` replaces whatever is there.
+    pub seen: Option<Vec<PathBuf>>,
 }
 
 /// What planning one `_Serato_` folder needs to know about block crates.
@@ -157,10 +166,17 @@ impl BlockCrates<'_> {
                         filename: w.filename.clone(),
                         tracks: w.tracks.clone(),
                     }),
-                keep_overtone: self.keep.iter().any(|keep| {
-                    keep.block_id.0 == block.block_id
-                        && keep.serato_dir.as_deref().is_none_or(|of| of == dir)
-                }),
+                keep: self
+                    .keep
+                    .iter()
+                    .find(|keep| {
+                        keep.block_id.0 == block.block_id
+                            && keep.serato_dir.as_deref().is_none_or(|of| of == dir)
+                    })
+                    .map_or(serato::KeepOvertone::No, |keep| match &keep.seen {
+                        Some(seen) => serato::KeepOvertone::Seen(seen.clone()),
+                        None => serato::KeepOvertone::Any,
+                    }),
                 ..block.clone()
             })
             .collect();
@@ -187,7 +203,47 @@ pub(crate) fn link_target(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// Plans a Serato sync without writing anything.
+/// A `_Serato_` folder as the sync history and the block crate records name
+/// it: absolute, without a trailing slash.
+fn serato_folder(dir: &Path) -> Result<PathBuf, CoreError> {
+    let dir = std::path::absolute(dir).map_err(|err| FsError::io(dir, err))?;
+    Ok(dir.components().collect())
+}
+
+/// Records the block crates that already hold exactly what would be written,
+/// since that is what Overtone and Serato agree on.
+fn record_matching(library: &Library, plans: &[serato::SeratoSyncPlan]) -> Result<(), CoreError> {
+    let stored = library.serato_block_crates()?;
+    let matching: Vec<SeratoBlockCrate> = plans
+        .iter()
+        .flat_map(|plan| {
+            records(plan).filter(|written| {
+                plan.files.iter().any(|file| {
+                    file.filename == written.filename && file.action == FileAction::Unchanged
+                }) && !stored.contains(written)
+            })
+        })
+        .collect();
+    if !matching.is_empty() {
+        library.record_serato_block_crates(&matching)?;
+    }
+    Ok(())
+}
+
+/// What the block crates of `plan` hold once it is applied.
+fn records(plan: &serato::SeratoSyncPlan) -> impl Iterator<Item = SeratoBlockCrate> {
+    let serato_dir = plan.serato_dir.display().to_string();
+    plan.written
+        .iter()
+        .map(move |(block_id, written)| SeratoBlockCrate {
+            block_id: BlockId(*block_id),
+            serato_dir: serato_dir.clone(),
+            filename: written.filename.clone(),
+            tracks: written.tracks.clone(),
+        })
+}
+
+/// Plans a Serato sync without writing to Serato.
 ///
 /// With `serato_dir`, everything is planned into that one `_Serato_`
 /// folder (tracks on other volumes are reported as skipped). Without it,
@@ -198,7 +254,8 @@ pub(crate) fn link_target(path: &Path) -> PathBuf {
 /// their vibes loses its Overtone crates.
 ///
 /// A block's crate that was reordered in Serato since Overtone wrote it is
-/// left as it is, and listed in [`serato::SeratoSyncPlan::reorders`].
+/// left as it is, and listed in [`serato::SeratoSyncPlan::reorders`]. Block
+/// crates that already match their block are recorded in `library`.
 pub fn plan_serato(
     library: &Library,
     serato_dir: Option<&Path>,
@@ -213,17 +270,20 @@ pub fn plan_serato_keeping(
     keep: &[SeratoKeptOrder],
 ) -> Result<Vec<serato::SeratoSyncPlan>, CoreError> {
     let home = overtone_fs::paths::home_dir().ok_or(CoreError::NoDataDir)?;
-    if let Some(dir) = serato_dir {
-        let (desired, crates) = desired_with_blocks(library)?;
-        let blocks = BlockCrates {
-            crates,
-            written: library.serato_block_crates()?,
-            keep,
-        };
-        let dir = std::path::absolute(dir).map_err(|err| FsError::io(dir, err))?;
-        return Ok(vec![blocks.plan(&dir, &home, &desired)?]);
-    }
-    plan_serato_volumes(library, &home, Path::new("/Volumes"), keep)
+    let plans = match serato_dir {
+        Some(dir) => {
+            let (desired, crates) = desired_with_blocks(library)?;
+            let blocks = BlockCrates {
+                crates,
+                written: library.serato_block_crates()?,
+                keep,
+            };
+            vec![blocks.plan(&serato_folder(dir)?, &home, &desired)?]
+        }
+        None => plan_serato_volumes(library, &home, Path::new("/Volumes"), keep)?,
+    };
+    record_matching(library, &plans)?;
+    Ok(plans)
 }
 
 /// [`plan_serato`] for every volume, with the folder drives are mounted in
@@ -385,16 +445,7 @@ fn apply_serato_folder(
         .as_ref()
         .and_then(|written| written.backup_dir().map(Path::to_path_buf));
     writer.succeed(run, written, report.backup_dir.as_deref(), &report)?;
-    let crates: Vec<SeratoBlockCrate> = plan
-        .written
-        .iter()
-        .map(|(block_id, crate_file)| SeratoBlockCrate {
-            block_id: BlockId(*block_id),
-            serato_dir: target.clone(),
-            filename: crate_file.filename.clone(),
-            tracks: crate_file.tracks.clone(),
-        })
-        .collect();
+    let crates: Vec<SeratoBlockCrate> = records(plan).collect();
     writer.library.record_serato_block_crates(&crates)?;
     Ok(report)
 }
@@ -403,8 +454,8 @@ fn apply_serato_folder(
 /// found it. `serato_dir` picks the folder when more than one has a new
 /// order. With `seen`, only if that is still the order.
 ///
-/// A track the crate doesn't list, such as one whose file is missing or on
-/// another drive, stays after the track it followed.
+/// A track the crate doesn't list, such as one on another drive, stays after
+/// the track it followed.
 pub fn take_serato_order(
     library: &Library,
     plans: &[serato::SeratoSyncPlan],
@@ -417,11 +468,11 @@ pub fn take_serato_order(
     let found: Vec<_> = plans
         .iter()
         .filter(|plan| serato_dir.is_none_or(|dir| plan.serato_dir == dir))
-        .flat_map(|plan| &plan.reorders)
-        .filter(|reorder| reorder.block_id == block.0)
+        .flat_map(|plan| plan.reorders.iter().map(move |reorder| (plan, reorder)))
+        .filter(|(_, reorder)| reorder.block_id == block.0)
         .collect();
-    let reorder = match found[..] {
-        [reorder] => reorder,
+    let (plan, reorder) = match found[..] {
+        [found] => found,
         [] => return refuse(format!("\"{name}\" has no new order in Serato")),
         _ => {
             return refuse(format!(
@@ -441,7 +492,15 @@ pub fn take_serato_order(
             let place = reorder.tracks.iter().position(|listed| *listed == path);
             entries.push((place, entry));
         }
-        Ok(library.set_block_tracks(block, &in_crate_order(entries))?)
+        let taken = library.set_block_tracks(block, &in_crate_order(entries))?;
+        // The block now has this order, so a later change back is Serato's.
+        library.record_serato_block_crates(&[SeratoBlockCrate {
+            block_id: block,
+            serato_dir: plan.serato_dir.display().to_string(),
+            filename: reorder.filename.clone(),
+            tracks: reorder.ptrks.clone(),
+        }])?;
+        Ok(taken)
     })
 }
 

@@ -22,8 +22,10 @@ import type { TraktorSyncReport } from "../bindings/TraktorSyncReport";
 
 export const syncCommands = {
   djAppsRunning: () => invoke<RunningApps>("dj_apps_running"),
-  /** `null` plans into each volume's own `_Serato_` folder. */
-  /** `keep` names the block crates to write Overtone's order over. */
+  /**
+   * `null` plans into each volume's own `_Serato_` folder. `keep` names the
+   * block crates to write Overtone's order over.
+   */
   planSeratoSync: (seratoDir: string | null, keep: SeratoKeptOrder[]) =>
     invoke<SeratoSyncPlan[]>("plan_serato_sync", { seratoDir, keep }),
   applySeratoSync: (seratoDir: string | null, keep: SeratoKeptOrder[]) =>

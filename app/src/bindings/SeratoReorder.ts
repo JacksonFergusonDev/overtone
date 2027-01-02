@@ -5,7 +5,7 @@
  */
 export type SeratoReorder = { block_id: number, 
 /**
- * The block's crate name.
+ * The block's name.
  */
 name: string, 
 /**
@@ -13,8 +13,8 @@ name: string,
  */
 filename: string, 
 /**
- * The crate's tracks in Serato's order, without any the block no longer
- * has.
+ * The crate's tracks that the block still has, including any whose file
+ * is missing, in Serato's order.
  */
 tracks: Array<string>, 
 /**

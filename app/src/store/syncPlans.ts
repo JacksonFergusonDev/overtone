@@ -2,7 +2,6 @@ import { useMemo } from "react";
 import { create, type StoreApi, type UseBoundStore } from "zustand";
 import { backend } from "../lib/backend";
 import type {
-  BlockId,
   CommentChange,
   MirrorReport,
   RekordboxExportPlan,
@@ -28,6 +27,8 @@ interface SyncTarget<Plan, Report> {
   plan: () => Promise<Plan>;
   /** Whether applying the plan would change nothing. */
   upToDate: (plan: Plan) => boolean;
+  /** Whether the plan asks you to choose something, so it has to stay up. */
+  hasChoices?: (plan: Plan) => boolean;
   confirm: (plan: Plan) => ConfirmRequest;
   write: () => Promise<Report>;
   /** The files or the history may have changed, even when writing failed. */
@@ -70,7 +71,8 @@ function syncPlan<Plan, Report>(
   useLibrary.subscribe((state, before) => {
     if (state.tracks === before.tracks && state.vibes === before.vibes) return;
     const { plan } = use.getState();
-    if (plan !== null && target.upToDate(plan)) use.setState({ plan: null });
+    if (plan !== null && target.upToDate(plan) && !target.hasChoices?.(plan))
+      use.setState({ plan: null });
   });
 
   const preview = async () => {
@@ -146,6 +148,7 @@ export const SERATO = syncPlan<SeratoSyncPlan[], SeratoSyncReport>({
         plan.neworder.added.length === 0 &&
         plan.neworder.removed.length === 0,
     ),
+  hasChoices: (plans) => plans.some((plan) => plan.reorders.length > 0),
   confirm: (plans) => ({
     title: "Write Serato crates?",
     body: `Overtone backs up each _Serato_ folder first, then writes ${plans.length} ${
@@ -179,18 +182,20 @@ function heldNote(plans: SeratoSyncPlan[]): string {
 /** Keeps Overtone's order for a reordered crate, or stops doing so. */
 export async function toggleKeptOrder(
   folder: string,
-  block_id: BlockId,
+  reorder: SeratoReorder,
 ): Promise<void> {
   if (SERATO.use.getState().busy !== null) return;
   const { kept } = useKeptOrders.getState();
+  const { block_id, tracks: seen } = reorder;
   const others = kept.filter(
     (keep) => keep.serato_dir !== folder || keep.block_id !== block_id,
   );
+  // A Keep of an older order no longer shows as chosen, so choosing again
+  // replaces it.
   useKeptOrders.setState({
-    kept:
-      others.length < kept.length
-        ? others
-        : [...kept, { serato_dir: folder, block_id }],
+    kept: reorder.keep_overtone
+      ? others
+      : [...others, { serato_dir: folder, block_id, seen }],
   });
   await SERATO.preview();
 }
