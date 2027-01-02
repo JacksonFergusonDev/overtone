@@ -44,6 +44,48 @@ pub struct DesiredCrate {
     pub ordered: bool,
 }
 
+/// A block's crate: what was last written to it, so that an order changed in
+/// Serato can be told apart from one changed in Overtone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockCrate {
+    /// As in the block's [`DesiredCrate`].
+    pub segments: Vec<String>,
+    pub block_id: i64,
+    /// `None` if this library has no record of writing it.
+    pub written: Option<WrittenCrate>,
+    /// Whether the block can take over Serato's order. Not when it repeats a
+    /// track, since a crate lists each one once.
+    pub can_take: bool,
+    /// Writes Overtone's order over Serato's.
+    pub keep_overtone: bool,
+}
+
+/// A crate file and the `ptrk` strings written to it, in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WrittenCrate {
+    pub filename: String,
+    pub tracks: Vec<String>,
+}
+
+/// A block's crate whose tracks were put in another order in Serato.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct SeratoReorder {
+    pub block_id: i64,
+    /// The block's crate name.
+    pub name: String,
+    /// The crate file that has the new order.
+    pub filename: String,
+    /// The crate's tracks in Serato's order, without any the block no longer
+    /// has.
+    pub tracks: Vec<PathBuf>,
+    /// Whether Overtone's track list changed too since the last sync.
+    pub block_changed: bool,
+    /// Whether this plan writes Overtone's order over it. If not, the crate
+    /// is left as it is.
+    pub keep_overtone: bool,
+}
+
 /// What a plan does to one crate file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export, rename = "SeratoFileAction")]
@@ -62,6 +104,9 @@ pub enum FileAction {
     Unchanged,
     /// A managed crate that no vibe asks for any more.
     Delete { tracks: usize },
+    /// A block's crate reordered in Serato, left as it is until the DJ says
+    /// which order to keep.
+    Held,
 }
 
 /// Planned change to one `Subcrates/*.crate` file.
@@ -124,6 +169,12 @@ pub struct SeratoSyncPlan {
     /// with children before parents.
     pub files: Vec<SeratoFilePlan>,
     pub neworder: NewOrderChange,
+    /// Blocks whose crate was reordered in Serato.
+    pub reorders: Vec<SeratoReorder>,
+    /// What each block's crate holds once the plan is applied.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub written: Vec<(i64, WrittenCrate)>,
     /// Tracks on other volumes, to sync into that volume's own `_Serato_`.
     pub skipped_tracks: Vec<SkippedTrack>,
     /// Smart crates found in `SmartCrates`. Overtone only reads them: no
@@ -139,7 +190,7 @@ impl SeratoSyncPlan {
             || self
                 .files
                 .iter()
-                .any(|file| file.action != FileAction::Unchanged)
+                .any(|file| !matches!(file.action, FileAction::Unchanged | FileAction::Held))
     }
 }
 
@@ -181,7 +232,36 @@ pub fn plan_sync(
     root_name: &str,
     desired: &[DesiredCrate],
 ) -> Result<SeratoSyncPlan, SeratoError> {
+    plan_sync_blocks(serato_dir, home, root_name, desired, &[])
+}
+
+/// The crate's segments below `root_name` and its name, unless no file name
+/// can hold them.
+fn full_name(root_name: &str, segments: &[String]) -> Option<(Vec<String>, String)> {
+    let full: Vec<String> = std::iter::once(Some(root_name.to_owned()))
+        .chain(segments.iter().map(|s| usable_segment(s)))
+        .collect::<Option<_>>()?;
+    let name = crate_name(&full).ok()?;
+    Some((full, name))
+}
+
+/// [`plan_sync`], leaving alone any block crate reordered in Serato.
+pub fn plan_sync_blocks(
+    serato_dir: &Path,
+    home: &Path,
+    root_name: &str,
+    desired: &[DesiredCrate],
+    blocks: &[BlockCrate],
+) -> Result<SeratoSyncPlan, SeratoError> {
     crate_filename(&[root_name])?;
+    let blocks: HashMap<String, &BlockCrate> = blocks
+        .iter()
+        .filter_map(|block| {
+            let (_, name) = full_name(root_name, &block.segments)?;
+            Some((name_key(&name), block))
+        })
+        .collect();
+    let mut library_paths: HashMap<String, &PathBuf> = HashMap::new();
     let mut skipped = Vec::new();
     // Crates left out because no file name can hold theirs.
     let mut unnamed = Vec::new();
@@ -194,11 +274,7 @@ pub fn plan_sync(
                 "a vibe needs at least one name segment".to_owned(),
             ));
         }
-        let usable: Option<Vec<String>> = std::iter::once(Some(root_name.to_owned()))
-            .chain(crate_spec.segments.iter().map(|s| usable_segment(s)))
-            .collect();
-        let named = usable.and_then(|full| crate_name(&full).ok().map(|name| (full, name)));
-        let Some((full, name)) = named else {
+        let Some((full, name)) = full_name(root_name, &crate_spec.segments) else {
             unnamed.push(crate_spec.segments.join(" / "));
             continue;
         };
@@ -207,6 +283,7 @@ pub fn plan_sync(
             let (dir, ptrk) = serato_dir_for(track, home);
             if dir == serato_dir || (is_startup_disk_dir(&dir, home) && !is_volume_dir(serato_dir))
             {
+                library_paths.insert(path_key(&ptrk), track);
                 ptrks.push(ptrk);
             } else {
                 skipped.push(SkippedTrack {
@@ -257,6 +334,10 @@ pub fn plan_sync(
     let smart_keys: HashSet<&str> = smart_crates.iter().map(|s| s.key.as_str()).collect();
     let mut shadowed: HashSet<String> = HashSet::new();
     let mut shadowed_names: Vec<String> = Vec::new();
+    let mut reorders = Vec::new();
+    let mut written = Vec::new();
+    // Old crates of renamed blocks that are held back from deletion.
+    let mut held_old = HashSet::new();
 
     for slot in &wanted {
         let name = crate_name(&slot.segments)?;
@@ -284,6 +365,68 @@ pub fn plan_sync(
             Some(entry) => Some(std::fs::read(dir.join(&entry.filename))?),
             None => None,
         };
+        if let (Some(block), Some(tracks)) = (blocks.get(&key), &slot.tracks) {
+            if let Some(last) = &block.written
+                && block.can_take
+            {
+                // The crate last written, which a rename leaves behind.
+                let old_key = parse_crate_filename(&last.filename)
+                    .map(|s| name_key(&s.join(crate::names::SUBCRATE_SEPARATOR)))
+                    .filter(|old| *old == key || !index.contains_key(old));
+                let seen = match old_key.as_ref().and_then(|old| existing.get(old)) {
+                    Some(entry) if entry.filename != filename => Some((
+                        entry.filename.clone(),
+                        std::fs::read(dir.join(&entry.filename))?,
+                    )),
+                    Some(_) => on_disk.clone().map(|bytes| (filename.clone(), bytes)),
+                    None => None,
+                };
+                if let Some((seen_name, bytes)) = seen
+                    && let Some(order) = serato_order(&seen_name, &bytes, &last.tracks, tracks)?
+                {
+                    let keys =
+                        |list: &[String]| list.iter().map(|p| path_key(p)).collect::<Vec<_>>();
+                    reorders.push(SeratoReorder {
+                        block_id: block.block_id,
+                        name: slot.segments.last().cloned().unwrap_or_default(),
+                        filename: seen_name.clone(),
+                        tracks: order
+                            .iter()
+                            .filter_map(|key| library_paths.get(key).map(|&p| p.clone()))
+                            .collect(),
+                        block_changed: keys(tracks) != keys(&last.tracks),
+                        keep_overtone: block.keep_overtone,
+                    });
+                    if !block.keep_overtone {
+                        if seen_name == filename {
+                            plan_names.push(
+                                filename
+                                    .strip_suffix(CRATE_EXTENSION)
+                                    .unwrap_or(&filename)
+                                    .to_owned(),
+                            );
+                        } else {
+                            held_old.extend(old_key);
+                        }
+                        files.push(SeratoFilePlan {
+                            filename: seen_name,
+                            action: FileAction::Held,
+                            track_count: order.len(),
+                            original: Some(bytes),
+                            new_bytes: None,
+                        });
+                        continue;
+                    }
+                }
+            }
+            written.push((
+                block.block_id,
+                WrittenCrate {
+                    filename: filename.clone(),
+                    tracks: tracks.clone(),
+                },
+            ));
+        }
         plan_names.push(
             filename
                 .strip_suffix(CRATE_EXTENSION)
@@ -306,6 +449,7 @@ pub fn plan_sync(
                 .first()
                 .is_some_and(|first| name_key(first) == root_key)
                 && !wanted_keys.contains(*key)
+                && !held_old.contains(*key)
         })
         .collect();
     deletes.sort_by(|a, b| {
@@ -362,10 +506,46 @@ pub fn plan_sync(
         root_crate: root_name.to_owned(),
         files,
         neworder,
+        reorders,
+        written,
         skipped_tracks: skipped,
         smart_crates,
         warnings,
     })
+}
+
+/// The `ptrk` keys of a crate in the order Serato left them, if it holds the
+/// tracks last written in another order and writing `tracks` would move them.
+fn serato_order(
+    filename: &str,
+    on_disk: &[u8],
+    last: &[String],
+    tracks: &[String],
+) -> Result<Option<Vec<String>>, SeratoError> {
+    let keys = |list: &[String]| list.iter().map(|p| path_key(p)).collect::<Vec<_>>();
+    let order = keys(&CrateFile::parse(on_disk)?.track_paths()?);
+    let last = keys(last);
+    let sorted = |mut list: Vec<String>| {
+        list.sort();
+        list
+    };
+    if order == last || sorted(order.clone()) != sorted(last) {
+        return Ok(None);
+    }
+    let planned = plan_file(
+        filename.to_owned(),
+        Some(tracks),
+        true,
+        Some(on_disk.to_vec()),
+    )?;
+    let moves = matches!(
+        planned.action,
+        FileAction::Update {
+            reordered: true,
+            ..
+        }
+    );
+    Ok(moves.then_some(order))
 }
 
 /// Crate files already in `Subcrates`, keyed by [`name_key`].

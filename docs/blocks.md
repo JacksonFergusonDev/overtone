@@ -63,10 +63,29 @@ Times come from your saved transitions, as in [the chart](#plan-the-energy). The
 
 Every sync to Serato, Rekordbox (as XML), and Traktor includes your blocks, in a **Blocks** folder inside **Overtone**, with the tracks in block order. Each planned set is one crate or playlist in a **Planned Sets** folder, with the tracks of its blocks one after the other. If you have a vibe named `Blocks` or `Planned Sets`, that folder is called **Set Blocks** or **My Planned Sets** instead.
 
-- **Order in Serato:** The crate of a new block or set opens in its own order. If you click another column header in Serato, click **#** to get it back. Change the order in Overtone: the next sync replaces a new order you made in Serato. The preview shows it first, and Overtone backs up the crate.
+- **Order in Serato:** The crate of a new block or set opens in its own order. If you click another column header in Serato, click **#** to get it back. You can also [reorder a block's crate in Serato](#reorder-a-block-in-serato) and take that order into the block.
 - **Repeated tracks:** A track that comes back later in a block or set is listed once, at its first place, because Serato keeps a track only once per crate.
 - **Missing files:** Tracks whose file is missing are left out.
 - **What stays in Overtone:** Saved transitions, notes, **Practiced**, and energy levels aren't exported. Neither are blocks and planned sets when you sync Rekordbox My Tags or export to a USB stick.
+
+### Reorder a block in Serato
+
+1. In Serato, drag the tracks in a block's crate into the order you want.
+2. In Overtone, open **Sync** and choose **Preview** under **Serato**. You can leave Serato open for this. The block is listed under **Reordered in Serato** with the new order.
+3. Choose **Use Serato's order** to put the block in that order, or **Keep Overtone's order** and then **Apply** to write the block's order over it. To apply, quit Serato first.
+
+Until you choose, **Apply** syncs everything else and leaves that crate as it is. If you also changed the block's tracks in Overtone since the last sync, the preview says so.
+
+**Use Serato's order** keeps your notes. A saved transition you chose stays chosen only if the same track still comes next. A track that the crate doesn't list, such as one whose file is missing or on another drive, stays after the track it followed. If a block has tracks on two drives, each drive has its own crate: taking one crate's order can change the order in the other, which the next preview shows.
+
+Overtone can't take the order over, and the next sync writes its own order, in these cases. The preview lists that as a new order before anything is written.
+
+- You also added or removed tracks in that crate in Serato. The sync puts the block's tracks back.
+- The block has the same track twice.
+- The crate is a planned set's, which spans several blocks. Reorder the blocks or their tracks in Overtone.
+- Overtone has no record of writing the crate, because an older version wrote it or you restored a Serato backup since, so it can't tell who changed the order. The record starts with the next sync you apply.
+
+Overtone doesn't read an order back from Rekordbox or Traktor.
 
 ## In the terminal
 
@@ -85,3 +104,12 @@ overtone-cli energy set 5 <track> <track>
 overtone-cli energy ls
 overtone-cli energy clear <track>
 ```
+
+`overtone-cli sync serato --dry-run` lists blocks reordered in Serato. Then take Serato's order into a block, or write Overtone's over it:
+
+```sh
+overtone-cli sync serato-use-order "Peak chain"
+overtone-cli sync serato --keep-overtone-order "Peak chain"
+```
+
+If the block's crate was reordered on two drives, add `--serato-dir` with the `_Serato_` folder whose order you want.

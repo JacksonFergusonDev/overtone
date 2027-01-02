@@ -35,6 +35,8 @@ export type { RunningApps } from "../bindings/RunningApps";
 export type { ScanProgress } from "../bindings/ScanProgress";
 export type { ScanReport } from "../bindings/ScanReport";
 export type { SeratoFileAction } from "../bindings/SeratoFileAction";
+export type { SeratoKeptOrder } from "../bindings/SeratoKeptOrder";
+export type { SeratoReorder } from "../bindings/SeratoReorder";
 export type { SeratoSyncPlan } from "../bindings/SeratoSyncPlan";
 export type { SeratoSyncReport } from "../bindings/SeratoSyncReport";
 export type { SpectrogramImage } from "../bindings/SpectrogramImage";

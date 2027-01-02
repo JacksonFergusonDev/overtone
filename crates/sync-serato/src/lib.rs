@@ -47,8 +47,9 @@ pub use names::{
 pub use neworder::NewOrder;
 pub use paths::{SERATO_DIR_NAME, absolute_path_for, path_key, same_path, serato_dir_for};
 pub use plan::{
-    DEFAULT_ROOT_CRATE, DesiredCrate, FileAction, NEWORDER_FILE, NewOrderChange, SeratoFilePlan,
-    SeratoSyncPlan, SkippedTrack, plan_sync,
+    BlockCrate, DEFAULT_ROOT_CRATE, DesiredCrate, FileAction, NEWORDER_FILE, NewOrderChange,
+    SeratoFilePlan, SeratoReorder, SeratoSyncPlan, SkippedTrack, WrittenCrate, plan_sync,
+    plan_sync_blocks,
 };
 pub use restore::{
     CrateBackup, CrateChange, RestoredCrate, SeratoRestore, SeratoRestorePlan, plan_restore,

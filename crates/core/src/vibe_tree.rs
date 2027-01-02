@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use overtone_library::Library;
-use overtone_model::{Block, SetPlan, Track, TrackId, Vibe, VibeId, VibePath};
+use overtone_model::{Block, BlockId, SetPlan, Track, TrackId, Vibe, VibeId, VibePath};
 
 use crate::CoreError;
 
@@ -36,6 +36,8 @@ pub struct VibeEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderedEntry {
     pub name: String,
+    /// The block this is, or `None` for a planned set.
+    pub block: Option<BlockId>,
     pub tracks: Vec<TrackId>,
 }
 
@@ -226,10 +228,11 @@ impl VibeTree {
             })
             .collect();
 
-        let entry = |name: &str, blocks: &[&Block]| {
+        let entry = |name: &str, block: Option<BlockId>, blocks: &[&Block]| {
             let mut seen = HashSet::new();
             OrderedEntry {
                 name: name.to_owned(),
+                block,
                 tracks: blocks
                     .iter()
                     .flat_map(|block| &block.tracks)
@@ -246,12 +249,12 @@ impl VibeTree {
                     .iter()
                     .filter_map(|id| blocks.iter().find(|block| block.id == *id))
                     .collect();
-                entry(&plan.name, &of_plan)
+                entry(&plan.name, None, &of_plan)
             })
             .collect();
         let blocks = blocks
             .iter()
-            .map(|block| entry(&block.name, &[block]))
+            .map(|block| entry(&block.name, Some(block.id), &[block]))
             .collect();
 
         Self {

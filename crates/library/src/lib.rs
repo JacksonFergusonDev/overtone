@@ -24,6 +24,7 @@ mod play_history;
 mod quality;
 mod recovery;
 mod roots;
+mod serato_block_crates;
 mod set_plans;
 mod settings;
 mod snapshots;
@@ -70,6 +71,7 @@ pub use play_history::{
 };
 pub use recovery::{OrganizationEvent, OrganizationKind, RecoveryChange, RecoveryResult};
 pub use roots::LibraryRoot;
+pub use serato_block_crates::SeratoBlockCrate;
 pub use snapshots::TagSnapshot;
 pub use steady_clock::{SteadyTime, on_todays_clock};
 pub use sync_runs::{SyncRun, SyncStatus};

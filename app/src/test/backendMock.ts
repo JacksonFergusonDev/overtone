@@ -183,6 +183,7 @@ function createBackend(): Mocked<Backend> {
     mapMusic: vi.fn(),
     planSeratoSync: vi.fn(async () => []),
     applySeratoSync: vi.fn(),
+    takeSeratoOrder: vi.fn(),
     planRekordboxExport: vi.fn(),
     exportRekordboxXml: vi.fn(),
     planRekordboxTags: vi.fn(),

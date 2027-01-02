@@ -149,6 +149,78 @@ fn serato_dry_run_writes_nothing_and_sync_writes_crates() {
 }
 
 #[test]
+fn an_order_changed_in_serato_is_reported_kept_or_taken() {
+    let dir = TempDir::new().expect("tempdir");
+    let music = dir.path().join("music");
+    std::fs::create_dir_all(&music).expect("music dir");
+    let (one, two) = (music.join("one.wav"), music.join("two.wav"));
+    let signal = overtone_testkit::Signal {
+        seconds: 0.2,
+        ..overtone_testkit::Signal::cd(20_000.0)
+    };
+    for path in [&one, &two] {
+        let fixture = overtone_testkit::Fixture::Wav { bits: 16 };
+        overtone_testkit::write_fixture(path, &signal, fixture).expect("fixture");
+    }
+    let paths = [one.to_str().expect("utf8"), two.to_str().expect("utf8")];
+    assert!(run_json(&dir, &["roots", "add", music.to_str().expect("utf8")]).0);
+    assert!(run_json(&dir, &["scan"]).0);
+    assert!(run_json(&dir, &["block", "create", "Peak", paths[0], paths[1]]).0);
+    let serato_dir = dir.path().join("_Serato_");
+    let serato = serato_dir.to_str().expect("utf8");
+    let sync = ["sync", "serato", "--serato-dir", serato];
+    let preview = || {
+        let (ok, plan) = run_json(&dir, &[&sync[..], &["--dry-run"]].concat());
+        assert!(ok, "{plan}");
+        plan[0]["reorders"].clone()
+    };
+    assert!(run_json(&dir, &sync).0);
+    assert_eq!(preview(), serde_json::json!([]));
+
+    // Serato saves the crate with the two tracks the other way round.
+    let file = serato_dir.join("Subcrates/Overtone%%Blocks%%Peak.crate");
+    let reorder_in_serato = || {
+        let bytes = std::fs::read(&file).expect("read");
+        let mut saved = overtone_sync_serato::CrateFile::parse(&bytes).expect("parse");
+        let mut order = saved.track_paths().expect("paths");
+        order.reverse();
+        saved.set_track_paths(&order);
+        std::fs::write(&file, saved.to_bytes().expect("bytes")).expect("write");
+    };
+    reorder_in_serato();
+
+    assert_eq!(preview()[0]["name"], "Peak");
+    let shown = cli(&dir).args(sync).arg("--dry-run").output().expect("run");
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(
+        text.contains("Reordered in Serato: Peak") && text.contains("serato-use-order \"Peak\""),
+        "{text}"
+    );
+    let (ok, report) = run_json(&dir, &sync);
+    assert!(ok, "{report}");
+    assert_eq!(
+        report["folders"][0]["report"]["held"],
+        serde_json::json!(["Overtone%%Blocks%%Peak.crate"])
+    );
+
+    let take = ["sync", "serato-use-order", "peak", "--serato-dir", serato];
+    let (ok, block) = run_json(&dir, &take);
+    assert!(ok, "{block}");
+    assert_eq!(preview(), serde_json::json!([]));
+    assert!(!run_json(&dir, &take).0, "nothing left to take");
+
+    reorder_in_serato();
+    let keep = [&sync[..], &["--keep-overtone-order", "Peak"]].concat();
+    let (ok, report) = run_json(&dir, &keep);
+    assert!(ok, "{report}");
+    assert_eq!(
+        report["folders"][0]["report"]["held"],
+        serde_json::json!([])
+    );
+    assert_eq!(preview(), serde_json::json!([]));
+}
+
+#[test]
 fn a_sync_is_listed_and_restored_from_its_backup() {
     let dir = TempDir::new().expect("tempdir");
     let nml = dir.path().join("collection.nml");

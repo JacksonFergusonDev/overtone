@@ -84,6 +84,7 @@ const COMMANDS: &[&str] = &[
     "track_sections",
     "dj_apps_running",
     "plan_serato_sync",
+    "take_serato_order",
     "apply_serato_sync",
     "plan_rekordbox_export",
     "export_rekordbox_xml",

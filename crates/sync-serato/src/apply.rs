@@ -33,6 +33,8 @@ pub struct ApplyReport {
     pub updated: Vec<String>,
     pub deleted: Vec<String>,
     pub unchanged: usize,
+    /// Block crates left as Serato has them until their order is chosen.
+    pub held: Vec<String>,
     pub neworder_written: bool,
 }
 
@@ -53,6 +55,10 @@ pub fn write_set(plan: &SeratoSyncPlan) -> Result<(Option<WriteSet>, ApplyReport
         match &file.action {
             FileAction::Unchanged => {
                 report.unchanged += 1;
+                role = FileRole::BackupOnly;
+            }
+            FileAction::Held => {
+                report.held.push(file.filename.clone());
                 role = FileRole::BackupOnly;
             }
             FileAction::Create { .. } | FileAction::Update { .. } => {

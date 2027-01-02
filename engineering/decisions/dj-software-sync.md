@@ -53,7 +53,7 @@ Tested on macOS with a throwaway library and generated tracks. Serato 3 and 4, e
 - **Custom order is `osrt` with `tvcn` = `#` and `brev` = 0.** The `otrk` order is then the order shown.
 - **The sort is read only when Serato first sees a crate.** Changing it in an existing crate doesn't change the view. Deleting the crate for one launch and writing it again with `#` does. So Overtone writes `#` only in new crates for blocks (`CrateFile::new_ordered`), and leaves the sort of existing crates alone.
 - **A repeated track is dropped** on import, and Serato rewrites the file without it. Overtone exports the first one only, so that the next plan doesn't see a difference.
-- **A new order made in Serato is written back** to the `.crate`. Overtone's order wins at the next sync, and the preview lists it as a new order.
+- **A new order made in Serato is written back** to the `.crate`. For a block's crate, Overtone records what it last wrote (`serato_block_crates`), and when the file holds the same tracks in another order, the sync leaves it alone until you [take that order or replace it](../../docs/blocks.md#reorder-a-block-in-serato). For other crates with an order, Overtone's wins at the next sync, and the preview lists it as a new order.
 - **`neworder.pref` sets the crate order** when crates are in custom sort. A crate without an entry goes first among its siblings.
 - **`Serato Markers2` cues written from outside show when the track is loaded.** A `Serato Markers_` tag overrides their position and color and hides added ones, so a cue writer has to remove or update it. Pads show about 10 characters of a cue's name. A changed Comment also shows on load.
 

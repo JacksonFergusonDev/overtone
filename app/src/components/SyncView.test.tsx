@@ -73,6 +73,92 @@ describe("Sync view", () => {
     expect(apply).toBeEnabled();
   });
 
+  it("offers both orders for a crate reordered in Serato", async () => {
+    const { user } = await openSync();
+    const reorder = {
+      block_id: 3,
+      name: "Peak",
+      filename: "Overtone%%Blocks%%Peak.crate",
+      tracks: ["/Music/second.flac", "/Music/first.flac"],
+      block_changed: true,
+      keep_overtone: false,
+    };
+    const held = (keep_overtone: boolean) => ({
+      ...SERATO_PLAN,
+      files: [
+        {
+          filename: reorder.filename,
+          action: keep_overtone
+            ? {
+                action: "update" as const,
+                added: 0,
+                removed: 0,
+                reordered: true,
+              }
+            : { action: "held" as const },
+          track_count: 2,
+        },
+      ],
+      neworder: { exists: true, added: [], removed: [] },
+      reorders: [{ ...reorder, keep_overtone }],
+    });
+    backend.planSeratoSync.mockImplementation(async (_dir, keep) => [
+      held(keep.length > 0),
+    ]);
+    const serato = card("Serato");
+    const button = (name: string) =>
+      within(serato).getByRole("button", { name });
+    await user.click(button("Preview"));
+
+    const box = await within(serato).findByRole("region", {
+      name: "Reordered in Serato: Peak",
+    });
+    expect(within(box).getByText(/changed in Overtone too/)).toBeVisible();
+    expect(
+      within(box)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["second.flac", "first.flac"]);
+    // Nothing else to write, and it isn't up to date either.
+    expect(button("Apply")).toBeDisabled();
+    expect(within(serato).queryByText(/already up to date/)).toBeNull();
+
+    await user.click(button("Keep Overtone's order"));
+    expect(backend.planSeratoSync).toHaveBeenLastCalledWith(null, [
+      { serato_dir: SERATO_PLAN.serato_dir, block_id: 3 },
+    ]);
+    await waitFor(() => expect(button("Apply")).toBeEnabled());
+    expect(button("Keep Overtone's order")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    backend.takeSeratoOrder.mockImplementation(async () => {
+      backend.planSeratoSync.mockResolvedValue([
+        { ...SERATO_PLAN, files: [], neworder: held(false).neworder },
+      ]);
+      return {
+        id: 3,
+        name: "Peak",
+        notes: "",
+        tracks: [],
+        created_at: 0,
+        updated_at: 0,
+      };
+    });
+    await user.click(button("Use Serato's order"));
+    expect(backend.takeSeratoOrder).toHaveBeenCalledWith(
+      null,
+      SERATO_PLAN.serato_dir,
+      3,
+      reorder.tracks,
+    );
+    expect(
+      await within(serato).findByText("Serato is already up to date."),
+    ).toBeVisible();
+    expect(within(serato).queryByRole("region")).toBeNull();
+  });
+
   it("asks before applying and shows the report", async () => {
     backend.applySeratoSync.mockResolvedValue({
       folders: [
@@ -85,6 +171,7 @@ describe("Sync view", () => {
             deleted: ["c"],
             unchanged: 0,
             neworder_written: true,
+            held: [],
           },
         },
       ],
@@ -101,7 +188,7 @@ describe("Sync view", () => {
       within(dialog).getByRole("button", { name: "Apply to Serato" }),
     );
     await waitFor(() =>
-      expect(backend.applySeratoSync).toHaveBeenCalledWith(null),
+      expect(backend.applySeratoSync).toHaveBeenCalledWith(null, []),
     );
     expect(
       await within(serato).findByText(/1 created, 1 updated, 1 deleted/),

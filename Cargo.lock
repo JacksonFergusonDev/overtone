@@ -4881,6 +4881,7 @@ dependencies = [
  "overtone-audio",
  "overtone-companion",
  "overtone-core",
+ "overtone-sync-serato",
  "overtone-testkit",
  "overtone-underlay",
  "overtone-visualizer",

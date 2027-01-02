@@ -1,6 +1,6 @@
 import { RefreshCw } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
-import { fileName } from "../lib/format";
+import { fileName, trackTitle } from "../lib/format";
 import { hasImportProblems } from "../lib/importCheck";
 import type {
   ImportCheck,
@@ -12,12 +12,15 @@ import type {
   SeratoSyncReport,
 } from "../lib/types";
 import { useJobs } from "../store/jobs";
+import { useLibrary } from "../store/library";
 import {
   COMMENT_TAGS,
   REKORDBOX_TAGS,
   REKORDBOX_XML,
   restoreCommentsWithConfirm,
   SERATO,
+  takeSeratoOrder,
+  toggleKeptOrder,
   TRAKTOR,
   useSyncPlan,
 } from "../store/syncPlans";
@@ -213,12 +216,90 @@ function actionText(action: SeratoFileAction): string {
       return `Delete (${action.tracks} tracks)`;
     case "unchanged":
       return "Unchanged";
+    case "held":
+      return "Left as Serato has it";
   }
 }
 
-function SeratoPlanView({ plan }: { plan: SeratoSyncPlan }) {
+/** Block crates put in another order in Serato, and which order to keep. */
+function SeratoReorders({
+  plan,
+  busy,
+}: {
+  plan: SeratoSyncPlan;
+  busy: boolean;
+}) {
+  const tracks = useLibrary((s) => s.tracks);
+  if (plan.reorders.length === 0) return null;
+  const byPath = new Map([...tracks.values()].map((t) => [t.path, t]));
+  return (
+    <>
+      {plan.reorders.map((reorder) => {
+        const headingId = `reorder-${plan.serato_dir}-${reorder.block_id}`;
+        return (
+          <section
+            key={reorder.block_id}
+            className="serato-reorder"
+            aria-labelledby={headingId}
+          >
+            <h4 id={headingId}>Reordered in Serato: {reorder.name}</h4>
+            <p className="dim">
+              {reorder.block_changed
+                ? "The block changed in Overtone too. This is the order in Serato:"
+                : "This is the order in Serato:"}
+            </p>
+            <ol>
+              {reorder.tracks.map((path) => {
+                const track = byPath.get(path);
+                return (
+                  <li key={path} className="truncate" title={path}>
+                    {track ? trackTitle(track) : fileName(path)}
+                  </li>
+                );
+              })}
+            </ol>
+            <div className="serato-reorder-actions">
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                onClick={() => void takeSeratoOrder(plan.serato_dir, reorder)}
+              >
+                Use Serato's order
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                aria-pressed={reorder.keep_overtone}
+                onClick={() =>
+                  void toggleKeptOrder(plan.serato_dir, reorder.block_id)
+                }
+              >
+                Keep Overtone's order
+              </button>
+              <span className="dim" role="status">
+                {reorder.keep_overtone
+                  ? "Apply replaces Serato's order."
+                  : "Until you choose, Apply leaves this crate as it is."}
+              </span>
+            </div>
+          </section>
+        );
+      })}
+    </>
+  );
+}
+
+function SeratoPlanView({
+  plan,
+  busy,
+}: {
+  plan: SeratoSyncPlan;
+  busy: boolean;
+}) {
   const changed = plan.files.filter(
-    (file) => file.action.action !== "unchanged",
+    ({ action }) => !["unchanged", "held"].includes(action.action),
   );
   return (
     <div className="plan">
@@ -229,6 +310,7 @@ function SeratoPlanView({ plan }: { plan: SeratoSyncPlan }) {
         Root crate <strong>{plan.root_crate}</strong> · {changed.length} of{" "}
         {plan.files.length} crate files change
       </p>
+      <SeratoReorders plan={plan} busy={busy} />
       <table className="data-table">
         <thead>
           <tr>
@@ -319,6 +401,7 @@ function SeratoReportView({ report }: { report: SeratoSyncReport }) {
           created, {r.updated.length} updated, {r.deleted.length} deleted,{" "}
           {r.unchanged} unchanged
           {r.neworder_written && ", crate order written"}
+          {r.held.length > 0 && `, ${r.held.length} left as Serato has it`}
           {r.backup_dir && (
             <>
               . Backup in <span className="mono">{r.backup_dir}</span>
@@ -363,11 +446,18 @@ function SeratoSection({ running }: { running: RunningApps | null }) {
       {plans?.length === 0 && (
         <p className="dim">No _Serato_ folders found for your library.</p>
       )}
-      {noChanges && plans && plans.length > 0 && (
-        <p className="dim">Serato is already up to date.</p>
-      )}
+      {noChanges &&
+        plans &&
+        plans.length > 0 &&
+        plans.every((plan) => plan.reorders.length === 0) && (
+          <p className="dim">Serato is already up to date.</p>
+        )}
       {plans?.map((plan) => (
-        <SeratoPlanView key={plan.serato_dir} plan={plan} />
+        <SeratoPlanView
+          key={plan.serato_dir}
+          plan={plan}
+          busy={busy !== null}
+        />
       ))}
       {report && <SeratoReportView report={report} />}
     </SyncTargetCard>

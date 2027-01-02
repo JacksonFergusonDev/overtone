@@ -1,0 +1,1 @@
+- If you reorder a block's crate in Serato, the sync preview now shows the new order and lets you choose **Use Serato's order** or **Keep Overtone's order**. Until you choose, syncing leaves that crate as it is. See [Reorder a block in Serato](../docs/blocks.md#reorder-a-block-in-serato).

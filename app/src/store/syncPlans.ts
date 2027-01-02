@@ -2,17 +2,21 @@ import { useMemo } from "react";
 import { create, type StoreApi, type UseBoundStore } from "zustand";
 import { backend } from "../lib/backend";
 import type {
+  BlockId,
   CommentChange,
   MirrorReport,
   RekordboxExportPlan,
   RekordboxExportReport,
   RekordboxTagPlan,
   RekordboxTagReport,
+  SeratoKeptOrder,
+  SeratoReorder,
   SeratoSyncPlan,
   SeratoSyncReport,
   TraktorSyncPlan,
   TraktorSyncReport,
 } from "../lib/types";
+import { edit, loadBlocks } from "./blocks";
 import { confirmAction, type ConfirmRequest } from "./confirm";
 import { reloadTracks, useLibrary } from "./library";
 import { notifySyncError } from "./syncRecovery";
@@ -125,13 +129,20 @@ export function useSyncPlan<Plan, Report>(target: SyncPlan<Plan, Report>) {
   );
 }
 
+/** Reordered block crates that the next apply writes Overtone's order over. */
+export const useKeptOrders = create<{ kept: SeratoKeptOrder[] }>(() => ({
+  kept: [],
+}));
+
 /** Vibes as crates in each `_Serato_` folder. */
 export const SERATO = syncPlan<SeratoSyncPlan[], SeratoSyncReport>({
-  plan: () => backend.planSeratoSync(null),
+  plan: () => backend.planSeratoSync(null, useKeptOrders.getState().kept),
   upToDate: (plans) =>
     plans.every(
       (plan) =>
-        plan.files.every((file) => file.action.action === "unchanged") &&
+        plan.files.every(({ action }) =>
+          ["unchanged", "held"].includes(action.action),
+        ) &&
         plan.neworder.added.length === 0 &&
         plan.neworder.removed.length === 0,
     ),
@@ -139,11 +150,15 @@ export const SERATO = syncPlan<SeratoSyncPlan[], SeratoSyncReport>({
     title: "Write Serato crates?",
     body: `Overtone backs up each _Serato_ folder first, then writes ${plans.length} ${
       plans.length === 1 ? "folder" : "folders"
-    } as previewed. Keep Serato closed until it finishes.`,
+    } as previewed. Keep Serato closed until it finishes.${heldNote(plans)}`,
     confirmLabel: "Apply to Serato",
   }),
   write: async () => {
-    const report = await backend.applySeratoSync(null);
+    const report = await backend.applySeratoSync(
+      null,
+      useKeptOrders.getState().kept,
+    );
+    useKeptOrders.setState({ kept: [] });
     notify("Serato crates written.");
     return report;
   },
@@ -151,6 +166,60 @@ export const SERATO = syncPlan<SeratoSyncPlan[], SeratoSyncReport>({
   writeError: "Serato sync failed",
   onTried: refreshSyncStatus,
 });
+
+function heldNote(plans: SeratoSyncPlan[]): string {
+  const held = plans.flatMap((plan) =>
+    plan.reorders.filter((reorder) => !reorder.keep_overtone),
+  );
+  if (held.length === 0) return "";
+  const names = held.map((reorder) => `“${reorder.name}”`).join(", ");
+  return `\n\nReordered in Serato and left as ${held.length === 1 ? "it is" : "they are"}: ${names}.`;
+}
+
+/** Keeps Overtone's order for a reordered crate, or stops doing so. */
+export async function toggleKeptOrder(
+  folder: string,
+  block_id: BlockId,
+): Promise<void> {
+  if (SERATO.use.getState().busy !== null) return;
+  const { kept } = useKeptOrders.getState();
+  const others = kept.filter(
+    (keep) => keep.serato_dir !== folder || keep.block_id !== block_id,
+  );
+  useKeptOrders.setState({
+    kept:
+      others.length < kept.length
+        ? others
+        : [...kept, { serato_dir: folder, block_id }],
+  });
+  await SERATO.preview();
+}
+
+/** Puts a block in the order its crate has in Serato, then previews again. */
+export async function takeSeratoOrder(
+  folder: string,
+  reorder: SeratoReorder,
+): Promise<void> {
+  const { use } = SERATO;
+  if (use.getState().busy !== null) return;
+  use.setState({ busy: "check" });
+  try {
+    await edit(() =>
+      backend.takeSeratoOrder(null, folder, reorder.block_id, reorder.tracks),
+    );
+    // A Keep chosen earlier must not carry over to a later change.
+    useKeptOrders.setState(({ kept }) => ({
+      kept: kept.filter((keep) => keep.block_id !== reorder.block_id),
+    }));
+    notify(`“${reorder.name}” now has Serato's order.`);
+    await loadBlocks();
+  } catch (error) {
+    notifySyncError("Couldn't use Serato's order", error);
+  } finally {
+    use.setState({ busy: null });
+  }
+  await SERATO.preview();
+}
 
 /** Vibes as playlists in a `rekordbox.xml`. */
 export const REKORDBOX_XML = syncPlan<
@@ -254,4 +323,5 @@ export function resetSyncPlans(): void {
   ]) {
     target.reset();
   }
+  useKeptOrders.setState({ kept: [] });
 }

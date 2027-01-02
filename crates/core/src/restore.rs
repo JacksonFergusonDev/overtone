@@ -434,6 +434,10 @@ pub fn apply_restore_with(
         Ok(written) => written,
         Err(err) => return Err(writer.fail(run, err)),
     };
+    // The crates are no longer what the last sync wrote.
+    if source.kind == WriteKind::Serato {
+        library.forget_serato_block_crates(&target)?;
+    }
     let saved = written.backup_dir().map(Path::to_path_buf);
     report.backup_path = saved.as_ref().map(|path| path.display().to_string());
     writer.succeed(run, Some(written), saved.as_deref(), &report)?;

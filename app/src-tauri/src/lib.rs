@@ -123,6 +123,7 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         energy::track_sections,
         sync::dj_apps_running,
         sync::plan_serato_sync,
+        sync::take_serato_order,
         sync::apply_serato_sync,
         sync::plan_rekordbox_export,
         sync::export_rekordbox_xml,

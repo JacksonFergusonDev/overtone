@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-take-serato-order"
+description = "Enables the take_serato_order command without any pre-configured scope."
+commands.allow = ["take_serato_order"]
+
+[[permission]]
+identifier = "deny-take-serato-order"
+description = "Denies the take_serato_order command without any pre-configured scope."
+commands.deny = ["take_serato_order"]
