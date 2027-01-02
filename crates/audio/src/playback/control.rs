@@ -130,6 +130,7 @@ pub(super) fn audio_control_loop(
                     }
                     replies.extend(request.reply);
                 }
+                shared.deck_changed();
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
@@ -142,6 +143,7 @@ pub(super) fn audio_control_loop(
             shared.set_error(Some("The audio output device was disconnected".into()));
             let frame = shared.played_frames.load(Ordering::Relaxed);
             restart_at(frame, shared, &mut transport);
+            shared.deck_changed();
         }
         if shared.stream_stale.swap(false, Ordering::AcqRel) && active_stream.is_some() {
             active_stream = None;
@@ -429,6 +431,11 @@ fn load_double_deck(
     transport: &mut Transport,
 ) {
     transport.clear_deck();
+    // Hidden from the deck view until its position is there too, or it would
+    // draw the new pair at the old time.
+    if let Ok(mut guard) = shared.double_deck.lock() {
+        *guard = None;
+    }
     shared.playing.store(false, Ordering::Relaxed);
     shared.ended.store(false, Ordering::Relaxed);
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -440,9 +447,7 @@ fn load_double_deck(
     if let Ok(mut guard) = shared.double_controls.lock() {
         *guard = session.initial_controls.sanitized();
     }
-    if let Ok(mut guard) = shared.double_deck.lock() {
-        *guard = Some(Arc::new(DeckTimeline::of(&session)));
-    }
+    let timeline = Arc::new(DeckTimeline::of(&session));
     shared.double_active.store(true, Ordering::Release);
 
     let mut stream_err = None;
@@ -475,6 +480,9 @@ fn load_double_deck(
         .played_frames
         .store(mixer.cursor_output_frames(), Ordering::Relaxed);
     shared.flush_gen.fetch_add(1, Ordering::AcqRel);
+    if let Ok(mut guard) = shared.double_deck.lock() {
+        *guard = Some(timeline);
+    }
     transport.deck = ActiveDeck::Double(Box::new(DoubleDeck {
         mixer,
         scratch: Vec::new(),

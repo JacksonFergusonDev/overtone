@@ -183,6 +183,9 @@ pub struct DoubleMixer {
     prev_source_a: DoubleLiveControls,
     /// Frames left of the [`Self::xfade_total`] crossfade after Deck A's position jumped.
     xfade_a_remaining: usize,
+    /// What the latest frame was mixed with, for tests to compare against.
+    #[cfg(test)]
+    last_target: Option<TransitionFrameTarget>,
 }
 
 impl DoubleMixer {
@@ -229,6 +232,8 @@ impl DoubleMixer {
             source_a: controls,
             prev_source_a: controls,
             xfade_a_remaining: 0,
+            #[cfg(test)]
+            last_target: None,
         };
         mixer.reset_dsp_at_cursor();
         mixer
@@ -390,6 +395,12 @@ impl DoubleMixer {
         )
     }
 
+    /// The gains and positions the latest frame was mixed with.
+    #[cfg(test)]
+    pub(super) fn last_target(&self) -> Option<TransitionFrameTarget> {
+        self.last_target
+    }
+
     /// Renders up to `max_frames` stereo frames, appending interleaved `(L, R)` samples to `out`.
     /// Returns the number of stereo frames written.
     pub fn render_frames(&mut self, max_frames: usize, out: &mut Vec<f32>) -> usize {
@@ -490,6 +501,10 @@ impl DoubleMixer {
             };
 
             duck_vocals(&mut target, cfg, va, vb);
+            #[cfg(test)]
+            {
+                self.last_target = Some(target);
+            }
 
             // Per-deck chain: raw * trim_gain -> ThreeBandIsolator -> StereoTptSvf.
             let (iso_al, iso_ar) = self.iso_a.process_frame(

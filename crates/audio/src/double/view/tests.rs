@@ -5,7 +5,7 @@ use overtone_model::{
 };
 
 use super::*;
-use crate::double::mixer::DoubleDeckAudio;
+use crate::double::mixer::{DoubleDeckAudio, DoubleMixer};
 use crate::double::transition_window_bars;
 
 const OFF: f32 = -150.0;
@@ -178,6 +178,55 @@ fn vocal_ducking_moves_the_other_decks_mid_knob() {
     let ducked = DeckTimeline::of(&vocals).pose(controls, bar(-1.0), DeckMotion::Full);
     assert!(ducked.b.value(C::Mid) < -10.0, "{}", ducked.b.value(C::Mid));
     assert!(near(ducked.a.value(C::Mid), 0.0));
+}
+
+#[test]
+fn ducking_follows_the_vocals_where_the_mixer_reads_them() {
+    // Each deck sings in every other half second, on different beats, so a
+    // read a few milliseconds or a bar off gives another answer.
+    let steps = |every: usize, on: usize| {
+        (0..2_000)
+            .map(|i| f32::from(u8::from(i % every < on)))
+            .collect::<Vec<_>>()
+    };
+    let mut session = session(steps(13, 5));
+    session.deck_b.vocal_curve = Arc::new(steps(7, 3));
+    // Samples for both, and anchors that aren't the drop.
+    session.deck_a.anchor_frame = 20 * 96_000 + 1_234;
+    session.deck_b.anchor_frame = 11 * 96_000 + 4_321;
+    session.deck_a.samples = Arc::new(vec![0.0; 2 * 48 * 96_000]);
+    session.deck_b.samples = Arc::clone(&session.deck_a.samples);
+    let timeline = DeckTimeline::of(&session);
+
+    let mut ducks = [0, 0];
+    for preset in [P::DoubleDrop, P::LoopRoll, P::Backspin] {
+        let mut controls = controls(preset);
+        controls.transition.vocal_ducking = true;
+        controls.bar_offset_b = -2;
+        controls.nudge_ms = 37.0;
+        let mut mixer = DoubleMixer::new(session.clone(), 48_000);
+        mixer.set_controls(controls);
+        for step in 0..400 {
+            let seconds = bar(-4.0) + f64::from(step) * 0.0215;
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let frame = (seconds * 48_000.0).round() as u64;
+            mixer.seek_output_frame(frame);
+            mixer.render_frames(1, &mut Vec::new());
+            let mixed = mixer.last_target().expect("a frame was mixed");
+            #[allow(clippy::cast_precision_loss)]
+            let drawn = timeline.pose(controls, frame as f64 / 48_000.0, DeckMotion::Full);
+            for (side, pose, gains) in [(0, drawn.a, mixed.deck_a), (1, drawn.b, mixed.deck_b)] {
+                let mid = eq_angle_from_gain(gains.mid);
+                assert!(
+                    near(pose.value(C::Mid), mid),
+                    "{preset:?} side {side} at {seconds}: {} != {mid}",
+                    pose.value(C::Mid)
+                );
+                ducks[side] += u32::from(mid < -10.0 && mid > -100.0);
+            }
+        }
+    }
+    assert!(ducks[0] > 20 && ducks[1] > 20, "{ducks:?}");
 }
 
 #[test]
