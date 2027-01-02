@@ -5,6 +5,7 @@ import {
   CAPTIONS,
   captionsAt,
   captionText,
+  currentStop,
   idleText,
   loopRange,
   MIN_SEC,
@@ -86,12 +87,33 @@ describe("choosing captions over time", () => {
     });
     // The list of moves still has these.
     expect(left.sort()).toEqual([
-      "breakdown_blend: crossfade b",
       "echo_out_wash: fader_down a",
-      "echo_out_wash: high_pass_rising a",
+      "echo_out_wash: reverb_wash a",
       "eq_blend: mid_high_cut a",
       "eq_blend: mid_high_restore b",
     ]);
+  });
+
+  it("never moves a caption to the other side", () => {
+    for (const [preset, moves] of cases) {
+      const focuses = [[], ...stopsOf(moves).map((stop) => stop.moves)];
+      for (const focus of focuses) {
+        const lanes = new Map<number, number>();
+        for (const span of scheduleCaptions(moves, timing, focus)) {
+          expect(lanes.get(span.index) ?? span.lane, preset).toBe(span.lane);
+          lanes.set(span.index, span.lane);
+        }
+      }
+    }
+  });
+
+  it("captions a breakdown's crossfade and bass swap, not its reverb", () => {
+    const moves = presets.breakdown_blend;
+    const spans = scheduleCaptions(moves, timing);
+    const at = (bar: number) =>
+      captionsAt(spans, secAt(bar, timing)).map((s) => moves[s.index].kind);
+    expect(at(-14)).toContain("crossfade");
+    expect(at(-10).sort()).toEqual(["bass_swap", "crossfade"]);
   });
 
   it("shows a cut of 30 ms a bar ahead and for long enough to read", () => {
@@ -136,13 +158,13 @@ describe("choosing captions over time", () => {
   it("says when the next move is, only while nothing moves", () => {
     const moves = [move({ start_bar: -4, end_bar: -2 })];
     const at = (bar: number) =>
-      idleText(moves, timing, secAt(bar, timing), null);
+      idleText(moves, timing, secAt(bar, timing), null, false);
     expect(at(-9)).toBe("No controls are moving. Next move in 5 bars.");
     expect(at(-4.5)).toBe("No controls are moving. Next move in 1 bar.");
     expect(at(-3)).toBeNull();
     expect(at(0)).toBe("No more moves in this transition.");
-    expect(idleText([], timing, 0, null)).toMatch(/moves no controls/);
-    expect(idleText([], timing, 0, "b")).toMatch(/Deck B alone/);
+    expect(idleText([], timing, 0, null, false)).toMatch(/moves no controls/);
+    expect(idleText([], timing, 0, "b", false)).toMatch(/Deck B alone/);
   });
 });
 
@@ -157,7 +179,7 @@ describe("the words", () => {
         }
       }
       for (const example of examples) {
-        const { what, why } = captionText(example);
+        const { what, why } = captionText(example, all);
         // Two rows each at the narrowest caption.
         expect(what.length, what).toBeLessThanOrEqual(46);
         expect(why.length, why).toBeLessThanOrEqual(96);
@@ -170,6 +192,7 @@ describe("the words", () => {
     const swap = (start_bar: number, end_bar: number, instant = true) =>
       captionText(
         move({ kind: "bass_swap", deck: "b", start_bar, end_bar, instant }),
+        [],
       ).why;
     expect(swap(0, 0)).toMatch(/on the drop/);
     expect(swap(-2, -2)).toMatch(/before the drop/);
@@ -195,16 +218,16 @@ describe("stepping between moves", () => {
   });
 
   it("goes forward and back, and stops at both ends", () => {
-    const step = (sec: number, direction: 1 | -1) =>
-      stepFrom(stops, timing, sec, null, direction);
-    expect(step(0, -1)).toBeNull();
-    expect(step(0, 1)).toBe(0);
-    expect(step(target(0), 1)).toBe(1);
-    expect(step(target(0), -1)).toBeNull();
-    expect(step(target(2), 1)).toBeNull();
-    expect(step(target(2), -1)).toBe(1);
+    const step = (sec: number, direction: 1 | -1, stepped: number | null) =>
+      stepFrom(stops, timing, sec, stepped, direction);
+    expect(step(0, -1, null)).toBeNull();
+    expect(step(0, 1, null)).toBe(0);
+    expect(step(target(0), 1, 0)).toBe(1);
+    expect(step(target(0), -1, 0)).toBeNull();
+    expect(step(target(2), 1, 2)).toBeNull();
+    expect(step(target(2), -1, 2)).toBe(1);
     // Well into a move, Previous goes back to its start first.
-    expect(step(target(2) + timing.barSec, -1)).toBe(2);
+    expect(step(target(2) + timing.barSec, -1, 2)).toBe(2);
   });
 
   it("can step past moves that share the timeline's start", () => {
@@ -228,12 +251,84 @@ describe("stepping between moves", () => {
 
   it("reaches a move once while playing, never by seeking", () => {
     const drop = timing.dropSec;
-    const reach = (before: number, now: number, held: number | null = null) =>
-      stopReached(stops, timing, before, now, held);
+    const reach = (
+      before: number,
+      now: number,
+      elapsed = 0.02,
+      held: number | null = null,
+    ) => stopReached(stops, timing, before, now, elapsed, held, null);
     expect(reach(drop - 0.02, drop + 0.001)).toBe(1);
     expect(reach(drop + 0.001, drop + 0.02)).toBeNull();
-    expect(reach(drop - 10, drop + 10)).toBeNull();
+    // A hidden window polls about once a second, which is not a seek.
+    expect(reach(drop - 0.5, drop + 0.5, 1)).toBe(1);
+    expect(reach(drop - 10, drop + 10, 1)).toBeNull();
+    expect(reach(drop - 0.5, drop + 0.5, 0.02)).toBeNull();
     expect(reach(drop + 0.02, drop - 0.02)).toBeNull();
-    expect(reach(drop - 0.02, drop + 0.001, 1)).toBeNull();
+    expect(reach(drop - 0.02, drop + 0.001, 0.02, 1)).toBeNull();
+  });
+
+  it("keeps the move you stepped to while you hear it arrive", () => {
+    // The roll is the whole lead of the cut that follows it.
+    const rolled = stopsOf(presets.loop_roll);
+    expect(rolled).toHaveLength(2);
+    const roll = secAt(-1, timing);
+    const drop = timing.dropSec;
+    const lead = (roll + drop) / 2;
+    expect(currentStop(rolled, timing, lead, 1)).toBe(1);
+    expect(currentStop(rolled, timing, lead, null)).toBe(0);
+    expect(currentStop(rolled, timing, drop + 0.1, 0)).toBe(1);
+    expect(stepFrom(rolled, timing, roll, 1, -1)).toBe(0);
+    expect(stepFrom(rolled, timing, roll, 1, 1)).toBeNull();
+    expect(currentStop(rolled, timing, drop + 1, null, 0)).toBe(0);
+    const reach = (stepped: number | null) =>
+      stopReached(
+        rolled,
+        timing,
+        roll - 0.01,
+        roll + 0.01,
+        0.02,
+        null,
+        stepped,
+      );
+    expect(reach(null)).toBe(0);
+    expect(reach(1)).toBeNull();
+    expect(
+      stopReached(rolled, timing, drop - 0.01, drop + 0.01, 0.02, null, 1),
+    ).toBe(1);
+  });
+});
+
+describe("what the words claim", () => {
+  const why = (m: DeckMove, all: DeckMove[] = [m]) => captionText(m, all).why;
+  const send = (kind: "echo_throw" | "reverb_wash") =>
+    move({
+      kind,
+      start_bar: -2,
+      end_bar: 0,
+      targets: [{ deck: "a", control: "echo" }],
+    });
+
+  it("speaks of a closing fader only when it closes", () => {
+    const cut = move({ kind: "cut", deck: "b" });
+    for (const kind of ["echo_throw", "reverb_wash"] as const) {
+      expect(why(send(kind), [send(kind), cut])).toMatch(/fader closes/);
+      expect(why(send(kind))).not.toMatch(/fader/);
+    }
+  });
+
+  it("names both decks for a send on both", () => {
+    const joint = presets.breakdown_blend.find(
+      (m) => m.kind === "reverb_wash",
+    )!;
+    const text = captionText(joint, presets.breakdown_blend);
+    expect(text.what).toBe("Both decks: reverb up");
+    expect(text.why).toMatch(/both tracks/);
+  });
+
+  it("allows for Vocal Duck before saying nothing moves", () => {
+    const moves = [move({ start_bar: 4, end_bar: 4 })];
+    expect(idleText(moves, timing, 0, null, true)).toMatch(/Vocal Duck/);
+    expect(idleText(moves, timing, 0, null, true)).not.toMatch(/No controls/);
+    expect(idleText([], timing, 0, null, true)).toMatch(/Vocal Duck/);
   });
 });

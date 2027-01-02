@@ -41,7 +41,14 @@ export function mockDeckLayout(
     controls: controls.map((item) => ({
       id: item.id,
       rect: place(item.rect),
-      label: item.label && place(item.label),
+      // Labels are taller under a caption strip, all but the deck's letter.
+      label:
+        item.label &&
+        place(
+          strip > 0 && item.id.control !== "platter"
+            ? { ...item.label, height: 22 }
+            : item.label,
+        ),
     })),
     margins:
       strip > 0

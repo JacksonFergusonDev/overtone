@@ -145,7 +145,7 @@ export const EXPLANATIONS = {
   crossfader: {
     title: "Why the crossfader doesn't move",
     intro: [
-      "Overtone mixes with the channel faders, one for each deck, so the crossfader stays centered. On your own mixer, leave it in the middle, or set it to Thru, and use the channel faders as shown.",
+      "Overtone mixes with the channel faders, one for each deck, so the crossfader stays centered. On your own mixer, leave it in the middle, or set each channel's crossfader assign switch to Thru if it has one.",
     ],
   },
   serato: {

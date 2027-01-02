@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DeckControlId } from "../../bindings/DeckControlId";
+import type { DoubleLiveControls } from "../../bindings/DoubleLiveControls";
 import type { DeckLayout } from "../../bindings/DeckLayout";
 import type { DeckStageColors } from "../../bindings/DeckStageColors";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
@@ -11,6 +12,7 @@ import {
   doubleTiming,
   setDeckFailure,
   setDeckMoves,
+  setDeckMovesError,
   useQuickDouble,
 } from "../../store/quickDouble";
 import { useTheme } from "../../store/theme";
@@ -115,45 +117,38 @@ function DeckLabels({ layout }: { layout: DeckLayout }) {
 
 /** Asks Rust for the moves whenever the pair or its controls change. */
 function useDeckMoves() {
-  const barSec = useQuickDouble((s) => s.plan?.bar_duration_sec);
-  const preRoll = useQuickDouble((s) => s.plan?.pre_roll_bars);
-  const postDrop = useQuickDouble((s) => s.plan?.post_drop_bars);
-  const transition = useQuickDouble((s) => s.transition);
-  const bassOwner = useQuickDouble((s) => s.bassOwner);
-  const solo = useQuickDouble((s) => s.solo);
+  // The plan is new for each pair loaded. The controls are compared by value:
+  // every position poll brings an equal copy.
+  const plan = useQuickDouble((s) => s.plan);
+  const controls = useQuickDouble((s) =>
+    JSON.stringify({
+      transition: s.transition,
+      bass_owner: s.bassOwner,
+      solo: s.solo,
+      // Neither moves a control.
+      nudge_ms: 0,
+      bar_offset_b: 0,
+    } satisfies DoubleLiveControls),
+  );
   useEffect(() => {
-    if (
-      barSec === undefined ||
-      preRoll === undefined ||
-      postDrop === undefined
-    ) {
-      return;
-    }
+    if (!plan) return;
     let stale = false;
     void backend
       .deckMoves(
-        {
-          transition,
-          bass_owner: bassOwner,
-          solo,
-          // Neither moves a control.
-          nudge_ms: 0,
-          bar_offset_b: 0,
-        },
-        barSec,
-        preRoll,
-        postDrop,
+        JSON.parse(controls) as DoubleLiveControls,
+        plan.pre_roll_bars,
+        plan.post_drop_bars,
       )
       .then((moves) => {
         if (!stale) setDeckMoves(moves);
       })
-      .catch(() => {
-        if (!stale) setDeckMoves([]);
+      .catch((err: unknown) => {
+        if (!stale) setDeckMovesError(errorMessage(err));
       });
     return () => {
       stale = true;
     };
-  }, [barSec, preRoll, postDrop, transition, bassOwner, solo]);
+  }, [plan, controls]);
 }
 
 /** Says why the crossfader never moves, at its right end. */

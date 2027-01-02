@@ -47,6 +47,27 @@ function swapTiming(move: DeckMove): string {
   return "So they trade places across the drop.";
 }
 
+/** Whether `deck`'s channel fader shuts while `move` is on. */
+function fadesOut(move: DeckMove, all: readonly DeckMove[]): boolean {
+  return all.some(
+    (x) =>
+      x.start_bar <= move.end_bar + 0.1 &&
+      x.end_bar >= move.start_bar &&
+      (x.kind === "cut" || x.kind === "crossfade"
+        ? x.deck !== move.deck
+        : (x.kind === "fader_cut" || x.kind === "fader_down") &&
+          x.deck === move.deck &&
+          x.to <= 0.1),
+  );
+}
+
+/** A send on both decks at once. */
+const onBoth = (move: DeckMove) =>
+  new Set(move.targets.map((t) => t.deck)).size > 1;
+
+const REVERB =
+  "Reverb adds the tail of a big room, which blurs and softens the sound.";
+
 const LOW = "Low is the bass knob.";
 const MID = "Mid holds most voices and leads.";
 const HIGH = "High is hi-hats and cymbals.";
@@ -60,7 +81,10 @@ const FADER = "The channel fader is that deck's volume.";
  * it does to the sound. Deck B is the incoming track. They describe the
  * controls, never the music.
  */
-export const CAPTIONS: Record<DeckMoveKind, (move: DeckMove) => CaptionText> = {
+export const CAPTIONS: Record<
+  DeckMoveKind,
+  (move: DeckMove, all: readonly DeckMove[]) => CaptionText
+> = {
   fader_up: (m) => ({
     what: `${name(m.deck)}: volume fader ${m.instant ? "up at once" : "rising"}`,
     why:
@@ -91,11 +115,11 @@ export const CAPTIONS: Record<DeckMoveKind, (move: DeckMove) => CaptionText> = {
     what: `Cut from ${name(other(m.deck))} to ${name(m.deck)}`,
     why: onDrop(m)
       ? "Faders swap in an instant on the drop, where the new section hits."
-      : "The faders swap in an instant, so the two tracks do not blend.",
+      : "The faders swap in an instant instead of fading across.",
   }),
   low_off: (m) => ({
     what: `${name(m.deck)}: Low turned ${m.to <= -140 ? "off" : "down"}`,
-    why: `${LOW} This track leaves the low notes to the other one.`,
+    why: `${LOW} Turning it down takes out the bass and kick, so the mix stays clear.`,
   }),
   low_on: (m) => ({
     what: `${name(m.deck)}: Low turned up`,
@@ -137,7 +161,10 @@ export const CAPTIONS: Record<DeckMoveKind, (move: DeckMove) => CaptionText> = {
   }),
   low_pass_opening: (m) => ({
     what: `${name(m.deck)}: low-pass filter opening`,
-    why: `${LOW_PASS} Turning to noon brings highs back.`,
+    why:
+      m.deck === "b"
+        ? "It starts muffled and out of the way, then comes into focus as the highs return."
+        : `${LOW_PASS} Turning to noon brings highs back.`,
   }),
   low_pass_closing: (m) => ({
     what: `${name(m.deck)}: low-pass filter closing`,
@@ -154,30 +181,43 @@ export const CAPTIONS: Record<DeckMoveKind, (move: DeckMove) => CaptionText> = {
     what: `${name(m.deck)}: high-pass filter releasing`,
     why: "High-pass cuts lows. Turning back to noon lets the bass return.",
   }),
-  echo_throw: (m) => ({
-    what: `${name(m.deck)}: echo on`,
-    why: "Echo repeats the sound in time with the beat, and the repeats trail off.",
+  echo_throw: (m, all) => ({
+    what: `${onBoth(m) ? "Both decks" : name(m.deck)}: echo on`,
+    why: onBoth(m)
+      ? "Echo repeats both tracks in time with the beat, and the repeats trail off."
+      : fadesOut(m, all)
+        ? "Repeats carry on after the fader closes, so the track trails off instead of just stopping."
+        : "Echo repeats the sound in time with the beat, and the repeats trail off.",
   }),
-  reverb_wash: (m) => ({
-    what: `${name(m.deck)}: reverb up`,
-    why: "Reverb adds the tail of a big room, which blurs and softens the sound.",
+  reverb_wash: (m, all) => ({
+    what: `${onBoth(m) ? "Both decks" : name(m.deck)}: reverb up`,
+    why: onBoth(m)
+      ? "A big-room tail on both tracks blurs the join between them."
+      : m.deck === "b"
+        ? "A big-room tail blurs the edges, so this track blends in softly."
+        : fadesOut(m, all)
+          ? "A big-room tail blurs the join and hangs on after the fader closes."
+          : REVERB,
   }),
   backspin: (m) => ({
     what: `${name(m.deck)}: backspin`,
-    why: "The record is spun backwards by hand, then friction slows it to a stop.",
+    why: "The record is spun backwards by hand. It signals the ending and hides the change.",
   }),
   brake: (m) => ({
     what: `${name(m.deck)}: brake`,
-    why: "The platter slows to a stop, so pitch and tempo fall together.",
+    why: "The platter slows to a stop, dropping pitch and tempo: a clear ending before the change.",
   }),
   loop_roll: (m) => ({
     what: `${name(m.deck)}: loop roll, ${beats(m.from)} to ${beats(m.to)} beat`,
-    why: "A short slice repeats, halving in length. Faster repeats build up.",
+    why: "A short slice repeats, halving in length. The speeding-up builds tension into the change.",
   }),
 };
 
-export const captionText = (move: DeckMove): CaptionText =>
-  CAPTIONS[move.kind](move);
+/** `all` is the whole list, for what the rest of the deck does meanwhile. */
+export const captionText = (
+  move: DeckMove,
+  all: readonly DeckMove[],
+): CaptionText => CAPTIONS[move.kind](move, all);
 
 /** Which of two moves teaches more, when only two captions fit. */
 const IMPORTANCE: Record<DeckMoveKind, number> = {
@@ -187,7 +227,8 @@ const IMPORTANCE: Record<DeckMoveKind, number> = {
   brake: 5,
   loop_roll: 5,
   echo_throw: 4,
-  reverb_wash: 4,
+  // Under the crossfade it goes with.
+  reverb_wash: 2.5,
   low_off: 4,
   low_on: 4,
   fader_cut: 4,
@@ -268,7 +309,8 @@ export function scheduleCaptions(
 
   const spans: CaptionSpan[] = [];
   const seats: (CaptionSpan | null)[] = [null, null];
-  const left = new Set<number>();
+  /** The place each move last had, which it comes back to. */
+  const had = new Map<number, 0 | 1>();
   const rank = (w: Window, at: number) =>
     focus.includes(w.index)
       ? 0
@@ -282,7 +324,6 @@ export function scheduleCaptions(
     if (span === null) return;
     span.to = at;
     seats[lane] = null;
-    left.add(span.index);
   };
 
   let at = ahead[0] ?? 0;
@@ -305,21 +346,26 @@ export function scheduleCaptions(
     const wanted = ranked.slice(0, MOST_CAPTIONS);
     for (const w of wanted) {
       if (seats.some((seat) => seat?.index === w.index)) continue;
-      const least = left.has(w.index) ? COMEBACK_SEC : MIN_SEC;
+      const least = had.has(w.index) ? COMEBACK_SEC : MIN_SEC;
       if (w.hide - at < least - 1e-6) continue;
-      const preferred = moves[w.index].deck === "a" ? 0 : 1;
+      // One that has been up before only comes back to the same side.
+      const before = had.get(w.index);
+      const preferred = before ?? (moves[w.index].deck === "a" ? 0 : 1);
       let lane: 0 | 1 | null =
         seats[preferred] === null
           ? preferred
-          : seats[1 - preferred] === null
+          : before === undefined && seats[1 - preferred] === null
             ? ((1 - preferred) as 0 | 1)
             : null;
       if (lane === null) {
         // Take the place of the least wanted one that has had its time.
         const victim = [...ranked].reverse().find((v) => {
           if (wanted.includes(v)) return false;
-          const seat = seats.find((s) => s?.index === v.index);
-          return seat != null && at - seat.from >= MIN_SEC - 1e-6;
+          const seat = seats.findIndex((s) => s?.index === v.index);
+          if (seat < 0 || (before !== undefined && seat !== before)) {
+            return false;
+          }
+          return at - seats[seat]!.from >= MIN_SEC - 1e-6;
         });
         if (victim === undefined) continue;
         lane = seats[0]?.index === victim.index ? 0 : 1;
@@ -327,6 +373,7 @@ export function scheduleCaptions(
       }
       const span: CaptionSpan = { index: w.index, lane, from: at, to: w.hide };
       seats[lane] = span;
+      had.set(w.index, lane);
       spans.push(span);
     }
     // The next moment anything can change.
@@ -364,21 +411,36 @@ export function idleText(
   timing: Timing,
   sec: number,
   solo: DeckSide | null,
+  /** Vocal Duck moves Mid knobs that aren't in the list. */
+  ducking: boolean,
 ): string | null {
   if (solo !== null) {
     return `Solo: you hear ${name(solo)} alone, so no controls move.`;
   }
-  if (moves.length === 0) return "This transition moves no controls.";
+  if (moves.length === 0) {
+    return ducking
+      ? "The transition itself moves no controls. Vocal Duck may dip a Mid."
+      : "This transition moves no controls.";
+  }
   const moving = moves.some(
     (m) => sec >= secAt(m.start_bar, timing) && sec < secAt(m.end_bar, timing),
   );
   if (moving) return null;
   const next = moves.find((m) => secAt(m.start_bar, timing) > sec);
-  if (next === undefined) return "No more moves in this transition.";
-  const bars = Math.ceil(
-    (secAt(next.start_bar, timing) - sec) / timing.barSec - 1e-6,
+  if (next === undefined) {
+    return ducking
+      ? "No more moves, though Vocal Duck may still dip a Mid."
+      : "No more moves in this transition.";
+  }
+  const bars = plural(
+    Math.max(
+      1,
+      Math.ceil((secAt(next.start_bar, timing) - sec) / timing.barSec - 1e-6),
+    ),
   );
-  return `No controls are moving. Next move in ${plural(Math.max(1, bars))}.`;
+  return ducking
+    ? `Next move in ${bars}. Until then only Vocal Duck may move a Mid.`
+    : `No controls are moving. Next move in ${bars}.`;
 }
 
 /** The moves that start together, which stepping treats as one. */
@@ -414,26 +476,31 @@ export function stopsOf(moves: readonly DeckMove[]): Stop[] {
 export const stopTargetSec = (stop: Stop, t: Timing) =>
   Math.max(0, secAt(stop.startBar - LEAD_BARS, t));
 
-/** The stop you are at: the last one stepped-to points already passed. */
+/**
+ * The stop you are at, or -1 before the first. A loop's stop, then the one you
+ * stepped to until the next one starts, then the last to have started.
+ */
 export function currentStop(
   stops: readonly Stop[],
   t: Timing,
   sec: number,
   stepped: number | null,
+  loop: number | null = null,
 ): number {
+  if (loop !== null && loop < stops.length) return loop;
+  if (stepped !== null && stepped < stops.length) {
+    const after = stops[stepped + 1];
+    if (
+      sec >= stopTargetSec(stops[stepped], t) - 0.05 &&
+      (after === undefined || sec < secAt(after.startBar, t) - 0.05)
+    ) {
+      return stepped;
+    }
+  }
   let at = -1;
   stops.forEach((stop, i) => {
-    if (stopTargetSec(stop, t) <= sec + 0.05) at = i;
+    if (secAt(stop.startBar, t) <= sec + 0.05) at = i;
   });
-  // Two stops can share a target at the very start of the timeline.
-  if (
-    stepped !== null &&
-    at >= 0 &&
-    stepped < stops.length &&
-    stopTargetSec(stops[stepped], t) === stopTargetSec(stops[at], t)
-  ) {
-    return stepped;
-  }
   return at;
 }
 
@@ -447,8 +514,9 @@ export function stepFrom(
   sec: number,
   stepped: number | null,
   direction: 1 | -1,
+  loop: number | null = null,
 ): number | null {
-  const at = currentStop(stops, t, sec, stepped);
+  const at = currentStop(stops, t, sec, stepped, loop);
   if (direction > 0) return at + 1 < stops.length ? at + 1 : null;
   if (at < 0) return null;
   const into = sec - stopTargetSec(stops[at], t);
@@ -471,22 +539,35 @@ export function loopRange(
   };
 }
 
+/** How much further than the time that passed still counts as playing. */
+const SLACK_SEC = 0.3;
+
 /**
- * The stop that playing from `before` to `now` has just reached, for Pause at
- * each move. `held` is the one it last paused at, which doesn't pause again.
+ * The stop that playing from `before` to `now`, over `elapsed` seconds, has
+ * just reached, for Pause at each move. `held` is the one it last paused at,
+ * which doesn't pause again. Moves in the lead of the one you stepped to are
+ * part of hearing it arrive.
  */
 export function stopReached(
   stops: readonly Stop[],
   t: Timing,
   before: number,
   now: number,
+  elapsed: number,
   held: number | null,
+  stepped: number | null,
 ): number | null {
-  // Only continuous playing reaches a move; a seek jumps over.
-  if (now <= before || now - before > 0.5) return null;
-  const found = stops.findIndex((stop) => {
+  // Only continuous playing reaches a move; a seek jumps further than time has.
+  if (now <= before || now - before > elapsed + SLACK_SEC) return null;
+  const ahead =
+    stepped !== null &&
+    stepped < stops.length &&
+    now < secAt(stops[stepped].startBar, t)
+      ? stepped
+      : 0;
+  const found = stops.findIndex((stop, i) => {
     const start = secAt(stop.startBar, t);
-    return before < start && now >= start;
+    return i >= ahead && before < start && now >= start;
   });
   return found < 0 || found === held ? null : found;
 }

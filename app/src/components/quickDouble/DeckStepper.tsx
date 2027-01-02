@@ -14,12 +14,12 @@ import {
   doublePlaybackClock,
   doubleTiming,
   goToStop,
+  pauseDoubleAt,
   seekWithin,
   setMovesOpen,
   stepMove,
   toggleCaptions,
   toggleCaptionsWhy,
-  toggleDoublePlay,
   toggleHoldAtMoves,
   toggleLoopMove,
   useQuickDouble,
@@ -39,12 +39,16 @@ function useMoveWatch() {
   useEffect(() => {
     if (!playing || !wanted) return;
     let before = doublePlaybackClock().position;
+    let then = performance.now();
     const timer = setInterval(() => {
       const s = useQuickDouble.getState();
       if (!s.plan || !s.playing) return;
       const timing = doubleTiming(s.plan);
       const stops = stopsOf(s.deckMoves);
       const now = doublePlaybackClock().position;
+      // A hidden window's timers can be a second apart.
+      const elapsed = (performance.now() - then) / 1000;
+      then = performance.now();
       const last = held.current === null ? undefined : stops[held.current];
       if (last) {
         const at = secAt(last.startBar, timing);
@@ -53,14 +57,20 @@ function useMoveWatch() {
       // Never pause music you're hearing from another view.
       const holding = s.holdAtMoves && useUi.getState().view === "double";
       const reached = holding
-        ? stopReached(stops, timing, before, now, held.current)
+        ? stopReached(
+            stops,
+            timing,
+            before,
+            now,
+            elapsed,
+            held.current,
+            s.steppedStop,
+          )
         : null;
       before = now;
       if (reached !== null) {
         held.current = reached;
-        toggleDoublePlay();
-        useQuickDouble.setState({ steppedStop: reached });
-        seekWithin(secAt(stops[reached].startBar, timing));
+        void pauseDoubleAt(secAt(stops[reached].startBar, timing));
         return;
       }
       const loop = s.loopStop === null ? undefined : stops[s.loopStop];
@@ -86,6 +96,9 @@ const ordinalBars = (bar: number) => {
 /** Every move as text, in order: what the captions say, at your own pace. */
 function MoveList() {
   const moves = useQuickDouble((s) => s.deckMoves);
+  const solo = useQuickDouble((s) => s.solo);
+  const loaded = useQuickDouble((s) => s.deckMovesLoaded);
+  const failed = useQuickDouble((s) => s.deckMovesError);
   const ducking = useQuickDouble((s) => s.transition.vocal_ducking);
   const stops = useMemo(() => stopsOf(moves), [moves]);
   return (
@@ -94,14 +107,11 @@ function MoveList() {
       className="qd-moves"
       role="region"
       aria-label="Moves in this transition"
-      onKeyDown={(event) => {
-        if (event.key === "Escape") setMovesOpen(false);
-      }}
     >
       <ol>
         {stops.flatMap((stop, at) =>
           stop.moves.map((i) => {
-            const text = captionText(moves[i]);
+            const text = captionText(moves[i], moves);
             return (
               <li key={moveKey(moves[i])}>
                 <button type="button" onClick={() => goToStop(at)}>
@@ -117,9 +127,17 @@ function MoveList() {
         )}
       </ol>
       {moves.length === 0 && (
-        <p className="dim">This transition moves no controls.</p>
+        <p className="dim">
+          {failed !== null
+            ? `Couldn't list the moves: ${failed}`
+            : solo !== null
+              ? `Solo: you hear Deck ${solo.toUpperCase()} alone, so no controls move. Turn Solo off to list the transition's moves.`
+              : loaded
+                ? "This transition moves no controls."
+                : "Listing the moves\u2026"}
+        </p>
       )}
-      {ducking && (
+      {ducking && solo === null && (
         <p className="dim">
           Vocal Duck also dips a Mid knob while only one track sings. That
           depends on the audio, so it isn't listed.
@@ -140,15 +158,19 @@ export function DeckStepper() {
   const captions = useQuickDouble((s) => s.captionsOn);
   const why = useQuickDouble((s) => s.captionsWhy);
   const open = useQuickDouble((s) => s.movesOpen);
+  const loop = useQuickDouble((s) => s.loopStop);
+  const solo = useQuickDouble((s) => s.solo);
+  const failed = useQuickDouble((s) => s.deckMovesError);
+  const list = useRef<HTMLButtonElement>(null);
   const stops = useMemo(() => stopsOf(moves), [moves]);
   const timing = useMemo(() => plan && doubleTiming(plan), [plan]);
 
   const view = (sec: number) => {
     if (!timing) return { at: -1, previous: null, next: null };
     return {
-      at: currentStop(stops, timing, sec, stepped),
-      previous: stepFrom(stops, timing, sec, stepped, -1),
-      next: stepFrom(stops, timing, sec, stepped, 1),
+      at: currentStop(stops, timing, sec, stepped, loop),
+      previous: stepFrom(stops, timing, sec, stepped, -1, loop),
+      next: stepFrom(stops, timing, sec, stepped, 1, loop),
     };
   };
   const sec = useClockView((at) => JSON.stringify(view(at)));
@@ -156,7 +178,17 @@ export function DeckStepper() {
   const count = stops.length;
 
   return (
-    <div className="qd-stepper" role="toolbar" aria-label="Moves">
+    <div
+      className="qd-stepper"
+      role="toolbar"
+      aria-label="Moves"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !open) return;
+        event.stopPropagation();
+        setMovesOpen(false);
+        list.current?.focus();
+      }}
+    >
       <button
         type="button"
         className="chip qd-step"
@@ -168,9 +200,17 @@ export function DeckStepper() {
         <ChevronLeft size={14} aria-hidden="true" />
       </button>
       <span className="qd-step-count num">
-        {at >= 0
-          ? `Move ${at + 1} of ${count}`
-          : `${count} ${count === 1 ? "move" : "moves"}`}
+        {failed !== null ? (
+          <span role="alert" title={failed}>
+            Moves failed
+          </span>
+        ) : solo !== null ? (
+          "Solo"
+        ) : at >= 0 ? (
+          `Move ${at + 1} of ${count}`
+        ) : (
+          `${count} ${count === 1 ? "move" : "moves"}`
+        )}
       </span>
       <button
         type="button"
@@ -222,6 +262,7 @@ export function DeckStepper() {
           Why
         </button>
         <button
+          ref={list}
           type="button"
           className="chip"
           aria-expanded={open}

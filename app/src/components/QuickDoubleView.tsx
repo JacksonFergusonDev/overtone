@@ -56,7 +56,7 @@ import { StrobeLoader } from "./StrobeLoader";
  * the transport takes more rows in a narrower window. Measured in the browser.
  */
 const SHORT_FOR_DECK =
-  "(max-height: 823px), (max-width: 1100px) and (max-height: 946px)";
+  "(max-height: 794px), (max-width: 1159px) and (max-height: 854px), (max-width: 1100px) and (max-height: 946px)";
 
 function QuickDoubleClock({
   dropTimelineSec,

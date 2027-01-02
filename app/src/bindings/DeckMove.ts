@@ -10,6 +10,8 @@ export type DeckMove = { kind: DeckMoveKind,
 /**
  * The deck the move is on. For a joint move ([`DeckMoveKind::Crossfade`],
  * [`DeckMoveKind::Cut`], [`DeckMoveKind::BassSwap`]), the deck that gains.
+ * Sends that open on both decks at once are one move, given as Deck A's
+ * with both in `targets`.
  */
 deck: DeckSide, 
 /**

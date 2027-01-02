@@ -18,13 +18,11 @@ export const doubleCommands = {
    */
   deckMoves: (
     controls: DoubleLiveControls,
-    barSec: number,
     preRollBars: number,
     postDropBars: number,
   ) =>
     invoke<DeckMove[]>("deck_moves", {
       controls,
-      barSec,
       preRollBars,
       postDropBars,
     }),

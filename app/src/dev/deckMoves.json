@@ -11,7 +11,7 @@
         }
       ],
       "start_bar": -0.5,
-      "end_bar": 0.03125,
+      "end_bar": 0.0,
       "from": 1.0,
       "to": -3.971,
       "instant": false
@@ -31,7 +31,7 @@
         }
       ],
       "start_bar": 0.0,
-      "end_bar": 0.03125,
+      "end_bar": 0.0,
       "from": 0.0,
       "to": 1.0,
       "instant": true
@@ -49,7 +49,7 @@
         }
       ],
       "start_bar": -1.0,
-      "end_bar": 0.03125,
+      "end_bar": 0.0,
       "from": 1.0,
       "to": 0.0,
       "instant": false
@@ -69,7 +69,7 @@
         }
       ],
       "start_bar": 0.0,
-      "end_bar": 0.03125,
+      "end_bar": 0.0,
       "from": 0.0,
       "to": 1.0,
       "instant": true
@@ -83,6 +83,10 @@
       "targets": [
         {
           "deck": "a",
+          "control": "reverb"
+        },
+        {
+          "deck": "b",
           "control": "reverb"
         }
       ],
@@ -110,22 +114,6 @@
       "end_bar": 0.0,
       "from": 0.0,
       "to": 1.0,
-      "instant": false
-    },
-    {
-      "kind": "reverb_wash",
-      "deck": "b",
-      "nth": 0,
-      "targets": [
-        {
-          "deck": "b",
-          "control": "reverb"
-        }
-      ],
-      "start_bar": -16.0,
-      "end_bar": 0.0,
-      "from": -150.0,
-      "to": -123.0,
       "instant": false
     },
     {
@@ -263,7 +251,7 @@
         }
       ],
       "start_bar": 0.0,
-      "end_bar": 0.03125,
+      "end_bar": 0.0,
       "from": 0.55,
       "to": 1.0,
       "instant": true
@@ -283,7 +271,7 @@
         }
       ],
       "start_bar": 0.0,
-      "end_bar": 0.03125,
+      "end_bar": 0.0,
       "from": -150.0,
       "to": 0.0,
       "instant": true
@@ -321,7 +309,7 @@
         }
       ],
       "start_bar": 0.0,
-      "end_bar": 0.03125,
+      "end_bar": 0.0,
       "from": 0.0,
       "to": 1.0,
       "instant": true
@@ -407,7 +395,7 @@
         }
       ],
       "start_bar": 0.0,
-      "end_bar": 0.03125,
+      "end_bar": 0.0,
       "from": 0.0,
       "to": 1.0,
       "instant": true
@@ -445,7 +433,7 @@
         }
       ],
       "start_bar": 0.0,
-      "end_bar": 0.03125,
+      "end_bar": 0.0,
       "from": 0.0,
       "to": -30.0,
       "instant": true
@@ -465,7 +453,7 @@
         }
       ],
       "start_bar": 0.0,
-      "end_bar": 0.03125,
+      "end_bar": 0.0,
       "from": -150.0,
       "to": 0.0,
       "instant": true
@@ -485,7 +473,7 @@
         }
       ],
       "start_bar": 0.0,
-      "end_bar": 0.03125,
+      "end_bar": 0.0,
       "from": -30.0,
       "to": 0.0,
       "instant": true
@@ -663,7 +651,7 @@
         }
       ],
       "start_bar": -1.0,
-      "end_bar": 0.03125,
+      "end_bar": 0.0,
       "from": 1.0,
       "to": 0.125,
       "instant": false
@@ -683,7 +671,7 @@
         }
       ],
       "start_bar": 0.0,
-      "end_bar": 0.03125,
+      "end_bar": 0.0,
       "from": 0.0,
       "to": 1.0,
       "instant": true
@@ -749,7 +737,7 @@
         }
       ],
       "start_bar": 0.0,
-      "end_bar": 0.03125,
+      "end_bar": 0.0,
       "from": 0.0,
       "to": 1.0,
       "instant": true

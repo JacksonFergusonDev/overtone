@@ -4,6 +4,10 @@
 //! the list without anything here knowing about presets.
 //!
 //! Vocal ducking depends on the tracks' audio, so its Mid dips are not moves.
+//!
+//! A move is in bars, so the list takes no tempo. The only things the
+//! evaluator times in seconds are the ramps that keep a cut from clicking, and
+//! those are not moves.
 
 use overtone_model::{
     DeckControl, DeckControlId, DeckMove, DeckMoveKind, DeckSide, DoubleLiveControls,
@@ -12,18 +16,21 @@ use overtone_model::{
 use super::transition::evaluate_moves;
 use super::view::readings;
 
-/// About 11 ms at 174 BPM, so a 30 ms cut is still seen.
+/// Fine enough for the shortest window offered, a beat.
 const STEPS_PER_BAR: usize = 128;
 /// The longest timeline either side of Drop 0.
 const MOST_BARS: u32 = 64;
 /// A channel fader this far down can't be heard, so its deck's knobs don't
 /// count while it stays there.
 const SILENT: f32 = 0.02;
-/// Faster than a hand could be followed: the full travel in an eighth of a
-/// second.
-const FAST_PER_SEC: f32 = 8.0;
-/// The longest move that counts as done at once.
-const INSTANT_SEC: f32 = 0.1;
+/// The bar the evaluator is asked about, so long that a 30 ms ramp falls
+/// between two samples: a cut is one step, whatever the tempo.
+const SAMPLE_BAR_SEC: f32 = 300.0;
+/// A fader going further than this in one step is cutting, not fading. The
+/// steepest fade, over half a beat, moves an eighth in a step.
+const CUT_PER_STEP: f32 = 0.2;
+/// The most steps a move done at once takes.
+const INSTANT_STEPS: usize = 2;
 /// The smallest change worth naming, as a share of a control's travel.
 const LEAST_FADER: f32 = 0.04;
 const LEAST_KNOB: f32 = 0.05;
@@ -78,7 +85,6 @@ impl Deck {
 struct Samples {
     decks: [Vec<Deck>; 2],
     first_bar: f32,
-    step_sec: f32,
 }
 
 impl Samples {
@@ -104,11 +110,7 @@ impl Samples {
                 });
             }
         }
-        Self {
-            decks,
-            first_bar,
-            step_sec: bar_sec / STEPS_PER_BAR as f32,
-        }
+        Self { decks, first_bar }
     }
 
     fn last(&self) -> usize {
@@ -123,9 +125,8 @@ impl Samples {
         (bar * 32.0).round() / 32.0
     }
 
-    #[allow(clippy::cast_precision_loss)]
-    fn instant(&self, first: usize, last: usize) -> bool {
-        (last - first) as f32 * self.step_sec <= INSTANT_SEC
+    fn instant(first: usize, last: usize) -> bool {
+        last - first <= INSTANT_STEPS
     }
 
     fn audible(&self, side: DeckSide, i: usize) -> bool {
@@ -179,8 +180,10 @@ impl Run {
     }
 }
 
-/// Where a fader or a knob other than a send goes, as runs in one direction at
-/// one speed.
+/// Where a fader or a knob other than a send goes, as runs in one direction.
+/// A fader's cut is a run of its own, apart from a fade before it. A knob's is
+/// not split by speed: how fast its angle turns says more about the curve from
+/// gain to angle than about the hand.
 #[allow(clippy::float_cmp)]
 fn runs(samples: &Samples, side: DeckSide, control: DeckControl) -> Vec<Run> {
     let deck = &samples.decks[side as usize];
@@ -200,7 +203,7 @@ fn runs(samples: &Samples, side: DeckSide, control: DeckControl) -> Vec<Run> {
         if control != DeckControl::Fader && !deck[i].open() && !deck[i + 1].open() {
             continue;
         }
-        let fast = change.abs() / samples.step_sec > FAST_PER_SEC;
+        let fast = control == DeckControl::Fader && change.abs() > CUT_PER_STEP;
         match runs.last_mut() {
             Some(run) if run.fast == fast && run.up() == (change > 0.0) && i <= run.last + 2 => {
                 run.last = i + 1;
@@ -219,9 +222,9 @@ fn runs(samples: &Samples, side: DeckSide, control: DeckControl) -> Vec<Run> {
     }
     // A change over in an instant is a snap however small it is.
     for run in &mut runs {
-        run.fast |= samples.instant(run.first, run.last);
+        run.fast |= Samples::instant(run.first, run.last);
     }
-    // The first and last step of a cut can be too small to read as fast.
+    // A window not on the sampling grid can leave a sliver of a cut beside it.
     let mut joined: Vec<Run> = Vec::new();
     for run in runs {
         match joined.last_mut() {
@@ -272,7 +275,7 @@ fn named(
         end_bar: samples.bar(last) + 0.0,
         from: tidy(run.from),
         to: tidy(run.to),
-        instant: samples.instant(first, last),
+        instant: Samples::instant(first, last),
     }
 }
 
@@ -564,23 +567,41 @@ fn turntable_moves(samples: &Samples, side: DeckSide, moves: &mut Vec<DeckMove>)
     }
 }
 
+/// Both decks' sends opening and shutting together are one move, on both.
+fn join_sends(moves: &mut Vec<DeckMove>) {
+    for kind in [DeckMoveKind::EchoThrow, DeckMoveKind::ReverbWash] {
+        let mut at = 0;
+        while at < moves.len() {
+            let found = (moves[at].kind == kind && moves[at].deck == DeckSide::A)
+                .then(|| {
+                    moves.iter().position(|b| {
+                        b.kind == kind
+                            && b.deck == DeckSide::B
+                            && (b.start_bar - moves[at].start_bar).abs() < 0.04
+                            && (b.end_bar - moves[at].end_bar).abs() < 0.04
+                    })
+                })
+                .flatten();
+            if let Some(b) = found {
+                let joined = moves.remove(b);
+                at -= usize::from(b < at);
+                moves[at].targets.extend(joined.targets);
+            }
+            at += 1;
+        }
+    }
+}
+
 /// Every move `controls` make on a timeline with `pre_roll_bars` before Drop 0
 /// and `post_drop_bars` after it, in the order they start. A solo makes none.
 pub fn deck_moves(
     controls: DoubleLiveControls,
-    bar_sec: f32,
     pre_roll_bars: u32,
     post_drop_bars: u32,
 ) -> Vec<DeckMove> {
-    // A bar from 960 BPM down to 24 BPM.
-    let bar_sec = if bar_sec.is_finite() {
-        bar_sec.clamp(0.25, 10.0)
-    } else {
-        1.875
-    };
     let samples = Samples::take(
         controls.sanitized(),
-        bar_sec,
+        SAMPLE_BAR_SEC,
         pre_roll_bars.min(MOST_BARS),
         post_drop_bars.min(MOST_BARS),
     );
@@ -596,6 +617,7 @@ pub fn deck_moves(
         send_moves(&samples, side, &mut moves);
         turntable_moves(&samples, side, &mut moves);
     }
+    join_sends(&mut moves);
     moves.sort_by(|a, b| {
         a.start_bar
             .total_cmp(&b.start_bar)

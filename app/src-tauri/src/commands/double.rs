@@ -292,16 +292,15 @@ pub async fn double_set_controls(
 }
 
 /// The moves `controls` make on a loaded pair's timeline, for the deck view's
-/// captions. The page asks again when the plan or the controls change.
+/// captions. The page asks again when the pair or the controls change.
 #[tauri::command]
 pub async fn deck_moves(
     controls: DoubleLiveControls,
-    bar_sec: f32,
     pre_roll_bars: u32,
     post_drop_bars: u32,
 ) -> Result<Vec<DeckMove>, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
-        overtone_audio::double::deck_moves(controls, bar_sec, pre_roll_bars, post_drop_bars)
+        overtone_audio::double::deck_moves(controls, pre_roll_bars, post_drop_bars)
     })
     .await
     .map_err(|err| join_error(&err))

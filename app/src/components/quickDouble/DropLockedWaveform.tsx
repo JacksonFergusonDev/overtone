@@ -319,7 +319,7 @@ export function DropLockedWaveform({
       </span>
       {/* Where this deck's controls move, while the deck view is open. */}
       {moves
-        ?.filter((move) => move.deck === side)
+        ?.filter((move) => move.targets.some((t) => t.deck === side))
         .map((move) => (
           <span
             key={moveKey(move)}

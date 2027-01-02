@@ -32,7 +32,10 @@ export function DeckCaptions({
   const moves = useQuickDouble((s) => s.deckMoves);
   const why = useQuickDouble((s) => s.captionsWhy);
   const solo = useQuickDouble((s) => s.solo);
-  const stepped = useQuickDouble((s) => s.steppedStop);
+  const stepped = useQuickDouble((s) => s.focusStop);
+  const loaded = useQuickDouble((s) => s.deckMovesLoaded);
+  const failed = useQuickDouble((s) => s.deckMovesError);
+  const ducking = useQuickDouble((s) => s.transition.vocal_ducking);
 
   const focus = useMemo(
     () => (stepped === null ? [] : (stopsOf(moves)[stepped]?.moves ?? [])),
@@ -49,12 +52,13 @@ export function DeckCaptions({
         ...span,
         next: sec < secAt(moves[span.index].start_bar, timing) - 0.02,
       }));
-      return {
-        shown,
-        idle: shown.length === 0 ? idleText(moves, timing, sec, solo) : null,
+      const idle = () => {
+        if (failed !== null) return `Couldn't list the moves: ${failed}`;
+        return loaded ? idleText(moves, timing, sec, solo, ducking) : null;
       };
+      return { shown, idle: shown.length === 0 ? idle() : null };
     },
-    [spans, moves, timing, solo],
+    [spans, moves, timing, solo, ducking, loaded, failed],
   );
   const sec = useClockView((at) => JSON.stringify(view(at)));
   const { shown, idle } = view(sec);
@@ -106,7 +110,7 @@ export function DeckCaptions({
       {placed.map(({ box, lane }, i) => {
         const { index, next } = ordered[i];
         const move = moves[index];
-        const text = captionText(move);
+        const text = captionText(move, moves);
         return (
           <div
             key={moveKey(move)}

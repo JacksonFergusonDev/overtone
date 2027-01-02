@@ -5,8 +5,6 @@ use overtone_model::{
 
 use super::*;
 
-const BAR: f32 = 2.0;
-
 /// `(kind, deck, start, end)` of a move.
 type Brief = (K, DeckSide, f32, f32);
 
@@ -22,7 +20,7 @@ fn preset(preset: P) -> DoubleTransitionConfig {
 }
 
 fn of(controls: DoubleLiveControls) -> Vec<DeckMove> {
-    deck_moves(controls, BAR, 16, 32)
+    deck_moves(controls, 16, 32)
 }
 
 /// Each move in brief.
@@ -50,7 +48,6 @@ fn each_preset_has_the_moves_it_is_named_for() {
             &[
                 (K::Crossfade, B, -16.0, 0.0),
                 (K::ReverbWash, A, -16.0, 0.0),
-                (K::ReverbWash, B, -16.0, 0.0),
                 (K::BassSwap, B, -12.0, -4.0),
                 (K::HighPassRising, A, -4.0, 0.0),
             ],
@@ -257,6 +254,110 @@ fn solo_makes_no_moves_and_ducking_adds_none() {
     }
 }
 
+/// Every anchor, curve, offered duration and EQ swap of every preset.
+fn offered() -> impl Iterator<Item = DoubleTransitionConfig> {
+    use TransitionAnchor::{PostDrop, PreDrop, StraddleDrop};
+    use TransitionCurve::{EqualPower, Exponential, Linear, SCurve, StepCut};
+    P::ALL.into_iter().flat_map(|which| {
+        // What Tune offers, in `app/src/lib/quickDouble.ts`.
+        let durations: &[f32] = match which {
+            P::EqBlend => &[4.0, 8.0],
+            P::Backspin => &[0.25, 0.5, 1.0],
+            P::Brake => &[0.25, 0.5, 1.0, 2.0],
+            P::EchoOut => &[0.25, 1.0, 2.0, 4.0],
+            P::ReverbOut => &[2.0, 4.0, 8.0],
+            P::LoopRoll => &[1.0, 2.0, 4.0],
+            _ => &[0.0, 0.25, 4.0, 8.0, 16.0, 32.0],
+        };
+        let swaps: &[f32] = if which == P::EqBlend {
+            &[0.0, 4.0, 8.0, 16.0]
+        } else {
+            &[0.0]
+        };
+        let mut configs = Vec::new();
+        for anchor in [PreDrop, StraddleDrop, PostDrop] {
+            for curve in [Linear, EqualPower, SCurve, Exponential, StepCut] {
+                for &duration_bars in durations {
+                    for &eq_swap_bars in swaps {
+                        configs.push(DoubleTransitionConfig {
+                            anchor,
+                            curve,
+                            duration_bars,
+                            eq_swap_bars,
+                            ..preset(which)
+                        });
+                    }
+                }
+            }
+        }
+        configs
+    })
+}
+
+#[test]
+fn one_action_is_never_listed_as_two() {
+    for config in offered() {
+        let moves = of(controls(config));
+        let samples = Samples::take(controls(config), SAMPLE_BAR_SEC, 16, 32);
+        // Which way a move takes a control, from just before to just after.
+        let way = |m: &DeckMove, side: DeckSide, control: C| {
+            let at = |bar: f32| {
+                let i = ((bar - samples.first_bar) * 128.0).round().max(0.0);
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let i = (i as usize).min(samples.last());
+                samples.decks[side as usize][i].get(control)
+            };
+            (at(m.end_bar + 0.04) - at(m.start_bar - 0.04)).signum()
+        };
+        for (i, first) in moves.iter().enumerate() {
+            for second in &moves[i + 1..] {
+                // A fade that ends in a cut is two things a DJ does.
+                if first.instant != second.instant || second.start_bar > first.end_bar + 0.04 {
+                    continue;
+                }
+                for target in &first.targets {
+                    if matches!(target.control, C::Echo | C::Reverb | C::Platter | C::Loop)
+                        || !second.targets.contains(target)
+                    {
+                        continue;
+                    }
+                    let side = target.deck.expect("a deck");
+                    assert_ne!(
+                        way(first, side, target.control),
+                        way(second, side, target.control),
+                        "{first:?}\n{second:?}\n{config:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_filter_sweep_is_one_bass_swap_over_every_length() {
+    for duration_bars in [0.25, 4.0, 8.0, 16.0] {
+        let moves = brief(DoubleTransitionConfig {
+            duration_bars,
+            ..preset(P::FilterSweep)
+        });
+        let swaps = moves.iter().filter(|m| m.0 == K::BassSwap).count();
+        let lows = moves
+            .iter()
+            .filter(|m| matches!(m.0, K::LowOn | K::LowOff))
+            .count();
+        assert_eq!((swaps, lows), (1, 0), "{duration_bars}: {moves:#?}");
+    }
+}
+
+#[test]
+fn sends_on_both_decks_are_one_move() {
+    let moves = of(controls(preset(P::BreakdownBlend)));
+    let reverb: Vec<_> = moves.iter().filter(|m| m.kind == K::ReverbWash).collect();
+    assert_eq!(reverb.len(), 1, "{moves:#?}");
+    let decks: Vec<_> = reverb[0].targets.iter().map(|t| t.deck).collect();
+    assert_eq!(decks, [Some(A), Some(B)]);
+}
+
 #[test]
 fn moves_of_one_kind_on_a_deck_are_numbered_and_ordered() {
     for which in P::ALL {
@@ -314,12 +415,18 @@ fn least(control: C) -> f32 {
     }
 }
 
+/// Tempos to check the list against what the mixer evaluates.
+const BPMS: [f32; 12] = [
+    60.0, 70.0, 88.0, 100.0, 122.0, 128.0, 136.0, 140.0, 150.0, 170.0, 174.0, 200.0,
+];
+
 #[test]
+#[allow(clippy::cast_precision_loss)]
 fn every_change_you_could_hear_is_in_a_move_and_no_move_is_still() {
-    for controls in variations() {
+    for (n, controls) in variations().enumerate() {
         let config = controls.transition;
         let moves = of(controls);
-        let samples = Samples::take(controls, BAR, 16, 32);
+        let samples = Samples::take(controls, 240.0 / BPMS[n / 12 % BPMS.len()], 16, 32);
         let covered = |side: DeckSide, control: C, first: usize, last: usize| {
             let (from, to) = (samples.bar(first) - 0.07, samples.bar(last) + 0.07);
             moves.iter().any(|m| {
@@ -402,7 +509,7 @@ fn the_mock_backends_moves_are_current() {
         .into_iter()
         .map(|which| {
             let name = serde_json::to_value(which).expect("a name");
-            let moves = deck_moves(controls(preset(which)), 240.0 / 174.0, 16, 32);
+            let moves = deck_moves(controls(preset(which)), 16, 32);
             (name.as_str().expect("a string").to_owned(), moves)
         })
         .collect();

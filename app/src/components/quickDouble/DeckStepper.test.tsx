@@ -5,6 +5,7 @@ import { loopRange, stopsOf, stopTargetSec } from "../../lib/deckCaptions";
 import {
   doublePlaybackClock,
   doubleTiming,
+  loadDoublePair,
   seekDouble,
   seekWithin,
   setTransitionPreset,
@@ -163,6 +164,15 @@ describe("stepping through the moves", () => {
 
     await waitFor(() => expect(state().playing).toBe(false));
     expect(state().position).toBeCloseTo(start, 3);
+    // The engine is told to pause, and only then to seek back.
+    await waitFor(() =>
+      expect(backend.doubleSeek).toHaveBeenLastCalledWith(
+        expect.closeTo(start, 3),
+      ),
+    );
+    expect(backend.doublePause.mock.invocationCallOrder.at(-1)).toBeLessThan(
+      backend.doubleSeek.mock.invocationCallOrder.at(-1)!,
+    );
 
     await user.keyboard(" ");
     await waitFor(() =>
@@ -186,6 +196,84 @@ describe("stepping through the moves", () => {
       expect(doublePlaybackClock().position).toBeGreaterThan(start + 0.05),
     );
     expect(state().playing).toBe(true);
+  });
+
+  it("asks for the moves when the pair or controls change, not as it plays", async () => {
+    const { user } = await openDeck();
+    const asked = backend.deckMoves.mock.calls.length;
+    // Every poll brings an equal copy of the controls.
+    const answer =
+      backend.doubleState.getMockImplementation() as () => Promise<object>;
+    backend.doubleState.mockImplementation(
+      async () => structuredClone(await answer()) as never,
+    );
+    await user.keyboard(" ");
+    const polled = backend.doubleState.mock.calls.length;
+    await waitFor(() =>
+      expect(backend.doubleState.mock.calls.length).toBeGreaterThan(polled + 3),
+    );
+    expect(backend.deckMoves).toHaveBeenCalledTimes(asked);
+
+    // Another Deck B at the same tempo.
+    const { trackAId, trackBId } = state();
+    const other = [1, 2, 3, 4, 5].find(
+      (id) => id !== trackAId && id !== trackBId,
+    )!;
+    await act(() => loadDoublePair(trackAId!, other));
+    await waitFor(() => expect(state().deckMoves.length).toBeGreaterThan(0));
+    expect(backend.deckMoves).toHaveBeenCalledTimes(asked + 1);
+  });
+
+  it("closes the list with Escape and gives focus back to its button", async () => {
+    const { user } = await openDeck();
+    await user.click(button("List"));
+    within(screen.getByRole("region", { name: "Moves in this transition" }))
+      .getAllByRole("button")[0]
+      .focus();
+    await user.keyboard("{Escape}");
+    expect(
+      screen.queryByRole("region", { name: "Moves in this transition" }),
+    ).toBeNull();
+    expect(button("List")).toHaveFocus();
+  });
+
+  it("doesn't pass off a solo or a failure as a transition with no moves", async () => {
+    const { user } = await openDeck();
+    const list = () =>
+      screen.getByRole("region", { name: "Moves in this transition" });
+    await user.click(button("List"));
+    await user.keyboard("a");
+    await waitFor(() =>
+      expect(list()).toHaveTextContent("Solo: you hear Deck A alone"),
+    );
+    expect(list()).not.toHaveTextContent("moves no controls.");
+
+    backend.deckMoves.mockRejectedValue(new Error("no backend"));
+    await user.keyboard("a");
+    await waitFor(() =>
+      expect(list()).toHaveTextContent("Couldn't list the moves: no backend"),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Moves failed");
+  });
+
+  it("marks a joint move on both waveforms", async () => {
+    await openDeck();
+    act(() => setTransitionPreset("eq_blend"));
+    await waitFor(() =>
+      expect(state().deckMoves.map((m) => m.kind)).toContain("bass_swap"),
+    );
+    const joint = state().deckMoves.filter(
+      (m) => new Set(m.targets.map((t) => t.deck)).size === 2,
+    );
+    expect(joint.length).toBeGreaterThan(0);
+    for (const side of ["a", "b"]) {
+      expect(
+        document.querySelectorAll(`.qd-move-tick.deck-${side}`),
+      ).toHaveLength(
+        state().deckMoves.filter((m) => m.targets.some((t) => t.deck === side))
+          .length,
+      );
+    }
   });
 
   it("does nothing while the deck view is closed", async () => {

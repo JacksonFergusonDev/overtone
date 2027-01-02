@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { DeckMove } from "../bindings/DeckMove";
+import type { DeckLayout } from "../bindings/DeckLayout";
 import type { LayoutRect } from "../bindings/LayoutRect";
+import rust from "../dev/deckCaptionLayouts.json";
 import { mockDeckLayout } from "../dev/deckMock";
 import movesByPreset from "../dev/deckMoves.json";
 import { linesCross, placeCaptions, type Point } from "./captionLayout";
@@ -14,13 +16,30 @@ const timing = {
   durationSec: 48 * barSec,
 };
 
-/** The deck view at the smallest window, the default, larger, and beside. */
-const SIZES = [
-  [618, 264],
-  [1028, 285],
-  [1348, 485],
-  [1600, 300],
-] as const;
+/** What Rust lays out at the sizes the deck view takes. */
+const LAYOUTS = rust as unknown as {
+  width: number;
+  height: number;
+  layout: DeckLayout;
+}[];
+
+describe("the mock's stand-in for the layout", () => {
+  it.each(LAYOUTS)(
+    "matches Rust at $width x $height",
+    ({ width, height, layout }) => {
+      const made = mockDeckLayout(width, height, true);
+      const numbers = (l: DeckLayout) =>
+        [
+          ...l.margins,
+          ...l.panels,
+          ...l.controls.flatMap((c) => [c.rect, c.label ?? c.rect]),
+        ].flatMap((r) => [r.x, r.y, r.width, r.height]);
+      expect(made.margins).toHaveLength(layout.margins.length);
+      const expected = numbers(layout);
+      numbers(made).forEach((n, i) => expect(n).toBeCloseTo(expected[i], 1));
+    },
+  );
+});
 
 /** Whether a segment passes through the inside of a rectangle. */
 function enters(a: Point, b: Point, r: LayoutRect) {
@@ -48,61 +67,64 @@ function together() {
   return seen;
 }
 
-describe.each(SIZES)("captions in a %i x %i deck view", (width, height) => {
-  const layout = mockDeckLayout(width, height, true);
-  const placed = together().map((shown) => ({
-    shown,
-    captions: placeCaptions(
-      layout,
-      shown.map(([m, lane]) => ({
-        lane: lane as 0 | 1,
-        targets: m.targets,
-      })),
-    ),
-  }));
+describe.each(LAYOUTS)(
+  "captions in a $width x $height deck view",
+  ({ height, layout }) => {
+    const placed = together().map((shown) => ({
+      shown,
+      captions: placeCaptions(
+        layout,
+        shown.map(([m, lane]) => ({
+          lane: lane as 0 | 1,
+          targets: m.targets,
+        })),
+      ),
+    }));
 
-  it("never crosses two lines", () => {
-    for (const { captions } of placed) {
-      const [a, b] = captions;
-      if (a?.line && b?.line) expect(linesCross(a.line, b.line)).toBe(false);
-    }
-  });
+    it("never crosses two lines", () => {
+      for (const { captions } of placed) {
+        const [a, b] = captions;
+        if (a?.line && b?.line) expect(linesCross(a.line, b.line)).toBe(false);
+      }
+    });
 
-  it("draws the first caption's line without covering a knob", () => {
-    for (const { shown, captions } of placed) {
-      captions.forEach((caption, i) => {
-        if (i === 0) expect(caption.line).not.toBeNull();
-        const line = caption.line ?? [];
-        const own = shown[i][0].targets[0];
-        const others = layout.controls.filter(
-          ({ id }) =>
-            ["high", "mid", "low", "filter", "echo", "reverb"].includes(
-              id.control,
-            ) && !(id.deck === own.deck && id.control === own.control),
-        );
-        for (const { id, rect } of others) {
-          const hit = line.slice(1).some((p, j) => enters(line[j], p, rect));
-          expect(hit, `${shown[i][0].kind} over ${id.deck} ${id.control}`).toBe(
-            false,
+    it("draws the first caption's line without covering a knob", () => {
+      for (const { shown, captions } of placed) {
+        captions.forEach((caption, i) => {
+          if (i === 0) expect(caption.line).not.toBeNull();
+          const line = caption.line ?? [];
+          const own = shown[i][0].targets[0];
+          const others = layout.controls.filter(
+            ({ id }) =>
+              ["high", "mid", "low", "filter", "echo", "reverb"].includes(
+                id.control,
+              ) && !(id.deck === own.deck && id.control === own.control),
           );
-        }
-      });
-    }
-  });
+          for (const { id, rect } of others) {
+            const hit = line.slice(1).some((p, j) => enters(line[j], p, rect));
+            expect(
+              hit,
+              `${shown[i][0].kind} over ${id.deck} ${id.control}`,
+            ).toBe(false);
+          }
+        });
+      }
+    });
 
-  it("keeps the words clear of the hardware, and rings every target", () => {
-    for (const { shown, captions } of placed) {
-      captions.forEach(({ box, rings }, i) => {
-        expect(rings).toHaveLength(shown[i][0].targets.length);
-        for (const panel of layout.panels) {
-          const apart =
-            box.x + box.width <= panel.x ||
-            panel.x + panel.width <= box.x ||
-            box.y >= panel.y + panel.height;
-          expect(apart).toBe(true);
-        }
-        expect(box.y + box.height).toBeLessThanOrEqual(height + 0.5);
-      });
-    }
-  });
-});
+    it("keeps the words clear of the hardware, and rings every target", () => {
+      for (const { shown, captions } of placed) {
+        captions.forEach(({ box, rings }, i) => {
+          expect(rings).toHaveLength(shown[i][0].targets.length);
+          for (const panel of layout.panels) {
+            const apart =
+              box.x + box.width <= panel.x ||
+              panel.x + panel.width <= box.x ||
+              box.y >= panel.y + panel.height;
+            expect(apart).toBe(true);
+          }
+          expect(box.y + box.height).toBeLessThanOrEqual(height + 0.5);
+        });
+      }
+    });
+  },
+);
