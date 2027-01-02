@@ -6,7 +6,7 @@ Decided December 13, 2026. Implemented in `crates/audio/src/double/`, `crates/co
 
 - Pitch-preserving time-stretching (**Master Tempo**, on by default) uses [`signalsmith-stretch`](https://crates.io/crates/signalsmith-stretch) 0.1.3 (`Stretch::preset_default` with `Stretch::exact`), MIT-licensed, behind a `TimeStretcher` trait in `overtone-audio`.
 - Linked pitch-and-tempo stretching (**Repitch**) uses `rubato` 5.0.0 (`Async::new_sinc`), already in the workspace. When the tempo ratio is within `0.01%` of `1.0`, stretching is bypassed so matched-tempo pairs pass through bit-identically.
-- The default audition window is **16 bars of pre-roll plus 32 bars after the drop** (48 bars total, about 66 s at 174 BPM or 90 s at 128 BPM, ~33 MB total for two stereo `f32` buffers at 48 kHz), with a **48 bars** post-drop option in the transport bar for longer blends.
+- The default audition window is **16 bars of pre-roll plus 32 bars after the drop** (48 bars total, about 66 s at 174 BPM or 90 s at 128 BPM; see the measurements under Editing the window by hand), with a **48 bars** post-drop option in the transport bar for longer blends.
 - After snapping both decks' drop anchors to their nearest downbeat, a low-band (< 150 Hz) onset cross-correlation pass over `±35 ms` aligns Deck B's kick transients to Deck A's and seeds the manual millisecond micro-nudge.
 - Each deck runs through a safe-Rust 3-band 4th-order Linkwitz-Riley (LR4, 24 dB/octave) isolator at 220 Hz and 2,800 Hz with phase-compensated unity summing, drop-level loudness trim to `-12.0 LUFS`, and a soft-knee master limiter above `-1.0 dBFS`.
 - Quick Double lives as a keep-mounted top-level view (**Quick Double**, `⌘5`, or `D` on one or two selected tracks in the library table) with an integrated in-memory Deck B candidate table below the dual drop-locked waveforms, so browsing candidates stays one keystroke away without cramping the 840x560 minimum window layout.
@@ -70,3 +70,11 @@ Note that all spectral/phase-vocoder stretchers (`signalsmith-stretch`, `rubberb
 The window is stored as the placement (`anchor`), `duration_bars`, and `offset_bars` from where the placement puts it, so transitions saved before offsets existed play unchanged. Dragging an edge or typing **From** and **To** solves for the length and offset. Changing the preset keeps all three if any differs from the old preset's own, and always keeps a moved bass swap.
 
 Changes apply to the playing session through the live controls. Only a window that reaches past the decoded audio prepares again, on release and never during a drag, then seeks to the same distance from the lined-up point. Decoding the longest window for every pair would cost its memory and load time on each `J`.
+
+The longest windows are a 64-bar transition before the point (68 bars of pre-roll) or one pushed to end 64 bars after it (72 bars after). Measured on January 1, 2027 on an Apple Silicon Mac under a load average of 5 to 8, in a release build, decoding a synthetic 10 minute FLAC at 128 BPM and stretching Deck B by 2% with Master Tempo. Analysis and waveforms are not included, and each row is the median of three runs:
+
+| Bars before and after | Deck A decoded | Both decks ready | Both buffers | Peak memory |
+| --- | --- | --- | --- | --- |
+| 16 + 32 (usual) | 108 ms | 892 ms | 74 MB | 125 MB |
+| 68 + 32 | 212 ms | 1.65 s | 148 MB | 236 MB |
+| 68 + 72 (longest) | 312 ms | 2.67 s | 205 MB | 323 MB |
