@@ -1,7 +1,7 @@
 //! Syncing vibes to DJ software.
 
 #[cfg(desktop)]
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[cfg(desktop)]
 use overtone_core::dj_write::{self, InterruptedWrite};
@@ -9,12 +9,15 @@ use overtone_core::dj_write::{self, InterruptedWrite};
 use overtone_core::fs::ProtectedRoots;
 use overtone_core::library::SyncRun;
 #[cfg(desktop)]
+use overtone_core::model::{Block, BlockId};
+#[cfg(desktop)]
 use overtone_core::rekordbox_db::{self, RekordboxTagPlan, RekordboxTagReport};
 #[cfg(desktop)]
 use overtone_core::restore::{self, BackupRef, RestorePlan, RestoreReport, SyncBackup};
 #[cfg(desktop)]
 use overtone_core::sync::{
-    self, RekordboxExportPlan, RekordboxExportReport, SeratoSyncPlan, SeratoSyncReport,
+    self, RekordboxExportPlan, RekordboxExportReport, SeratoKeptOrder, SeratoSyncPlan,
+    SeratoSyncReport,
 };
 #[cfg(desktop)]
 use overtone_core::traktor::{self as traktor_sync, TraktorSyncPlan, TraktorSyncReport};
@@ -47,8 +50,25 @@ pub fn running_apps() -> RunningApps {
 pub fn plan_serato(
     state: &AppState,
     serato_dir: Option<&Path>,
+    keep: &[SeratoKeptOrder],
 ) -> Result<Vec<SeratoSyncPlan>, CommandError> {
-    state.with_own_library(|library| sync::plan_serato(library, serato_dir))
+    state.with_own_library(|library| sync::plan_serato_keeping(library, serato_dir, keep))
+}
+
+/// Puts a block's tracks in the order of its crate in `folder`, if that is
+/// still `seen`, the order the preview showed.
+#[cfg(desktop)]
+fn take_order(
+    state: &AppState,
+    serato_dir: Option<&Path>,
+    folder: &Path,
+    block: BlockId,
+    seen: &[PathBuf],
+) -> Result<Block, CommandError> {
+    state.with_own_library(|library| {
+        let plans = sync::plan_serato(library, serato_dir)?;
+        sync::take_serato_order(library, &plans, block, Some(folder), Some(seen))
+    })
 }
 
 /// Settles any interrupted DJ writes first so plans and writes operate on
@@ -71,10 +91,11 @@ fn with_recovered_library<T>(
 pub fn apply_serato(
     state: &AppState,
     serato_dir: Option<&Path>,
+    keep: &[SeratoKeptOrder],
     roots: &ProtectedRoots,
 ) -> Result<SeratoSyncReport, CommandError> {
     with_recovered_library(state, roots, |library| {
-        let plans = sync::plan_serato(library, serato_dir)?;
+        let plans = sync::plan_serato_keeping(library, serato_dir, keep)?;
         sync::apply_serato(library, &plans, roots)
     })
 }
@@ -155,8 +176,27 @@ pub fn dj_apps_running() -> RunningApps {
 pub fn plan_serato_sync(
     state: State<'_, AppState>,
     serato_dir: Option<String>,
+    keep: Vec<SeratoKeptOrder>,
 ) -> Result<Vec<SeratoSyncPlan>, CommandError> {
-    plan_serato(&state, serato_dir.as_deref().map(Path::new))
+    plan_serato(&state, serato_dir.as_deref().map(Path::new), &keep)
+}
+
+#[cfg(desktop)]
+#[tauri::command(async)]
+pub fn take_serato_order(
+    state: State<'_, AppState>,
+    serato_dir: Option<String>,
+    folder: String,
+    block_id: BlockId,
+    seen: Vec<PathBuf>,
+) -> Result<Block, CommandError> {
+    take_order(
+        &state,
+        serato_dir.as_deref().map(Path::new),
+        Path::new(&folder),
+        block_id,
+        &seen,
+    )
 }
 
 #[cfg(desktop)]
@@ -164,10 +204,12 @@ pub fn plan_serato_sync(
 pub fn apply_serato_sync(
     state: State<'_, AppState>,
     serato_dir: Option<String>,
+    keep: Vec<SeratoKeptOrder>,
 ) -> Result<SeratoSyncReport, CommandError> {
     apply_serato(
         &state,
         serato_dir.as_deref().map(Path::new),
+        &keep,
         ProtectedRoots::global(),
     )
 }
@@ -306,6 +348,12 @@ pub fn plan_serato_sync(
 
 #[cfg(mobile)]
 #[tauri::command(async)]
+pub fn take_serato_order(_state: State<'_, AppState>) -> Result<(), CommandError> {
+    Err(sync_unavailable())
+}
+
+#[cfg(mobile)]
+#[tauri::command(async)]
 pub fn apply_serato_sync(
     _state: State<'_, AppState>,
     _serato_dir: Option<String>,
@@ -409,6 +457,7 @@ pub fn sync_history(state: State<'_, AppState>, limit: u32) -> Result<Vec<SyncRu
 #[cfg(all(test, desktop))]
 mod tests {
     use overtone_core::model::ErrorCode;
+    use overtone_sync_serato::CrateFile;
     use tempfile::TempDir;
 
     use super::*;
@@ -424,10 +473,68 @@ mod tests {
         vibes::assign(&state, &[id], vibe.id).expect("assign");
 
         let serato_dir = dir.path().join("_Serato_");
-        let plans = plan_serato(&state, Some(&serato_dir)).expect("plan");
+        let plans = plan_serato(&state, Some(&serato_dir), &[]).expect("plan");
         assert_eq!(plans.len(), 1);
         assert!(!serato_dir.exists(), "planning writes nothing");
         assert!(history(&state, 10).expect("history").is_empty());
+    }
+
+    #[test]
+    fn takes_an_order_changed_in_serato_into_the_block() {
+        let dir = TempDir::new().expect("tempdir");
+        let state = scanned_state(&dir, 2);
+        let ids: Vec<_> = tracks(&state)
+            .expect("tracks")
+            .iter()
+            .map(|t| t.id)
+            .collect();
+        let block = state
+            .with_own_library(|library| Ok(library.create_block("Peak", &ids)?))
+            .expect("block");
+        let serato_dir = dir.path().join("_Serato_");
+        let folders = dj_write::SyncFolders::under(dir.path());
+        let apply = || {
+            state
+                .with_own_library(|library| {
+                    let plans = sync::plan_serato(library, Some(&serato_dir))?;
+                    sync::apply_serato_with(
+                        library,
+                        &plans,
+                        &folders,
+                        &ProtectedRoots::none(),
+                        &|_| Ok(()),
+                    )
+                })
+                .expect("apply");
+        };
+        apply();
+
+        // Serato saves the crate with the two tracks the other way round.
+        let file = serato_dir.join("Subcrates/Overtone%%Blocks%%Peak.crate");
+        let mut saved = CrateFile::parse(&std::fs::read(&file).expect("read")).expect("parse");
+        let mut order = saved.track_paths().expect("paths");
+        order.reverse();
+        saved.set_track_paths(&order);
+        std::fs::write(&file, saved.to_bytes().expect("bytes")).expect("write");
+
+        let plans = plan_serato(&state, Some(&serato_dir), &[]).expect("plan");
+        let reorder = &plans[0].reorders[0];
+        assert!(!plans[0].has_changes());
+        let take = |seen: &[PathBuf]| {
+            take_order(
+                &state,
+                Some(&serato_dir),
+                &plans[0].serato_dir,
+                block.id,
+                seen,
+            )
+        };
+        assert!(take(&[]).is_err(), "not the order the preview showed");
+        let taken = take(&reorder.tracks).expect("take");
+        let after: Vec<_> = taken.tracks.iter().map(|t| t.track_id).collect();
+        assert_eq!(after, [ids[1], ids[0]]);
+        let again = plan_serato(&state, Some(&serato_dir), &[]).expect("again");
+        assert!(again[0].reorders.is_empty() && !again[0].has_changes());
     }
 
     #[test]

@@ -352,6 +352,10 @@ impl<'a> Writer<'a> {
                 return Ok(Some(found));
             }
         };
+        // Which order was last written is no longer known.
+        if record.kind == WriteKind::Serato {
+            self.library.forget_serato_block_crates(&found.target)?;
+        }
         let backup = write.backup_dir().map_or_else(String::new, |dir| {
             format!(" The files from before it are in {}.", dir.display())
         });

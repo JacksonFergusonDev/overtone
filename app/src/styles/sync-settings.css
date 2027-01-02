@@ -465,6 +465,36 @@
   color: var(--danger);
   background: var(--danger-soft);
 }
+.action-badge.action-held {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+
+.serato-reorder {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius);
+}
+
+.serato-reorder h4,
+.serato-reorder p,
+.serato-reorder ol {
+  margin: 0 0 6px;
+}
+
+.serato-reorder ol {
+  list-style: decimal inside;
+  padding-left: 0;
+}
+
+.serato-reorder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .action-badge.action-unchanged {
   color: var(--muted);
 }

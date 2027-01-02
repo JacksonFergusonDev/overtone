@@ -51,6 +51,8 @@ import type {
   ScanProgress,
   ScanReport,
   SeratoFilePlan,
+  SeratoKeptOrder,
+  SeratoReorder,
   SeratoSyncPlan,
   RekordboxExportPlan,
   RekordboxExportReport,
@@ -900,7 +902,34 @@ export function createMockBackend(): Backend {
       token: String(run.id),
     };
   };
-  const planSerato = (dir: unknown): SeratoSyncPlan[] => {
+  const blocks = mockBlocks();
+  /** Set once the reordered crate's order was chosen. */
+  let reorderSettled = false;
+  // After the first apply, the DJ has turned the first block around in Serato.
+  const seratoReorders = async (
+    keep: readonly SeratoKeptOrder[],
+  ): Promise<SeratoReorder[]> => {
+    const block = (await blocks.listBlocks()).find((b) => b.tracks.length > 1);
+    if (!block || reorderSettled || state.synced.size === 0) return [];
+    return [
+      {
+        block_id: block.id,
+        name: block.name,
+        filename: `Overtone%%Blocks%%${block.name}.crate`,
+        tracks: block.tracks
+          .map((entry) => state.tracks.find((t) => t.id === entry.track_id))
+          .flatMap((track) => (track ? [track.path] : []))
+          .reverse(),
+        block_changed: false,
+        keep_overtone: keep.some((k) => k.block_id === block.id),
+      },
+    ];
+  };
+  const planSerato = async (
+    dir: unknown,
+    keep: readonly SeratoKeptOrder[] = [],
+  ): Promise<SeratoSyncPlan[]> => {
+    const reorders = await seratoReorders(keep);
     const files: SeratoFilePlan[] = state.vibes.map((vibe) => {
       const tracks = state.tracks.filter(
         (t) => t.vibes.includes(vibe.id) && t.missing_since === null,
@@ -932,8 +961,18 @@ export function createMockBackend(): Backend {
         track_count: tracks.length,
       };
     });
+    for (const reorder of reorders) {
+      files.push({
+        filename: reorder.filename,
+        action: reorder.keep_overtone
+          ? { action: "update", added: 0, removed: 0, reordered: true }
+          : { action: "held" },
+        track_count: reorder.tracks.length,
+      });
+    }
     return [
       {
+        reorders,
         serato_dir: typeof dir === "string" ? dir : "/Users/dj/Music/_Serato_",
         root_crate: "Overtone",
         files,
@@ -1523,7 +1562,7 @@ export function createMockBackend(): Backend {
         ),
       );
     },
-    ...mockBlocks(),
+    ...blocks,
     // Every fifth track has no map.
     trackSections: async (trackIds) =>
       trackIds
@@ -1651,9 +1690,21 @@ export function createMockBackend(): Backend {
       rekordbox: false,
       traktor: false,
     }),
-    planSeratoSync: async (seratoDir) => clone(planSerato(seratoDir)),
-    applySeratoSync: async (seratoDir): Promise<SeratoSyncReport> => {
-      const plans = planSerato(seratoDir);
+    planSeratoSync: async (seratoDir, keep) =>
+      clone(await planSerato(seratoDir, keep)),
+    takeSeratoOrder: async (_seratoDir, _folder, blockId) => {
+      const block = (await blocks.listBlocks()).find((b) => b.id === blockId);
+      reorderSettled = true;
+      return blocks.setBlockTracks(
+        blockId,
+        [...(block?.tracks ?? [])].reverse(),
+      );
+    },
+    applySeratoSync: async (seratoDir, keep): Promise<SeratoSyncReport> => {
+      const plans = await planSerato(seratoDir, keep);
+      reorderSettled ||= plans.some((plan) =>
+        plan.reorders.some((reorder) => reorder.keep_overtone),
+      );
       const folders = plans.map((plan) => {
         const names = (kind: SeratoFilePlan["action"]["action"]) =>
           plan.files
@@ -1668,6 +1719,7 @@ export function createMockBackend(): Backend {
             deleted: names("delete"),
             unchanged: names("unchanged").length,
             neworder_written: true,
+            held: names("held"),
           },
         };
       });

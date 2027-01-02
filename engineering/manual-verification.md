@@ -234,7 +234,9 @@ Use a throwaway Serato library for the sync checks. Serato's own handling of ord
 
 - [ ] Make a block of four tracks that is not in title or artist order, and sync. Serato shows it under **Overtone > Blocks** in block order, without clicking a column.
 - [ ] Reorder the block and sync again. The preview says the order changes, and Serato shows the new order.
-- [ ] Reorder the crate in Serato, quit, and preview a sync. The preview lists a new order, and applying it brings back Overtone's.
+- [ ] Reorder the block's crate in Serato and, with Serato still open, preview a sync. The block is listed under **Reordered in Serato** in the order Serato shows. Also try it just after dragging, before quitting, to see when Serato saves the crate.
+- [ ] Quit Serato and choose **Apply** without choosing an order: Serato still shows your new order. Choose **Use Serato's order**: the block has it, and the preview shows no change for the crate.
+- [ ] Reorder again, choose **Keep Overtone's order**, apply, and relaunch Serato: it shows the block's order.
 - [ ] Import the Rekordbox XML and load the Traktor collection: the block's playlist is in order in both.
 - [ ] In the packaged app, save a transition in Quick Double with a changed nudge, bar offset, and preset. Open it from the block after a restart: it sounds the same.
 - [ ] Make a planned set of two blocks and sync. Serato shows it under **Overtone > Planned Sets** with the tracks of both blocks in order.

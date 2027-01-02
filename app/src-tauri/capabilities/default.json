@@ -102,6 +102,7 @@
     "allow-music-summaries",
     "allow-map-music",
     "allow-plan-serato-sync",
+    "allow-take-serato-order",
     "allow-apply-serato-sync",
     "allow-plan-rekordbox-export",
     "allow-export-rekordbox-xml",

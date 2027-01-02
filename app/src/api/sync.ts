@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { Block } from "../bindings/Block";
+import type { BlockId } from "../bindings/BlockId";
 import type { CommentChange } from "../bindings/CommentChange";
 import type { ImportCheck } from "../bindings/ImportCheck";
 import type { InterruptedWrite } from "../bindings/InterruptedWrite";
@@ -10,6 +12,7 @@ import type { RekordboxTagReport } from "../bindings/RekordboxTagReport";
 import type { RestorePlan } from "../bindings/RestorePlan";
 import type { RestoreReport } from "../bindings/RestoreReport";
 import type { RunningApps } from "../bindings/RunningApps";
+import type { SeratoKeptOrder } from "../bindings/SeratoKeptOrder";
 import type { SeratoSyncPlan } from "../bindings/SeratoSyncPlan";
 import type { SeratoSyncReport } from "../bindings/SeratoSyncReport";
 import type { SyncBackup } from "../bindings/SyncBackup";
@@ -19,11 +22,21 @@ import type { TraktorSyncReport } from "../bindings/TraktorSyncReport";
 
 export const syncCommands = {
   djAppsRunning: () => invoke<RunningApps>("dj_apps_running"),
-  /** `null` plans into each volume's own `_Serato_` folder. */
-  planSeratoSync: (seratoDir: string | null) =>
-    invoke<SeratoSyncPlan[]>("plan_serato_sync", { seratoDir }),
-  applySeratoSync: (seratoDir: string | null) =>
-    invoke<SeratoSyncReport>("apply_serato_sync", { seratoDir }),
+  /**
+   * `null` plans into each volume's own `_Serato_` folder. `keep` names the
+   * block crates to write Overtone's order over.
+   */
+  planSeratoSync: (seratoDir: string | null, keep: SeratoKeptOrder[]) =>
+    invoke<SeratoSyncPlan[]>("plan_serato_sync", { seratoDir, keep }),
+  applySeratoSync: (seratoDir: string | null, keep: SeratoKeptOrder[]) =>
+    invoke<SeratoSyncReport>("apply_serato_sync", { seratoDir, keep }),
+  /** Puts a block in the order of its crate in `folder`, if it is still `seen`. */
+  takeSeratoOrder: (
+    seratoDir: string | null,
+    folder: string,
+    blockId: BlockId,
+    seen: string[],
+  ) => invoke<Block>("take_serato_order", { seratoDir, folder, blockId, seen }),
   /** `null` uses `rekordbox.xml` in Overtone's data folder. */
   planRekordboxExport: (path: string | null) =>
     invoke<RekordboxExportPlan>("plan_rekordbox_export", { path }),

@@ -105,6 +105,8 @@ export type { SectionKind } from "./bindings/SectionKind";
 export type { SeratoFileAction } from "./bindings/SeratoFileAction";
 export type { SeratoFilePlan } from "./bindings/SeratoFilePlan";
 export type { SeratoFolderReport } from "./bindings/SeratoFolderReport";
+export type { SeratoKeptOrder } from "./bindings/SeratoKeptOrder";
+export type { SeratoReorder } from "./bindings/SeratoReorder";
 export type { SeratoSyncPlan } from "./bindings/SeratoSyncPlan";
 export type { SeratoSyncReport } from "./bindings/SeratoSyncReport";
 export type { SpectrogramImage } from "./bindings/SpectrogramImage";

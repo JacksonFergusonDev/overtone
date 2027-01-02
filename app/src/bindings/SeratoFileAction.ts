@@ -7,4 +7,4 @@ export type SeratoFileAction = { "action": "create", tracks: number, } | { "acti
 /**
  * Whether tracks that stay change places.
  */
-reordered: boolean, } | { "action": "unchanged" } | { "action": "delete", tracks: number, };
+reordered: boolean, } | { "action": "unchanged" } | { "action": "delete", tracks: number, } | { "action": "held" };

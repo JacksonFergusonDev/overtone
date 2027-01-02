@@ -7,4 +7,8 @@ export type SeratoApplyReport = {
 /**
  * Folder holding the backups, when anything changed.
  */
-backup_dir: string | null, created: Array<string>, updated: Array<string>, deleted: Array<string>, unchanged: number, neworder_written: boolean, };
+backup_dir: string | null, created: Array<string>, updated: Array<string>, deleted: Array<string>, unchanged: number, 
+/**
+ * Block crates left as Serato has them until their order is chosen.
+ */
+held: Array<string>, neworder_written: boolean, };
