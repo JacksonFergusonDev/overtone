@@ -16,7 +16,7 @@ const HEIGHT: f32 = 450.0;
 /// narrower one gives them a strip below. Both are in proportion, so that the
 /// layout still scales evenly.
 const CAPTION_MARGIN: f32 = 260.0;
-const CAPTION_STRIP: f32 = 0.18;
+const CAPTION_STRIP: f32 = 0.19;
 
 /// A rectangle in design units.
 type Area = [f32; 4];
@@ -71,7 +71,8 @@ fn deck_items(
         side,
         Tempo,
         [panel_x + 274.0, 160.0, 28.0, 210.0],
-        Some([panel_x + 238.0, 126.0, 68.0, label_height]),
+        // Wider than the slider: in far enough that the word stays on the deck.
+        Some([panel_x + 214.0, 126.0, 90.0, label_height]),
     ));
 }
 
@@ -103,7 +104,8 @@ fn channel_items(
         items.push((side, control, rect, Some(label)));
         y += EQ_PITCH;
     }
-    items.push((side, Fader, [outer - 19.0, 204.0, 38.0, 184.0], None));
+    // Below the reverb's label by enough for a ring around the fader.
+    items.push((side, Fader, [outer - 19.0, 212.0, 38.0, 178.0], None));
 }
 
 /// Where the hardware goes in a picture: its scale, its top left corner, and
@@ -160,8 +162,8 @@ pub fn layout(width: f32, height: f32, captions: bool) -> DeckLayout {
     };
     let mut items = Vec::new();
     deck_items(DeckSide::A, PANEL_A[0], label_height, &mut items);
-    channel_items(DeckSide::A, 362.0, 446.0, label_height, &mut items);
-    channel_items(DeckSide::B, 638.0, 554.0, label_height, &mut items);
+    channel_items(DeckSide::A, 366.0, 446.0, label_height, &mut items);
+    channel_items(DeckSide::B, 634.0, 554.0, label_height, &mut items);
     deck_items(DeckSide::B, PANEL_B[0], label_height, &mut items);
 
     let mut controls: Vec<_> = items
@@ -338,6 +340,70 @@ mod tests {
     }
 
     #[test]
+    fn words_wider_than_their_controls_stay_on_the_hardware() {
+        // The smallest deck view, with captions. About 7.5 px a capital at 11 px.
+        let (width, height) = (618.0, 280.0);
+        let unit = scale(width, height, true);
+        let layout = layout(width, height, true);
+        let find = |control| {
+            layout
+                .controls
+                .iter()
+                .find(|item| item.id.control == control)
+                .expect("a control")
+        };
+        for (control, letters) in [(DeckControl::Tempo, 5.0), (DeckControl::Reverb, 6.0)] {
+            let label = find(control).label.expect("a label");
+            let middle = label.x + label.width * 0.5;
+            let half = letters * 7.5 * 0.5;
+            assert!(
+                layout.panels.iter().any(|panel| middle - half >= panel.x
+                    && middle + half <= panel.x + panel.width),
+                "{control:?}"
+            );
+        }
+        // A ring stands 3 px off its control.
+        let reverb = find(DeckControl::Reverb).label.expect("a label");
+        let fader = find(DeckControl::Fader).rect;
+        assert!(fader.y - 3.0 >= reverb.y + reverb.height, "{unit}");
+    }
+
+    /// The page's tests place captions in these, and check that the mock's
+    /// stand-in for `deck_layout` agrees with them.
+    #[test]
+    fn the_caption_layouts_the_page_tests_are_current() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../app/src/dev/deckCaptionLayouts.json"
+        );
+        // The smallest window, the default, a large one, and one with sides.
+        let layouts: Vec<_> = [
+            (618.0, 282.0),
+            (1028.0, 285.0),
+            (1348.0, 485.0),
+            (1600.0, 300.0),
+        ]
+        .into_iter()
+        .map(|(width, height)| {
+            serde_json::json!({
+                "width": width,
+                "height": height,
+                "layout": layout(width, height, true),
+            })
+        })
+        .collect();
+        let text = serde_json::to_string_pretty(&layouts).expect("JSON") + "\n";
+        if std::env::var_os("UPDATE_FIXTURES").is_some() {
+            std::fs::write(path, &text).expect("written");
+        }
+        let made: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+        let stored: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).expect("the fixture"))
+                .expect("JSON");
+        assert_eq!(stored, made, "run again with UPDATE_FIXTURES=1");
+    }
+
+    #[test]
     fn a_deck_letter_is_centered_on_its_badge() {
         let shader = include_str!("../shaders/deck.wgsl");
         assert!(shader.contains(&format!("const BADGE_CENTER: f32 = {BADGE_CENTER:?};")));
@@ -351,5 +417,23 @@ mod tests {
             assert_eq!(label.x + label.width * 0.5, panel.x + BADGE_CENTER);
             assert_eq!(label.y + label.height * 0.5, panel.y + BADGE_CENTER);
         }
+    }
+
+    /// The development mock scales this to stand in for `deck_layout`.
+    #[test]
+    fn the_mock_backends_layout_is_current() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../app/src/dev/deckLayout.json"
+        );
+        let made = serde_json::to_string_pretty(&layout(WIDTH, HEIGHT, false)).expect("JSON");
+        if std::env::var_os("UPDATE_FIXTURES").is_some() {
+            std::fs::write(path, made.clone() + "\n").expect("written");
+        }
+        let made: serde_json::Value = serde_json::from_str(&made).expect("JSON");
+        let stored: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).expect("the fixture"))
+                .expect("JSON");
+        assert_eq!(stored, made, "run again with UPDATE_FIXTURES=1");
     }
 }

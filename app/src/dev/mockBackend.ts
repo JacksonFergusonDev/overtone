@@ -1,4 +1,5 @@
 import type { IdentifyProvider } from "../bindings/IdentifyProvider";
+import { mockDeckLayout, mockDeckMoves } from "./deckMock";
 import type { BackupInfo } from "../bindings/BackupInfo";
 import type { BackupPolicy } from "../bindings/BackupPolicy";
 import type { CheckFailure } from "../bindings/CheckFailure";
@@ -1853,7 +1854,9 @@ export function createMockBackend(): Backend {
     prepareNativeVisualizer: async () => undefined,
     moveNativeVisualizer: async () => undefined,
     hideNativeVisualizer: async () => undefined,
-    deckLayout: async () => ({ panels: [], controls: [], margins: [] }),
+    deckLayout: async (width, height, captions) =>
+      mockDeckLayout(width, height, captions),
+    deckMoves: async (controls) => mockDeckMoves(controls),
     showDeck: async () => undefined,
     moveDeck: async () => undefined,
     hideDeck: async () => undefined,

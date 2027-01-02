@@ -11,6 +11,7 @@ pub mod align;
 pub mod dsp;
 pub mod fx;
 pub mod mixer;
+pub mod moves;
 pub mod platter;
 pub mod stretch;
 pub mod transition;
@@ -28,6 +29,7 @@ pub use fx::{BeatSyncedEcho, DattorroPlate, StereoTptSvf, echo_delay_sec};
 pub use mixer::{
     CANONICAL_SAMPLE_RATE, DoubleDeckAudio, DoubleMixer, DoubleSession, VOCAL_ACTIVE_THRESHOLD,
 };
+pub use moves::deck_moves;
 pub use stretch::{RubatoVarispeedStretcher, SignalsmithStretcher, TimeStretcher, stretch_window};
 pub use transition::{
     DeckAutomation, TransitionFrameTarget, evaluate_transition, transition_window_bars,

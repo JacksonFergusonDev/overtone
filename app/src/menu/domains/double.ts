@@ -4,8 +4,13 @@ import {
   jumpDoublePreRoll,
   nudgeDeckB,
   shiftDeckBBars,
+  stepMove,
   swapDoubleDecks,
+  toggleCaptions,
+  toggleCaptionsWhy,
   toggleDeckSolo,
+  toggleHoldAtMoves,
+  toggleLoopMove,
   toggleStretchMode,
   toggleDeck,
   toggleTune,
@@ -26,6 +31,14 @@ const double = () => useQuickDouble.getState();
 const onDouble = (run: () => void, checked?: () => boolean): Command => ({
   run,
   enabled: () => showing("double") && double().plan !== null,
+  checked,
+});
+
+/** A command of the deck view, while it's open. */
+const onDeck = (run: () => void, checked?: () => boolean): Command => ({
+  run,
+  enabled: () =>
+    showing("double") && double().plan !== null && double().deckOpen,
   checked,
 });
 
@@ -57,6 +70,12 @@ export const doubleDomain: MenuDomain = {
     ),
     "double.tune": onDouble(toggleTune, () => double().tuneOpen),
     "double.deck": onDouble(toggleDeck, () => double().deckOpen),
+    "double.previousMove": onDeck(() => stepMove(-1)),
+    "double.nextMove": onDeck(() => stepMove(1)),
+    "double.loopMove": onDeck(toggleLoopMove, () => double().loopStop !== null),
+    "double.holdMoves": onDeck(toggleHoldAtMoves, () => double().holdAtMoves),
+    "double.captions": onDeck(toggleCaptions, () => double().captionsOn),
+    "double.captionsWhy": onDeck(toggleCaptionsWhy, () => double().captionsWhy),
     "double.drop": onDouble(() => jumpDoublePreRoll(0)),
     "double.before8": onDouble(() => jumpDoublePreRoll(8)),
     "double.before16": onDouble(() => jumpDoublePreRoll(16)),

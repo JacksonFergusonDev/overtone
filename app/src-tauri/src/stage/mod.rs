@@ -287,11 +287,12 @@ impl Stage {
         player: &std::sync::Arc<overtone_audio::PlaybackEngine>,
         area: StageArea,
         reduced_motion: bool,
+        captions: bool,
         colors: DeckColors,
         claim: Option<u64>,
     ) -> Result<(), CommandError> {
         self.take(Owner::Deck, webview, player, area, claim, |renderer| {
-            renderer.show_deck(colors, reduced_motion)
+            renderer.show_deck(colors, reduced_motion, captions)
         })
     }
 
@@ -530,6 +531,7 @@ impl Stage {
         _player: &std::sync::Arc<overtone_audio::PlaybackEngine>,
         _area: StageArea,
         _reduced_motion: bool,
+        _captions: bool,
         _colors: DeckColors,
         _claim: Option<u64>,
     ) -> Result<(), CommandError> {

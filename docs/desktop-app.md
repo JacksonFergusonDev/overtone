@@ -160,6 +160,8 @@ Each deck's anchor menu lists every detected drop alongside any Serato hot cues 
 
 **Deck** (or `V`) puts a picture of two decks and a mixer in place of the candidate list, with the transport and waveforms still above it. The knobs, faders, and platters sit where the audio engine has them at that moment of the transition, including when you pause, scrub, or change the preset: EQ knobs are flat at noon and off fully left, the filter knob cuts highs to the left and lows to the right, and the crossfader stays centered because the transitions use the channel faders. A control that is moving lights up in its deck's color. A deck in a loop shows the loop length, and a backspin or brake turns its platter the way it sounds. The tempo slider on Deck B shows how far it is stretched. With **Reduce motion** on, the platters hold still unless a move spins them. In a short window the rest of Quick Double folds up to make room: the deck cards keep their titles and waveforms, the presets become a list, and **Tune** holds the other controls, over the deck. The deck view is not in the phone layout.
 
+**Captions** in the deck view say what the transition is doing and why, such as a high-pass filter rising and what that does to the sound, with a line to the control. A caption appears about a bar before its move, marked **Next**, and at most two show at once. **Why** hides the reasons, and `C` hides the captions. To study a transition, step from move to move with **Previous move** and **Next move** (`P` and `N`), which jump to a bar before the move so you hear it arrive. **Loop move** (`L`) repeats the current move with a bar either side until you seek or change what the transition does. **Pause at each** (`H`) stops as each move begins so you can read, and `Space` carries on. **List** shows every move in order as text, including any that didn't fit in the captions, and choosing one jumps there. Marks along the bottom of each waveform show where that deck's controls move. The captions leave out the Mid dip that **Vocal Duck** makes, which depends on the audio.
+
 Choose **Save transition** to keep a setup, or **Add to block…** to save it and chain the two tracks in a [block](blocks.md).
 
 ## Check metadata, sound, and files
@@ -287,6 +289,10 @@ Press `D` from the track table to load the focused or selected tracks into **Qui
 | `E` | Next transition preset |
 | `T` | Show or hide **Tune** |
 | `V` | Show or hide the deck view |
+| `P` / `N` | Previous or next move, in the deck view |
+| `L` | Loop the current move, in the deck view |
+| `H` | Pause at each move, in the deck view |
+| `C` | Show or hide captions, in the deck view |
 | `M` | Switch between **Master Tempo** and **Repitch** |
 | `R` / `Shift R` | Jump 8 or 16 bars before the drop |
 | `0` | Jump straight to the drop downbeat |

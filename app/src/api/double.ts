@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { DeckMove } from "../bindings/DeckMove";
 import type { DoubleLiveControls } from "../bindings/DoubleLiveControls";
 import type { DoublePlaybackState } from "../bindings/DoublePlaybackState";
 import type { DoublePrepareRequest } from "../bindings/DoublePrepareRequest";
@@ -11,6 +12,20 @@ export const doubleCommands = {
   /** Updates Quick Double's live EQ/bass-owner/solo/nudge/bar-offset controls atomically. */
   doubleSetControls: (controls: DoubleLiveControls) =>
     invoke<DoublePlaybackState>("double_set_controls", { controls }),
+  /**
+   * The moves `controls` make on a loaded pair's timeline, for the deck view's
+   * captions and stepping.
+   */
+  deckMoves: (
+    controls: DoubleLiveControls,
+    preRollBars: number,
+    postDropBars: number,
+  ) =>
+    invoke<DeckMove[]>("deck_moves", {
+      controls,
+      preRollBars,
+      postDropBars,
+    }),
   doublePlay: () => invoke<DoublePlaybackState>("double_play"),
   doublePause: () => invoke<DoublePlaybackState>("double_pause"),
   doubleSeek: (seconds: number) =>

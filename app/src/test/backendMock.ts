@@ -3,6 +3,8 @@
  * `vi.mock("../lib/backend", () => import("../test/backendMock"))`
  * (path relative to the test file), then configure `backend.*` per test.
  */
+import type { DoubleLiveControls } from "../bindings/DoubleLiveControls";
+import { mockDeckMoves } from "../dev/deckMock";
 import { vi } from "vitest";
 import type { CommandError } from "../api";
 import { mockBlocks } from "../dev/mockBlocks";
@@ -477,6 +479,9 @@ function createBackend(): Mocked<Backend> {
         };
         return { ...doublePlayback };
       },
+    ),
+    deckMoves: vi.fn(async (controls: DoubleLiveControls) =>
+      mockDeckMoves(controls),
     ),
     doublePlay: vi.fn(async () => {
       doublePlayback = {

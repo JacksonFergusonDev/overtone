@@ -1,0 +1,746 @@
+{
+  "backspin": [
+    {
+      "kind": "backspin",
+      "deck": "a",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "a",
+          "control": "platter"
+        }
+      ],
+      "start_bar": -0.5,
+      "end_bar": 0.0,
+      "from": 1.0,
+      "to": -3.971,
+      "instant": false
+    },
+    {
+      "kind": "cut",
+      "deck": "b",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "b",
+          "control": "fader"
+        },
+        {
+          "deck": "a",
+          "control": "fader"
+        }
+      ],
+      "start_bar": 0.0,
+      "end_bar": 0.0,
+      "from": 0.0,
+      "to": 1.0,
+      "instant": true
+    }
+  ],
+  "brake": [
+    {
+      "kind": "brake",
+      "deck": "a",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "a",
+          "control": "platter"
+        }
+      ],
+      "start_bar": -1.0,
+      "end_bar": 0.0,
+      "from": 1.0,
+      "to": 0.0,
+      "instant": false
+    },
+    {
+      "kind": "cut",
+      "deck": "b",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "b",
+          "control": "fader"
+        },
+        {
+          "deck": "a",
+          "control": "fader"
+        }
+      ],
+      "start_bar": 0.0,
+      "end_bar": 0.0,
+      "from": 0.0,
+      "to": 1.0,
+      "instant": true
+    }
+  ],
+  "breakdown_blend": [
+    {
+      "kind": "reverb_wash",
+      "deck": "a",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "a",
+          "control": "reverb"
+        },
+        {
+          "deck": "b",
+          "control": "reverb"
+        }
+      ],
+      "start_bar": -16.0,
+      "end_bar": 0.0,
+      "from": -150.0,
+      "to": -96.0,
+      "instant": false
+    },
+    {
+      "kind": "crossfade",
+      "deck": "b",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "b",
+          "control": "fader"
+        },
+        {
+          "deck": "a",
+          "control": "fader"
+        }
+      ],
+      "start_bar": -16.0,
+      "end_bar": 0.0,
+      "from": 0.0,
+      "to": 1.0,
+      "instant": false
+    },
+    {
+      "kind": "bass_swap",
+      "deck": "b",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "b",
+          "control": "low"
+        },
+        {
+          "deck": "a",
+          "control": "low"
+        }
+      ],
+      "start_bar": -12.0,
+      "end_bar": -4.0,
+      "from": -150.0,
+      "to": 0.0,
+      "instant": false
+    },
+    {
+      "kind": "high_pass_rising",
+      "deck": "a",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "a",
+          "control": "filter"
+        }
+      ],
+      "start_bar": -4.0,
+      "end_bar": 0.0,
+      "from": 0.0,
+      "to": 52.397,
+      "instant": false
+    }
+  ],
+  "double_drop": [
+    {
+      "kind": "fader_up",
+      "deck": "b",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "b",
+          "control": "fader"
+        }
+      ],
+      "start_bar": -8.0,
+      "end_bar": 0.0,
+      "from": 0.0,
+      "to": 1.0,
+      "instant": false
+    },
+    {
+      "kind": "mid_cut",
+      "deck": "b",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "b",
+          "control": "mid"
+        }
+      ],
+      "start_bar": 0.0,
+      "end_bar": 0.0,
+      "from": 0.0,
+      "to": -20.105,
+      "instant": true
+    }
+  ],
+  "drop_switchup": [
+    {
+      "kind": "high_pass_rising",
+      "deck": "a",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "a",
+          "control": "filter"
+        }
+      ],
+      "start_bar": -4.0,
+      "end_bar": 0.0,
+      "from": 0.0,
+      "to": 37.5,
+      "instant": false
+    },
+    {
+      "kind": "fader_up",
+      "deck": "b",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "b",
+          "control": "fader"
+        }
+      ],
+      "start_bar": -4.0,
+      "end_bar": 0.0,
+      "from": 0.0,
+      "to": 0.55,
+      "instant": false
+    },
+    {
+      "kind": "echo_throw",
+      "deck": "a",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "a",
+          "control": "echo"
+        }
+      ],
+      "start_bar": -1.0,
+      "end_bar": 0.0,
+      "from": -150.0,
+      "to": -96.422,
+      "instant": false
+    },
+    {
+      "kind": "cut",
+      "deck": "b",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "b",
+          "control": "fader"
+        },
+        {
+          "deck": "a",
+          "control": "fader"
+        }
+      ],
+      "start_bar": 0.0,
+      "end_bar": 0.0,
+      "from": 0.55,
+      "to": 1.0,
+      "instant": true
+    },
+    {
+      "kind": "bass_swap",
+      "deck": "b",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "b",
+          "control": "low"
+        },
+        {
+          "deck": "a",
+          "control": "low"
+        }
+      ],
+      "start_bar": 0.0,
+      "end_bar": 0.0,
+      "from": -150.0,
+      "to": 0.0,
+      "instant": true
+    }
+  ],
+  "echo_out": [
+    {
+      "kind": "echo_throw",
+      "deck": "a",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "a",
+          "control": "echo"
+        }
+      ],
+      "start_bar": -1.0,
+      "end_bar": 0.0,
+      "from": -150.0,
+      "to": 119.98,
+      "instant": false
+    },
+    {
+      "kind": "cut",
+      "deck": "b",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "b",
+          "control": "fader"
+        },
+        {
+          "deck": "a",
+          "control": "fader"
+        }
+      ],
+      "start_bar": 0.0,
+      "end_bar": 0.0,
+      "from": 0.0,
+      "to": 1.0,
+      "instant": true
+    }
+  ],
+  "echo_out_wash": [
+    {
+      "kind": "fader_down",
+      "deck": "a",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "a",
+          "control": "fader"
+        }
+      ],
+      "start_bar": -4.0,
+      "end_bar": 0.0,
+      "from": 1.0,
+      "to": 0.45,
+      "instant": false
+    },
+    {
+      "kind": "high_pass_rising",
+      "deck": "a",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "a",
+          "control": "filter"
+        }
+      ],
+      "start_bar": -4.0,
+      "end_bar": 0.0,
+      "from": 0.0,
+      "to": 45.0,
+      "instant": false
+    },
+    {
+      "kind": "echo_throw",
+      "deck": "a",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "a",
+          "control": "echo"
+        }
+      ],
+      "start_bar": -4.0,
+      "end_bar": 0.0,
+      "from": -150.0,
+      "to": 44.619,
+      "instant": false
+    },
+    {
+      "kind": "reverb_wash",
+      "deck": "a",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "a",
+          "control": "reverb"
+        }
+      ],
+      "start_bar": -4.0,
+      "end_bar": 0.0,
+      "from": -150.0,
+      "to": -6.281,
+      "instant": false
+    },
+    {
+      "kind": "cut",
+      "deck": "b",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "b",
+          "control": "fader"
+        },
+        {
+          "deck": "a",
+          "control": "fader"
+        }
+      ],
+      "start_bar": 0.0,
+      "end_bar": 0.0,
+      "from": 0.0,
+      "to": 1.0,
+      "instant": true
+    }
+  ],
+  "eq_blend": [
+    {
+      "kind": "fader_up",
+      "deck": "b",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "b",
+          "control": "fader"
+        }
+      ],
+      "start_bar": -8.0,
+      "end_bar": 0.0,
+      "from": 0.0,
+      "to": 1.0,
+      "instant": false
+    },
+    {
+      "kind": "mid_high_cut",
+      "deck": "a",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "a",
+          "control": "mid"
+        },
+        {
+          "deck": "a",
+          "control": "high"
+        }
+      ],
+      "start_bar": 0.0,
+      "end_bar": 0.0,
+      "from": 0.0,
+      "to": -30.0,
+      "instant": true
+    },
+    {
+      "kind": "bass_swap",
+      "deck": "b",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "b",
+          "control": "low"
+        },
+        {
+          "deck": "a",
+          "control": "low"
+        }
+      ],
+      "start_bar": 0.0,
+      "end_bar": 0.0,
+      "from": -150.0,
+      "to": 0.0,
+      "instant": true
+    },
+    {
+      "kind": "mid_high_restore",
+      "deck": "b",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "b",
+          "control": "mid"
+        },
+        {
+          "deck": "b",
+          "control": "high"
+        }
+      ],
+      "start_bar": 0.0,
+      "end_bar": 0.0,
+      "from": -30.0,
+      "to": 0.0,
+      "instant": true
+    },
+    {
+      "kind": "fader_down",
+      "deck": "a",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "a",
+          "control": "fader"
+        }
+      ],
+      "start_bar": 0.0,
+      "end_bar": 8.0,
+      "from": 1.0,
+      "to": 0.0,
+      "instant": false
+    }
+  ],
+  "extended_phrase": [
+    {
+      "kind": "fader_up",
+      "deck": "b",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "b",
+          "control": "fader"
+        }
+      ],
+      "start_bar": -8.0,
+      "end_bar": 0.0,
+      "from": 0.0,
+      "to": 1.0,
+      "instant": false
+    },
+    {
+      "kind": "low_pass_opening",
+      "deck": "b",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "b",
+          "control": "filter"
+        }
+      ],
+      "start_bar": -7.96875,
+      "end_bar": 0.0,
+      "from": -67.17,
+      "to": 0.0,
+      "instant": false
+    },
+    {
+      "kind": "bass_swap",
+      "deck": "b",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "b",
+          "control": "low"
+        },
+        {
+          "deck": "a",
+          "control": "low"
+        }
+      ],
+      "start_bar": 0.0,
+      "end_bar": 0.0,
+      "from": -150.0,
+      "to": 0.0,
+      "instant": true
+    },
+    {
+      "kind": "fader_down",
+      "deck": "a",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "a",
+          "control": "fader"
+        }
+      ],
+      "start_bar": 0.0,
+      "end_bar": 8.0,
+      "from": 1.0,
+      "to": 0.0,
+      "instant": false
+    }
+  ],
+  "filter_sweep": [
+    {
+      "kind": "high_pass_rising",
+      "deck": "a",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "a",
+          "control": "filter"
+        }
+      ],
+      "start_bar": -8.0,
+      "end_bar": 0.0,
+      "from": 0.0,
+      "to": 116.886,
+      "instant": false
+    },
+    {
+      "kind": "crossfade",
+      "deck": "b",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "b",
+          "control": "fader"
+        },
+        {
+          "deck": "a",
+          "control": "fader"
+        }
+      ],
+      "start_bar": -8.0,
+      "end_bar": 0.0,
+      "from": 0.0,
+      "to": 1.0,
+      "instant": false
+    },
+    {
+      "kind": "low_pass_opening",
+      "deck": "b",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "b",
+          "control": "filter"
+        }
+      ],
+      "start_bar": -7.9375,
+      "end_bar": 0.0,
+      "from": -115.857,
+      "to": 0.0,
+      "instant": false
+    },
+    {
+      "kind": "bass_swap",
+      "deck": "b",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "b",
+          "control": "low"
+        },
+        {
+          "deck": "a",
+          "control": "low"
+        }
+      ],
+      "start_bar": -2.0,
+      "end_bar": 0.0,
+      "from": -150.0,
+      "to": 0.0,
+      "instant": false
+    }
+  ],
+  "loop_roll": [
+    {
+      "kind": "loop_roll",
+      "deck": "a",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "a",
+          "control": "loop"
+        }
+      ],
+      "start_bar": -1.0,
+      "end_bar": 0.0,
+      "from": 1.0,
+      "to": 0.125,
+      "instant": false
+    },
+    {
+      "kind": "cut",
+      "deck": "b",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "b",
+          "control": "fader"
+        },
+        {
+          "deck": "a",
+          "control": "fader"
+        }
+      ],
+      "start_bar": 0.0,
+      "end_bar": 0.0,
+      "from": 0.0,
+      "to": 1.0,
+      "instant": true
+    }
+  ],
+  "reverb_out": [
+    {
+      "kind": "low_off",
+      "deck": "a",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "a",
+          "control": "low"
+        }
+      ],
+      "start_bar": -4.0,
+      "end_bar": -3.0,
+      "from": 0.0,
+      "to": -150.0,
+      "instant": false
+    },
+    {
+      "kind": "reverb_wash",
+      "deck": "a",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "a",
+          "control": "reverb"
+        }
+      ],
+      "start_bar": -4.0,
+      "end_bar": 0.0,
+      "from": -150.0,
+      "to": 120.0,
+      "instant": false
+    },
+    {
+      "kind": "fader_down",
+      "deck": "a",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "a",
+          "control": "fader"
+        }
+      ],
+      "start_bar": -2.0,
+      "end_bar": 0.0,
+      "from": 1.0,
+      "to": 0.0,
+      "instant": false
+    },
+    {
+      "kind": "fader_up",
+      "deck": "b",
+      "nth": 0,
+      "targets": [
+        {
+          "deck": "b",
+          "control": "fader"
+        }
+      ],
+      "start_bar": 0.0,
+      "end_bar": 0.0,
+      "from": 0.0,
+      "to": 1.0,
+      "instant": true
+    }
+  ]
+}

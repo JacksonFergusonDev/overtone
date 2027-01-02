@@ -176,26 +176,31 @@ fn place_platter(pose: &mut ChannelPose, angle: f32, source: DeckSource) {
     pose.lit[DeckControl::Loop as usize] = f32::from(u8::from(source.loop_bars > 0.0));
 }
 
+/// Where a deck's knobs and fader stand, as the picture and the list of moves
+/// measure them: knobs in degrees clockwise from noon, the fader `0.0..=1.0`.
+pub(super) fn readings(deck: &DeckAutomation) -> [(DeckControl, f32); 7] {
+    let send = |gain: f32| gain.clamp(0.0, 1.0) * 2.0 * KNOB_TRAVEL_DEG - KNOB_TRAVEL_DEG;
+    [
+        (DeckControl::High, eq_angle_from_gain(deck.high)),
+        (DeckControl::Mid, eq_angle_from_gain(deck.mid)),
+        (DeckControl::Low, eq_angle_from_gain(deck.low)),
+        (
+            DeckControl::Filter,
+            deck.filter.clamp(-1.0, 1.0) * KNOB_TRAVEL_DEG,
+        ),
+        (DeckControl::Echo, send(deck.echo_send)),
+        (DeckControl::Reverb, send(deck.reverb_send)),
+        (DeckControl::Fader, deck.fader.clamp(0.0, 1.0)),
+    ]
+}
+
 /// The mixer channel's knobs and fader, and which of them are moving.
 fn channel(now: &DeckAutomation, before: &DeckAutomation, after: &DeckAutomation) -> ChannelPose {
-    let read = |deck: &DeckAutomation| {
-        let send = |gain: f32| gain.clamp(0.0, 1.0) * 2.0 * KNOB_TRAVEL_DEG - KNOB_TRAVEL_DEG;
-        [
-            (DeckControl::High, eq_angle_from_gain(deck.high)),
-            (DeckControl::Mid, eq_angle_from_gain(deck.mid)),
-            (DeckControl::Low, eq_angle_from_gain(deck.low)),
-            (
-                DeckControl::Filter,
-                deck.filter.clamp(-1.0, 1.0) * KNOB_TRAVEL_DEG,
-            ),
-            (DeckControl::Echo, send(deck.echo_send)),
-            (DeckControl::Reverb, send(deck.reverb_send)),
-            (DeckControl::Fader, deck.fader.clamp(0.0, 1.0)),
-        ]
-    };
     let mut pose = ChannelPose::default();
-    for (((control, value), (_, was)), (_, will)) in
-        read(now).into_iter().zip(read(before)).zip(read(after))
+    for (((control, value), (_, was)), (_, will)) in readings(now)
+        .into_iter()
+        .zip(readings(before))
+        .zip(readings(after))
     {
         let full = if control == DeckControl::Fader {
             FADER_MOVING

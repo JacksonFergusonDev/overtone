@@ -1,0 +1,401 @@
+{
+  "panels": [
+    {
+      "x": 6.0,
+      "y": 6.0,
+      "width": 308.0,
+      "height": 438.0
+    },
+    {
+      "x": 320.0,
+      "y": 6.0,
+      "width": 360.0,
+      "height": 438.0
+    },
+    {
+      "x": 686.0,
+      "y": 6.0,
+      "width": 308.0,
+      "height": 438.0
+    }
+  ],
+  "controls": [
+    {
+      "id": {
+        "deck": "a",
+        "control": "platter"
+      },
+      "rect": {
+        "x": 18.0,
+        "y": 148.0,
+        "width": 256.0,
+        "height": 256.0
+      },
+      "label": {
+        "x": 14.0,
+        "y": 14.0,
+        "width": 44.0,
+        "height": 44.0
+      }
+    },
+    {
+      "id": {
+        "deck": "a",
+        "control": "loop"
+      },
+      "rect": {
+        "x": 166.0,
+        "y": 20.0,
+        "width": 132.0,
+        "height": 52.0
+      },
+      "label": {
+        "x": 166.0,
+        "y": 74.0,
+        "width": 132.0,
+        "height": 19.0
+      }
+    },
+    {
+      "id": {
+        "deck": "a",
+        "control": "tempo"
+      },
+      "rect": {
+        "x": 280.0,
+        "y": 160.0,
+        "width": 28.0,
+        "height": 210.0
+      },
+      "label": {
+        "x": 220.0,
+        "y": 126.0,
+        "width": 90.0,
+        "height": 19.0
+      }
+    },
+    {
+      "id": {
+        "deck": "a",
+        "control": "high"
+      },
+      "rect": {
+        "x": 416.0,
+        "y": 20.0,
+        "width": 60.0,
+        "height": 60.0
+      },
+      "label": {
+        "x": 406.0,
+        "y": 89.0,
+        "width": 80.0,
+        "height": 19.0
+      }
+    },
+    {
+      "id": {
+        "deck": "a",
+        "control": "mid"
+      },
+      "rect": {
+        "x": 416.0,
+        "y": 116.0,
+        "width": 60.0,
+        "height": 60.0
+      },
+      "label": {
+        "x": 406.0,
+        "y": 185.0,
+        "width": 80.0,
+        "height": 19.0
+      }
+    },
+    {
+      "id": {
+        "deck": "a",
+        "control": "low"
+      },
+      "rect": {
+        "x": 416.0,
+        "y": 212.0,
+        "width": 60.0,
+        "height": 60.0
+      },
+      "label": {
+        "x": 406.0,
+        "y": 281.0,
+        "width": 80.0,
+        "height": 19.0
+      }
+    },
+    {
+      "id": {
+        "deck": "a",
+        "control": "filter"
+      },
+      "rect": {
+        "x": 416.0,
+        "y": 308.0,
+        "width": 60.0,
+        "height": 60.0
+      },
+      "label": {
+        "x": 406.0,
+        "y": 377.0,
+        "width": 80.0,
+        "height": 19.0
+      }
+    },
+    {
+      "id": {
+        "deck": "a",
+        "control": "echo"
+      },
+      "rect": {
+        "x": 339.0,
+        "y": 23.0,
+        "width": 54.0,
+        "height": 54.0
+      },
+      "label": {
+        "x": 326.0,
+        "y": 86.0,
+        "width": 80.0,
+        "height": 19.0
+      }
+    },
+    {
+      "id": {
+        "deck": "a",
+        "control": "reverb"
+      },
+      "rect": {
+        "x": 339.0,
+        "y": 119.0,
+        "width": 54.0,
+        "height": 54.0
+      },
+      "label": {
+        "x": 326.0,
+        "y": 182.0,
+        "width": 80.0,
+        "height": 19.0
+      }
+    },
+    {
+      "id": {
+        "deck": "a",
+        "control": "fader"
+      },
+      "rect": {
+        "x": 347.0,
+        "y": 212.0,
+        "width": 38.0,
+        "height": 178.0
+      },
+      "label": null
+    },
+    {
+      "id": {
+        "deck": "b",
+        "control": "high"
+      },
+      "rect": {
+        "x": 524.0,
+        "y": 20.0,
+        "width": 60.0,
+        "height": 60.0
+      },
+      "label": {
+        "x": 514.0,
+        "y": 89.0,
+        "width": 80.0,
+        "height": 19.0
+      }
+    },
+    {
+      "id": {
+        "deck": "b",
+        "control": "mid"
+      },
+      "rect": {
+        "x": 524.0,
+        "y": 116.0,
+        "width": 60.0,
+        "height": 60.0
+      },
+      "label": {
+        "x": 514.0,
+        "y": 185.0,
+        "width": 80.0,
+        "height": 19.0
+      }
+    },
+    {
+      "id": {
+        "deck": "b",
+        "control": "low"
+      },
+      "rect": {
+        "x": 524.0,
+        "y": 212.0,
+        "width": 60.0,
+        "height": 60.0
+      },
+      "label": {
+        "x": 514.0,
+        "y": 281.0,
+        "width": 80.0,
+        "height": 19.0
+      }
+    },
+    {
+      "id": {
+        "deck": "b",
+        "control": "filter"
+      },
+      "rect": {
+        "x": 524.0,
+        "y": 308.0,
+        "width": 60.0,
+        "height": 60.0
+      },
+      "label": {
+        "x": 514.0,
+        "y": 377.0,
+        "width": 80.0,
+        "height": 19.0
+      }
+    },
+    {
+      "id": {
+        "deck": "b",
+        "control": "echo"
+      },
+      "rect": {
+        "x": 607.0,
+        "y": 23.0,
+        "width": 54.0,
+        "height": 54.0
+      },
+      "label": {
+        "x": 594.0,
+        "y": 86.0,
+        "width": 80.0,
+        "height": 19.0
+      }
+    },
+    {
+      "id": {
+        "deck": "b",
+        "control": "reverb"
+      },
+      "rect": {
+        "x": 607.0,
+        "y": 119.0,
+        "width": 54.0,
+        "height": 54.0
+      },
+      "label": {
+        "x": 594.0,
+        "y": 182.0,
+        "width": 80.0,
+        "height": 19.0
+      }
+    },
+    {
+      "id": {
+        "deck": "b",
+        "control": "fader"
+      },
+      "rect": {
+        "x": 615.0,
+        "y": 212.0,
+        "width": 38.0,
+        "height": 178.0
+      },
+      "label": null
+    },
+    {
+      "id": {
+        "deck": "b",
+        "control": "platter"
+      },
+      "rect": {
+        "x": 698.0,
+        "y": 148.0,
+        "width": 256.0,
+        "height": 256.0
+      },
+      "label": {
+        "x": 694.0,
+        "y": 14.0,
+        "width": 44.0,
+        "height": 44.0
+      }
+    },
+    {
+      "id": {
+        "deck": "b",
+        "control": "loop"
+      },
+      "rect": {
+        "x": 846.0,
+        "y": 20.0,
+        "width": 132.0,
+        "height": 52.0
+      },
+      "label": {
+        "x": 846.0,
+        "y": 74.0,
+        "width": 132.0,
+        "height": 19.0
+      }
+    },
+    {
+      "id": {
+        "deck": "b",
+        "control": "tempo"
+      },
+      "rect": {
+        "x": 960.0,
+        "y": 160.0,
+        "width": 28.0,
+        "height": 210.0
+      },
+      "label": {
+        "x": 900.0,
+        "y": 126.0,
+        "width": 90.0,
+        "height": 19.0
+      }
+    },
+    {
+      "id": {
+        "deck": null,
+        "control": "crossfader"
+      },
+      "rect": {
+        "x": 410.0,
+        "y": 404.0,
+        "width": 180.0,
+        "height": 30.0
+      },
+      "label": null
+    }
+  ],
+  "margins": [
+    {
+      "x": 0.0,
+      "y": 0.0,
+      "width": 0.0,
+      "height": 450.0
+    },
+    {
+      "x": 1000.0,
+      "y": 0.0,
+      "width": 0.0,
+      "height": 450.0
+    }
+  ]
+}

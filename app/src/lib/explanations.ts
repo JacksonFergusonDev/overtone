@@ -142,6 +142,12 @@ export const EXPLANATIONS = {
       "Candidates are ranked by how close the tempo is, whether the keys mix on the Camelot wheel, and whether vocals would clash. Quick Double plays its own audio and never writes to your files or crates.",
     ],
   },
+  crossfader: {
+    title: "Why the crossfader doesn't move",
+    intro: [
+      "Overtone mixes with the channel faders, one for each deck, so the crossfader stays centered. On your own mixer, leave it in the middle, or set each channel's crossfader assign switch to Thru if it has one.",
+    ],
+  },
   serato: {
     title: "How Serato sync works",
     intro: [

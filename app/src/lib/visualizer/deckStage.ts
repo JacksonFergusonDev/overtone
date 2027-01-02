@@ -5,11 +5,16 @@ import { afterPaint } from "./nativeStage";
 
 /** The backend calls that place the natively drawn deck view. */
 export interface DeckStageBackend {
-  deckLayout(width: number, height: number): Promise<DeckLayout>;
+  deckLayout(
+    width: number,
+    height: number,
+    captions: boolean,
+  ): Promise<DeckLayout>;
   showDeck(
     area: StageArea,
     colors: DeckStageColors,
     reducedMotion: boolean,
+    captions: boolean,
   ): Promise<void>;
   moveDeck(area: StageArea): Promise<void>;
   hideDeck(): Promise<void>;
@@ -34,6 +39,12 @@ export class DeckStage {
   private area: StageArea | null = null;
   /** The window's scale when `area` was sent: Rust draws in its pixels. */
   private scale = 0;
+  /** What the last show asked for, to ask again with other captions. */
+  private look: {
+    colors: DeckStageColors;
+    reducedMotion: boolean;
+    captions: boolean;
+  } | null = null;
 
   constructor(
     private readonly backend: DeckStageBackend,
@@ -46,19 +57,36 @@ export class DeckStage {
     area: StageArea,
     colors: DeckStageColors,
     reducedMotion: boolean,
+    captions: boolean,
   ): Promise<void> {
+    this.look = { colors, reducedMotion, captions };
     const call = ++this.calls;
     this.wanted = true;
     this.area = area;
     this.scale = window.devicePixelRatio;
     try {
-      await this.backend.showDeck(area, colors, reducedMotion);
+      await this.backend.showDeck(area, colors, reducedMotion, captions);
     } catch (err) {
       if (call !== this.calls) return;
       this.hide();
       throw err;
     }
     if (call === this.calls) this.onShown(true);
+  }
+
+  /**
+   * Draws with or without room for captions from now on, without taking the
+   * picture down.
+   */
+  async recaption(captions: boolean): Promise<void> {
+    if (!this.wanted || this.area === null || this.look === null) return;
+    if (this.look.captions === captions) return;
+    await this.show(
+      this.area,
+      this.look.colors,
+      this.look.reducedMotion,
+      captions,
+    );
   }
 
   /** Follows the picture's place in the page. Cheap to call again. */
