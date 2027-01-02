@@ -158,6 +158,8 @@ Toggle **Vocal Duck** alongside any preset to duck the non-vocal deck's mids aut
 
 Each deck's anchor menu lists every detected drop alongside any Serato hot cues saved in the file. Below the two drop-locked waveforms, the candidate list ranks playable tracks by tempo closeness, Camelot key compatibility, and vocal overlap; press `J` and `K` (or click any row) to cycle candidate Track Bs while Deck A stays cached in memory, drag any candidate onto Deck A or Deck B (or click its **A** / **B** buttons) to replace either deck, drag 1 or 2 tracks from the track table onto **Quick Double** in the sidebar, or right-click tracks anywhere in the table or candidate list. A library track that is playing carries on when you open Quick Double, and the decks you pick load paused; press `Space` or **Play** to stop the track and start the double. A playing double likewise carries on when you leave, until you play a track. Overtone never writes anything to your audio files or DJ crates from Quick Double.
 
+**Deck** (or `V`) puts a picture of two decks and a mixer in place of the candidate list, with the transport and waveforms still above it. The knobs, faders, and platters sit where the audio engine has them at that moment of the transition, including when you pause, scrub, or change the preset: EQ knobs are flat at noon and off fully left, the filter knob cuts highs to the left and lows to the right, and the crossfader stays centered because the transitions use the channel faders. A control that is moving lights up in its deck's color. A deck in a loop shows the loop length, and a backspin or brake turns its platter the way it sounds. The tempo slider on Deck B shows how far it is stretched. With **Reduce motion** on, the platters hold still unless a move spins them. The deck view is not in the phone layout.
+
 Choose **Save transition** to keep a setup, or **Add to block…** to save it and chain the two tracks in a [block](blocks.md).
 
 ## Check metadata, sound, and files
@@ -284,6 +286,7 @@ Press `D` from the track table to load the focused or selected tracks into **Qui
 | `A` / `B` | Solo Deck A or Deck B |
 | `E` | Next transition preset |
 | `T` | Show or hide **Tune** |
+| `V` | Show or hide the deck view |
 | `M` | Switch between **Master Tempo** and **Repitch** |
 | `R` / `Shift R` | Jump 8 or 16 bars before the drop |
 | `0` | Jump straight to the drop downbeat |
