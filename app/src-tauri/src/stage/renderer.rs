@@ -1306,9 +1306,12 @@ mod tests {
         });
     }
 
-    /// The last frame's size and top left pixel.
+    /// A frame's width, height, and top left pixel.
+    type Frame = (u32, u32, [u8; 4]);
+
+    /// The last frame shown.
     #[derive(Clone, Default)]
-    struct Seen(Arc<Mutex<Option<(u32, u32, [u8; 4])>>>);
+    struct Seen(Arc<Mutex<Option<Frame>>>);
 
     impl Sink for Seen {
         fn ready(&self) -> bool {
@@ -1375,7 +1378,7 @@ mod tests {
                 .unwrap();
             assert_eq!(answer.recv_timeout(PATIENCE), Ok(Ok(())));
         };
-        let wait_for_frame = |what: &str, done: &dyn Fn((u32, u32, [u8; 4])) -> bool| {
+        let wait_for_frame = |what: &str, done: &dyn Fn(Frame) -> bool| {
             let until = Instant::now() + PATIENCE;
             loop {
                 let last = *seen.0.lock().unwrap();
