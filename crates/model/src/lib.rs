@@ -11,6 +11,7 @@ mod known;
 mod block;
 mod companion;
 mod conversion;
+mod deck;
 mod dj_set;
 mod double;
 mod error_code;
@@ -35,6 +36,9 @@ pub use block::{
 };
 pub use companion::{CompanionOpKind, DeviceId, HostId, OpId, RemoteTrackId, RemoteVibeId};
 pub use conversion::{Conversion, ConversionStatus};
+pub use deck::{
+    ChannelPose, DeckControl, DeckControlId, DeckLayout, DeckLayoutItem, DeckPose, LayoutRect,
+};
 pub use dj_set::{SetAnalysis, SetChapter, SetStereo};
 pub use double::{
     DeckSide, DoubleAnchor, DoubleAnchorKind, DoubleCompatibility, DoubleDeckSummary,

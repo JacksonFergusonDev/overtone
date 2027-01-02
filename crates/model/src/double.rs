@@ -60,6 +60,23 @@ pub enum DoubleTransitionPreset {
     LoopRoll,
 }
 
+impl DoubleTransitionPreset {
+    pub const ALL: [Self; 12] = [
+        Self::BreakdownBlend,
+        Self::DropSwitchup,
+        Self::DoubleDrop,
+        Self::ExtendedPhrase,
+        Self::FilterSweep,
+        Self::EchoOutWash,
+        Self::EqBlend,
+        Self::Backspin,
+        Self::Brake,
+        Self::EchoOut,
+        Self::ReverbOut,
+        Self::LoopRoll,
+    ];
+}
+
 /// Degrees an EQ knob travels each side of noon.
 pub const EQ_KNOB_TRAVEL_DEG: f32 = 150.0;
 

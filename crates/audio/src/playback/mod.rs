@@ -30,7 +30,7 @@ use overtone_model::{
 };
 use rtrb::{Consumer, RingBuffer};
 
-use crate::double::DoubleSession;
+use crate::double::{DeckTimeline, DoubleSession};
 use crate::visualizer::VisualizerDsp;
 
 use control::audio_control_loop;
@@ -79,6 +79,9 @@ struct SharedState {
     double_active: AtomicBool,
     double_drop_ms: AtomicU64,
     double_controls: Mutex<DoubleLiveControls>,
+    /// What the deck view needs from the loaded double. Never touched by the
+    /// audio callback.
+    double_deck: Mutex<Option<Arc<DeckTimeline>>>,
     volume_bits: AtomicU32,
     played_frames: AtomicU64,
     sample_rate: AtomicU32,
@@ -108,6 +111,7 @@ impl SharedState {
             double_active: AtomicBool::new(false),
             double_drop_ms: AtomicU64::new(0),
             double_controls: Mutex::new(DoubleLiveControls::default()),
+            double_deck: Mutex::new(None),
             volume_bits: AtomicU32::new(0.8_f32.to_bits()),
             played_frames: AtomicU64::new(0),
             sample_rate: AtomicU32::new(48_000),
@@ -233,6 +237,16 @@ struct VisualizerTap {
     dsp: VisualizerDsp,
     scratch: Vec<f32>,
     last_flush_gen: u64,
+}
+
+/// The loaded double as it stands now, for drawing its decks.
+#[derive(Debug, Clone)]
+pub struct DeckView {
+    pub timeline: Arc<DeckTimeline>,
+    pub controls: DoubleLiveControls,
+    /// What the output device has taken, as `DoublePlaybackState` counts it.
+    pub position_sec: f64,
+    pub playing: bool,
 }
 
 /// Thread-safe handle to the native Rust audio playback engine.
@@ -393,6 +407,24 @@ impl PlaybackEngine {
 
     pub fn double_state(&self) -> DoublePlaybackState {
         self.shared.double_snapshot()
+    }
+
+    /// The loaded double for the deck view, or `None` while Quick Double
+    /// doesn't hold the engine. Cheap enough to call every frame, and it
+    /// never waits for the audio callback.
+    pub fn deck_view(&self) -> Option<DeckView> {
+        if !self.shared.double_active.load(Ordering::Acquire) {
+            return None;
+        }
+        let timeline = Arc::clone(self.shared.double_deck.lock().ok()?.as_ref()?);
+        let controls = *self.shared.double_controls.lock().ok()?;
+        let rate = f64::from(self.shared.sample_rate.load(Ordering::Relaxed).max(1));
+        Some(DeckView {
+            timeline,
+            controls,
+            position_sec: self.shared.played_frames.load(Ordering::Relaxed) as f64 / rate,
+            playing: self.shared.playing.load(Ordering::Relaxed),
+        })
     }
 
     /// Drains newly played audio from the lock-free visualizer tap, runs
@@ -805,6 +837,7 @@ mod tests {
             drop_frame: 24_000,
             bar_frames: 12_000,
             curve_step_frames: 4_800,
+            tempo_ratio_b: 1.0,
             deck_a: deck.clone(),
             deck_b: deck,
             initial_controls: DoubleLiveControls::default(),
@@ -835,6 +868,7 @@ mod tests {
             drop_frame: sr as usize * 4,
             bar_frames: sr as usize * 2,
             curve_step_frames: 4_800,
+            tempo_ratio_b: 1.0,
             deck_a: deck.clone(),
             deck_b: deck,
             initial_controls: DoubleLiveControls::default(),
@@ -870,7 +904,14 @@ mod tests {
         let seeked = engine.double_seek(5.5);
         assert!((seeked.position_sec - 5.5).abs() < 0.05);
 
+        // The deck view reads the same position and controls.
+        let view = engine.deck_view().expect("a double is loaded");
+        assert!(!view.playing);
+        assert!((view.position_sec - 5.5).abs() < 0.05);
+        assert_eq!(view.controls.solo, Some(DeckSide::A));
+
         let stopped = engine.double_stop();
         assert!(!stopped.active);
+        assert!(engine.deck_view().is_none());
     }
 }

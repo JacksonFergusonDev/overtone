@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use crate::double::{DoubleMixer, DoubleSession};
+use crate::double::{DeckTimeline, DoubleMixer, DoubleSession};
 
 use super::decode_session::DecodeSession;
 use super::stream::{ActiveStream, PLAYBACK_RING_SAMPLES, open_output_stream};
@@ -439,6 +439,9 @@ fn load_double_deck(
     shared.double_drop_ms.store(drop_ms, Ordering::Relaxed);
     if let Ok(mut guard) = shared.double_controls.lock() {
         *guard = session.initial_controls.sanitized();
+    }
+    if let Ok(mut guard) = shared.double_deck.lock() {
+        *guard = Some(Arc::new(DeckTimeline::of(&session)));
     }
     shared.double_active.store(true, Ordering::Release);
 

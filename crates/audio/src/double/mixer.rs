@@ -107,12 +107,17 @@ impl DoubleDeckAudio {
 
     #[inline]
     fn vocal_at(&self, frame_idx: isize, step_frames: usize) -> f32 {
-        if self.vocal_curve.is_empty() || frame_idx < 0 || step_frames == 0 {
-            return 0.0;
-        }
-        let bucket = (frame_idx.unsigned_abs() / step_frames).min(self.vocal_curve.len() - 1);
-        self.vocal_curve[bucket]
+        vocal_at(&self.vocal_curve, frame_idx, step_frames)
     }
+}
+
+/// The vocal activity at a frame of a deck's samples, sampled every `step_frames`.
+#[inline]
+pub(super) fn vocal_at(curve: &[f32], frame_idx: isize, step_frames: usize) -> f32 {
+    if curve.is_empty() || frame_idx < 0 || step_frames == 0 {
+        return 0.0;
+    }
+    curve[(frame_idx.unsigned_abs() / step_frames).min(curve.len() - 1)]
 }
 
 /// Immutable prepared buffers and timeline geometry handed to [`DoubleMixer`] or
@@ -124,6 +129,9 @@ pub struct DoubleSession {
     pub drop_frame: usize,
     pub bar_frames: usize,
     pub curve_step_frames: usize,
+    /// How much faster Deck B plays than its file to match Deck A's tempo
+    /// (`1.0` is unchanged).
+    pub tempo_ratio_b: f64,
     pub deck_a: DoubleDeckAudio,
     pub deck_b: DoubleDeckAudio,
     pub initial_controls: DoubleLiveControls,
@@ -186,7 +194,7 @@ impl DoubleMixer {
             / f64::from(src_sr))
         .round() as u64;
         let controls = session.initial_controls.sanitized();
-        let shift = compute_shift_frames(&session, controls);
+        let shift = compute_shift_frames(session.bar_frames, session.sample_rate, controls);
         #[allow(clippy::cast_possible_truncation)]
         let smooth_alpha = (1.0 - (-1.0 / (0.006 * f64::from(out_sr))).exp()) as f32;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -291,7 +299,8 @@ impl DoubleMixer {
     /// Updates live transition/bass-owner/solo/nudge/bar-offset controls without interrupting playback.
     pub fn set_controls(&mut self, next: DoubleLiveControls) {
         let next = next.sanitized();
-        let new_shift = compute_shift_frames(&self.session, next);
+        let new_shift =
+            compute_shift_frames(self.session.bar_frames, self.session.sample_rate, next);
         if new_shift != self.active_shift_b {
             self.prev_shift_b = self.active_shift_b;
             self.active_shift_b = new_shift;
@@ -551,12 +560,17 @@ impl DoubleMixer {
     }
 }
 
-fn compute_shift_frames(session: &DoubleSession, controls: DoubleLiveControls) -> isize {
-    let bar = isize::try_from(session.bar_frames).unwrap_or(0);
+/// How many frames of the session Deck B is shifted later by the bar offset and nudge.
+pub(super) fn compute_shift_frames(
+    bar_frames: usize,
+    sample_rate: u32,
+    controls: DoubleLiveControls,
+) -> isize {
+    let bar = isize::try_from(bar_frames).unwrap_or(0);
     let bar_shift = (controls.bar_offset_b as isize).saturating_mul(bar);
     #[allow(clippy::cast_possible_truncation)]
     let nudge_shift =
-        (f64::from(controls.nudge_ms) / 1000.0 * f64::from(session.sample_rate)).round() as isize;
+        (f64::from(controls.nudge_ms) / 1000.0 * f64::from(sample_rate)).round() as isize;
     bar_shift.saturating_add(nudge_shift)
 }
 
@@ -577,6 +591,7 @@ mod tests {
             drop_frame,
             bar_frames: 48_000,
             curve_step_frames: 4_800,
+            tempo_ratio_b: 1.0,
             deck_a: DoubleDeckAudio {
                 samples: Arc::new(samples_a),
                 anchor_frame: drop_frame,
