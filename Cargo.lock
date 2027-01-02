@@ -5026,6 +5026,7 @@ dependencies = [
  "overtone-audio",
  "overtone-ffmpeg",
  "overtone-fs",
+ "overtone-identify",
  "overtone-library",
  "overtone-metadata",
  "overtone-model",
@@ -5080,6 +5081,21 @@ dependencies = [
  "sysinfo",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "overtone-identify"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "crc32fast",
+ "overtone-model",
+ "realfft",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "ureq",
+ "uuid",
 ]
 
 [[package]]

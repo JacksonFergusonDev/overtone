@@ -14,6 +14,7 @@ mod conversion;
 mod dj_set;
 mod double;
 mod error_code;
+mod identify;
 mod import_check;
 mod integrity;
 mod key;
@@ -42,6 +43,7 @@ pub use double::{
     EchoDivision, TransitionAnchor, TransitionCurve,
 };
 pub use error_code::ErrorCode;
+pub use identify::{IdentifiedSong, IdentifyProvider};
 pub use import_check::{ImportCheck, ImportFinding, ImportIssue, ImportSeverity};
 pub use integrity::IntegrityCheck;
 pub use key::MusicalKey;

@@ -8,6 +8,7 @@ pub mod duplicates;
 pub mod export;
 pub mod health;
 pub mod history;
+pub mod identify;
 pub mod key_bpm;
 pub mod meta;
 pub mod plans;

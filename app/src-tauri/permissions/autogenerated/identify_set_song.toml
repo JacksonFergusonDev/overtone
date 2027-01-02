@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-identify-set-song"
+description = "Enables the identify_set_song command without any pre-configured scope."
+commands.allow = ["identify_set_song"]
+
+[[permission]]
+identifier = "deny-identify-set-song"
+description = "Denies the identify_set_song command without any pre-configured scope."
+commands.deny = ["identify_set_song"]

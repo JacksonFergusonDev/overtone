@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { DjSet } from "../bindings/DjSet";
+import type { IdentifiedSong } from "../bindings/IdentifiedSong";
 import type { SetAnalysis } from "../bindings/SetAnalysis";
 import type { SetCatalog } from "../bindings/SetCatalog";
 import type { SetChapter } from "../bindings/SetChapter";
@@ -19,6 +20,7 @@ interface SetNotes {
   source: RecordingSource;
   genre: string;
   tracklist: SetChapter[];
+  identified: IdentifiedSong[];
 }
 
 const emptyNotes: SetNotes = {
@@ -28,6 +30,7 @@ const emptyNotes: SetNotes = {
   source: "",
   genre: "",
   tracklist: [],
+  identified: [],
 };
 
 function readNotes(path: string): SetNotes {

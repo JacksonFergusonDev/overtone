@@ -24,8 +24,8 @@ use commands::history;
 #[cfg(desktop)]
 use commands::mirror;
 use commands::{
-    apple, backups, blocks, check, collection, companion, double, files, library, metadata, player,
-    quality, set_plans, sets, stage as native, sync, tags, update, vibes,
+    apple, backups, blocks, check, collection, companion, double, files, identify, library,
+    metadata, player, quality, set_plans, sets, stage as native, sync, tags, update, vibes,
 };
 pub use error::CommandError;
 pub use state::AppState;
@@ -90,6 +90,9 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         sets::set_waveform_preview,
         sets::set_open_link,
         sets::open_credit,
+        identify::identify_provider,
+        identify::set_identify_provider,
+        identify::identify_set_song,
         check::check_reveal_file,
         vibes::list_vibes,
         vibes::create_vibe,
@@ -466,6 +469,11 @@ mod tests {
             ("list_vibes", serde_json::json!({})),
             ("list_roots", serde_json::json!({})),
             ("set_catalog", serde_json::json!({})),
+            ("identify_provider", serde_json::json!({})),
+            (
+                "set_identify_provider",
+                serde_json::json!({ "provider": "shazam" }),
+            ),
             ("create_vibe", serde_json::json!({ "path": "Dubs/Deep" })),
             ("sync_history", serde_json::json!({ "limit": 5 })),
             ("sync_backups", serde_json::json!({ "limit": 5 })),
