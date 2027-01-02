@@ -48,6 +48,35 @@ function themeColors(): DeckStageColors {
   };
 }
 
+/**
+ * Calls `changed` when `element` may have moved or resized: its size, anything
+ * in its view, scrolling, or the window. Nothing runs while the page is still.
+ */
+function watchPlace(element: Element, changed: () => void): () => void {
+  const view = element.closest(".view") ?? element;
+  // jsdom has no ResizeObserver.
+  const sizes =
+    typeof ResizeObserver === "function" ? new ResizeObserver(changed) : null;
+  sizes?.observe(element);
+  sizes?.observe(view);
+  const content = new MutationObserver(changed);
+  content.observe(view, {
+    attributes: true,
+    characterData: true,
+    childList: true,
+    subtree: true,
+  });
+  // Scrolling doesn't bubble, so catch it on the way down.
+  window.addEventListener("scroll", changed, true);
+  window.addEventListener("resize", changed);
+  return () => {
+    sizes?.disconnect();
+    content.disconnect();
+    window.removeEventListener("scroll", changed, true);
+    window.removeEventListener("resize", changed);
+  };
+}
+
 /** The names of the controls, over the picture Rust draws. */
 function DeckLabels({ layout }: { layout: DeckLayout }) {
   return layout.controls.map(({ id, label }) => {
@@ -64,8 +93,9 @@ function DeckLabels({ layout }: { layout: DeckLayout }) {
           top: label.y,
           width: label.width,
           height: label.height,
+          // Never under 11 px: the layout's label boxes are that tall.
           fontSize: Math.min(
-            Math.max(label.height * (letter ? 0.55 : 0.8), 9),
+            Math.max(label.height * (letter ? 0.55 : 0.8), 11),
             letter ? 30 : 16,
           ),
         }}
@@ -95,34 +125,35 @@ export function DeckView({ active }: { active: boolean }) {
     element.scrollIntoView?.({ block: "nearest" });
     let up = false;
     let stopped = false;
-    let next = 0;
-    // The view scrolls and its neighbors change height, neither of which a
-    // resize observer reports, so look every frame and send only changes.
+    let pending = 0;
     const follow = () => {
+      pending = 0;
       const area = areaOf(element);
-      if (area.width > 0 && area.height > 0) {
-        setSize((was) =>
-          was?.width === area.width && was.height === area.height
-            ? was
-            : { width: area.width, height: area.height },
-        );
-        if (up) {
-          deckStage.move(area);
-        } else {
-          up = true;
-          deckStage
-            .show(area, themeColors(), reducedMotion)
-            .catch((err: unknown) => {
-              if (!stopped) setDeckFailure(errorMessage(err));
-            });
-        }
+      if (area.width <= 0 || area.height <= 0) return;
+      setSize((was) =>
+        was?.width === area.width && was.height === area.height
+          ? was
+          : { width: area.width, height: area.height },
+      );
+      if (up) {
+        deckStage.move(area);
+      } else {
+        up = true;
+        deckStage
+          .show(area, themeColors(), reducedMotion)
+          .catch((err: unknown) => {
+            if (!stopped) setDeckFailure(errorMessage(err));
+          });
       }
-      next = requestAnimationFrame(follow);
     };
     follow();
+    const unwatch = watchPlace(element, () => {
+      pending ||= requestAnimationFrame(follow);
+    });
     return () => {
       stopped = true;
-      cancelAnimationFrame(next);
+      cancelAnimationFrame(pending);
+      unwatch();
       deckStage.hide();
     };
   }, [show, theme, reducedMotion]);

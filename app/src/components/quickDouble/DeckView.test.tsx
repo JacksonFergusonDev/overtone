@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DeckLayout } from "../../bindings/DeckLayout";
 import { useQuickDouble } from "../../store/quickDouble";
@@ -42,6 +42,20 @@ async function openDouble() {
   return app;
 }
 
+/** Answers media queries as a window of this height would. */
+function windowHeight(height: number) {
+  vi.spyOn(window, "matchMedia").mockImplementation(
+    (query) =>
+      ({
+        matches: [...query.matchAll(/max-height: (\d+)px/g)].some(
+          ([, most]) => height <= Number(most),
+        ),
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }) as unknown as MediaQueryList,
+  );
+}
+
 const window_ = () =>
   document.documentElement.classList.contains("native-deck");
 
@@ -70,6 +84,8 @@ describe("the deck view", () => {
     // Asked once for a size, not every frame.
     expect(backend.deckLayout).toHaveBeenCalledTimes(1);
     expect(backend.deckLayout).toHaveBeenCalledWith(640, 280);
+    // Still: nothing is measured or sent again while the page is.
+    expect(backend.moveDeck).not.toHaveBeenCalled();
 
     await user.keyboard("v");
     expect(screen.queryByRole("img", { name: /^Deck view/ })).toBeNull();
@@ -112,5 +128,64 @@ describe("the deck view", () => {
 
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(window_()).toBe(true));
+  });
+
+  it("folds up around the deck in a short window, losing no control", async () => {
+    windowHeight(560);
+    const { user } = await openDouble();
+    const preset = () =>
+      screen.queryByRole("combobox", { name: "Transition preset" });
+    // Closed, nothing changes.
+    expect(preset()).toBeNull();
+    expect(screen.getByRole("button", { name: "-5ms" })).toBeInTheDocument();
+
+    const toggle = screen.getByRole("button", { name: "Deck" });
+    toggle.focus();
+    await user.keyboard("{Enter}");
+    expect(toggle).toHaveFocus();
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(preset()).not.toBeNull();
+    for (const name of ["-5ms", "Vocal Duck", "Bass", "Solo", "Master Tempo"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+
+    await user.selectOptions(preset()!, "eq_blend");
+    expect(backend.doubleSetControls).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        transition: expect.objectContaining({ preset: "eq_blend" }),
+      }),
+    );
+
+    await user.click(screen.getByRole("button", { name: /Tune/ }));
+    for (const name of [
+      "-5ms",
+      "+4b",
+      "Vocal Duck",
+      "Master Tempo",
+      "32b window",
+    ]) {
+      expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    }
+    expect(screen.getByRole("button", { name: /Swap A/ })).toBeInTheDocument();
+    for (const side of ["A", "B"]) {
+      const deck = screen.getByRole("group", { name: `Deck ${side} settings` });
+      expect(
+        within(deck).getByRole("combobox", { name: `Deck ${side} anchor` }),
+      ).toBeInTheDocument();
+      expect(
+        within(deck).getByRole("button", { name: "Solo" }),
+      ).toBeInTheDocument();
+    }
+  });
+
+  it("keeps the full layout in a tall window", async () => {
+    windowHeight(1200);
+    const { user } = await openDouble();
+    await user.keyboard("v");
+    expect(screen.getByRole("img", { name: /^Deck view/ })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("combobox", { name: "Transition preset" }),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "-5ms" })).toBeInTheDocument();
   });
 });

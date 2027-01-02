@@ -32,6 +32,8 @@ export class DeckStage {
   private calls = 0;
   private wanted = false;
   private area: StageArea | null = null;
+  /** The window's scale when `area` was sent: Rust draws in its pixels. */
+  private scale = 0;
 
   constructor(
     private readonly backend: DeckStageBackend,
@@ -48,6 +50,7 @@ export class DeckStage {
     const call = ++this.calls;
     this.wanted = true;
     this.area = area;
+    this.scale = window.devicePixelRatio;
     try {
       await this.backend.showDeck(area, colors, reducedMotion);
     } catch (err) {
@@ -58,10 +61,17 @@ export class DeckStage {
     if (call === this.calls) this.onShown(true);
   }
 
-  /** Follows the picture's place in the page. Cheap to call every frame. */
+  /** Follows the picture's place in the page. Cheap to call again. */
   move(area: StageArea): void {
-    if (!this.wanted || (this.area !== null && same(this.area, area))) return;
+    const scale = window.devicePixelRatio;
+    if (
+      !this.wanted ||
+      (this.area !== null && same(this.area, area) && this.scale === scale)
+    ) {
+      return;
+    }
     this.area = area;
+    this.scale = scale;
     void this.backend.moveDeck(area).catch(() => undefined);
   }
 
