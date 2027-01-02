@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-identify-provider"
+description = "Enables the set_identify_provider command without any pre-configured scope."
+commands.allow = ["set_identify_provider"]
+
+[[permission]]
+identifier = "deny-set-identify-provider"
+description = "Denies the set_identify_provider command without any pre-configured scope."
+commands.deny = ["set_identify_provider"]

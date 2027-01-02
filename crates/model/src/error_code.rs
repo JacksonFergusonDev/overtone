@@ -31,6 +31,8 @@ named_enum! {
         Ffmpeg => "ffmpeg",
         FfmpegMissing => "ffmpeg_missing",
         FieldNotAllowed => "field_not_allowed",
+        /// A song identification service couldn't be reached or understood.
+        Identify => "identify",
         Internal => "internal",
         InvalidBlock => "invalid_block",
         /// The two decks of a Quick Double hold the same track.
@@ -45,6 +47,8 @@ named_enum! {
         NotFound => "not_found",
         PlayHistory => "play_history",
         ProtectedPath => "protected_path",
+        /// A service is paused, or its request limit is used up.
+        RateLimited => "rate_limited",
         Rekordbox => "rekordbox",
         RekordboxDb => "rekordbox_db",
         RekordboxDbChanged => "rekordbox_db_changed",
@@ -104,6 +108,7 @@ mod tests {
                 "ffmpeg",
                 "ffmpeg_missing",
                 "field_not_allowed",
+                "identify",
                 "internal",
                 "invalid_block",
                 "invalid_pair",
@@ -116,6 +121,7 @@ mod tests {
                 "not_found",
                 "play_history",
                 "protected_path",
+                "rate_limited",
                 "rekordbox",
                 "rekordbox_db",
                 "rekordbox_db_changed",

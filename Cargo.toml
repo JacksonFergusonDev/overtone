@@ -63,6 +63,7 @@ strip = true
 # `beat-this` models return `anyhow::Result`, so the Core ML wrapper does too.
 anyhow = "1"
 beat-this = { version = "1.1.0", default-features = false }
+base64 = "0.23.1"
 blake3 = "1.8.8"
 caseless = "0.2.2"
 bytemuck = "1.25.2"
@@ -71,6 +72,7 @@ sha2 = "0.11.3"
 clap = { version = "4", features = ["derive"] }
 comfy-table = "8.0.1"
 cpal = "0.18.2"
+crc32fast = "1.5.6"
 # Benchmarks, run by hand with `just bench`. See engineering/decisions/benchmarks-and-property-tests.md.
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 dirs = "7"
@@ -141,6 +143,7 @@ tokio-util = { version = "0.7", default-features = false, features = ["io"] }
 overtone-audio = { path = "crates/audio", default-features = false }
 overtone-audio-format = { path = "crates/audio-format" }
 overtone-companion = { path = "crates/companion" }
+overtone-identify = { path = "crates/identify" }
 overtone-library = { path = "crates/library" }
 overtone-sync-serato = { path = "crates/sync-serato" }
 overtone-sync-rekordbox = { path = "crates/sync-rekordbox" }

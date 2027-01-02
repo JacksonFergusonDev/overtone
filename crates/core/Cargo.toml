@@ -22,6 +22,7 @@ desktop-workflows = [
     "dep:caseless",
     "dep:image",
     "dep:overtone-apple-helper",
+    "dep:overtone-identify",
     "dep:overtone-metadata",
     "dep:sevenz-rust2",
     "dep:strsim",
@@ -35,6 +36,7 @@ desktop-workflows = [
 overtone-apple-helper = { workspace = true, optional = true }
 overtone-audio.workspace = true
 overtone-ffmpeg.workspace = true
+overtone-identify = { workspace = true, optional = true }
 overtone-metadata = { workspace = true, optional = true }
 overtone-fs.workspace = true
 overtone-library.workspace = true

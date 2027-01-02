@@ -1,3 +1,4 @@
+import type { IdentifyProvider } from "../bindings/IdentifyProvider";
 import type { BackupInfo } from "../bindings/BackupInfo";
 import type { BackupPolicy } from "../bindings/BackupPolicy";
 import type { CheckFailure } from "../bindings/CheckFailure";
@@ -1125,6 +1126,7 @@ export function createMockBackend(): Backend {
 
   const setFolders: string[] = [];
   const setRecordings: DjSet[] = [];
+  let identifyProvider: IdentifyProvider | null = null;
   const normalizeFolder = (path: string): string =>
     path.length > 1 ? path.replace(/\/+$/, "") : path;
   const makeMockSet = (folder: string): DjSet => {
@@ -1315,6 +1317,27 @@ export function createMockBackend(): Backend {
     setWaveformPreview: async (path) =>
       clone(waveformFor(setSeed(path)).buckets),
     setPrepareAnalysis: async () => null,
+    identifyProvider: async () => identifyProvider,
+    setIdentifyProvider: async (provider) => {
+      identifyProvider = provider;
+      return null;
+    },
+    identifySetSong: async (_path, positionSec) => {
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      // Every third minute holds a song nobody knows.
+      if (Math.floor(positionSec / 60) % 3 === 2) return null;
+      const track =
+        state.tracks[Math.floor(positionSec / 60) % state.tracks.length];
+      return {
+        provider: "shazam",
+        title: track.tags.title ?? "Untitled",
+        artist: track.tags.artist ?? "",
+        isrc: null,
+        url: "https://www.shazam.com/",
+        speed_percent: 2.3,
+        heard_at_sec: Math.max(0, positionSec - 12),
+      };
+    },
     setPlay: async (path, startSec) => {
       const rec = setRecordings.find((entry) => entry.path === path);
       const durationSec = (rec?.properties.duration_ms ?? 3_600_000) / 1000;

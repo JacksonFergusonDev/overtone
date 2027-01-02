@@ -393,3 +393,7 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
+
+## SongRec
+
+`crates/identify/src/shazam/signature.rs` is a Rust port of the audio fingerprint in [SongRec](https://github.com/marin-m/SongRec) by marin-m (`src/fingerprinting/algorithm.rs` and `signature_format.rs`, compared with `songrec-lib` 0.5.4), and the request in `crates/identify/src/shazam/mod.rs` follows its `communication.rs`. SongRec is licensed GPL-3.0 (`songrec-lib` declares GPL-3.0 or later), which Overtone's GPL-3.0-only license is compatible with.

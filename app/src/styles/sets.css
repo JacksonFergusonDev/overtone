@@ -362,6 +362,10 @@
   min-height: 38px;
 }
 
+.sets-speed {
+  white-space: nowrap;
+}
+
 .sets-lookup {
   grid-column: 1 / -1;
   display: flex;

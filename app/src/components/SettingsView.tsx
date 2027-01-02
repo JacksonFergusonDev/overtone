@@ -40,6 +40,7 @@ import { CompanionCard } from "./CompanionSettings";
 import { MirrorCard } from "./MirrorSettings";
 import { LibraryBackupsCard } from "./LibraryBackups";
 import { FilesCard, LookupCard } from "./FilesSettings";
+import { IdentifyCard } from "./IdentifiedSongs";
 import { VisualizerCreditLink } from "./VisualizerCreditLink";
 
 const ANDROID_DEFAULT_MUSIC_DIR = "/storage/emulated/0/Music";
@@ -600,6 +601,7 @@ export function SettingsView() {
       </Group>
       <Group id="metadata">
         <LookupCard />
+        <IdentifyCard />
         <FilesCard />
       </Group>
       <Group id="playback">

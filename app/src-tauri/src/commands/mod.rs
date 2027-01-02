@@ -22,6 +22,7 @@ pub mod energy;
 pub mod files;
 #[cfg(desktop)]
 pub mod history;
+pub mod identify;
 pub mod library;
 pub mod metadata;
 #[cfg(desktop)]
