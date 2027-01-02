@@ -730,6 +730,7 @@ fn prepare_deck_audio(
         solo: None,
         nudge_ms: request.nudge_ms.unwrap_or(auto_micro_offset_ms),
         bar_offset_b: request.bar_offset_b,
+        without: None,
     }
     .sanitized();
     let nudge_ms = sanitized_controls.nudge_ms;
@@ -959,6 +960,7 @@ pub fn build_double_session(
             solo: None,
             nudge_ms: audio.nudge_ms,
             bar_offset_b: audio.bar_offset_b,
+            without: None,
         },
     };
 

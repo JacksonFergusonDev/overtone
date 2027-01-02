@@ -398,6 +398,7 @@ mod tests {
             solo: None,
             nudge_ms: 0.0,
             bar_offset_b: 0,
+            without: None,
             error: None,
         };
         let transport = now_playing_transport(&double);

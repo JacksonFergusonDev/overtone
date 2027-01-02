@@ -309,7 +309,10 @@ Added with the [deck view](decisions/deck-view.md). The picture itself is covere
 - [ ] In the packaged app, captions, rings, and lines sit on their controls at 840 × 560, 1280 × 800, and a large window, and in each theme. Screenshots were taken in Chrome with stills behind the page, not in the app.
 - [ ] By ear: **Previous move** and **Next move** land early enough to hear the move arrive, **Loop move** repeats without an annoying seam, and **Pause at each** stops as the change is heard, including over Bluetooth.
 - [ ] With VoiceOver, playing with captions on announces nothing by itself, and the captions and the list of moves read in order.
-- [ ] The Mac menu's **Quick Double** items for captions and moves enable only with the deck open, and their checkmarks follow.
+- [ ] The Mac menu's **Quick Double** items for captions and moves enable only with the deck open, and their checkmarks follow, including **Without This Move**.
+- [ ] By ear, on two tracks with clear bass and vocals, in each preset: **Without this move** (`W`) on every offered move. The difference is the one the **Listen for** line describes, or nothing where the line allows for that. Note any move where leaving it out teaches nothing or misleads, especially the Mid turn in **Double Drop**, the reverb in **Breakdown Blend**, and the bass swap in **Switchup**.
+- [ ] By ear: press `W` repeatedly while a move plays, including during a filter sweep, a backspin, and a loop roll, on speakers and headphones. Nothing clicks or jumps, and two full basslines don't distort or pump unpleasantly.
+- [ ] With VoiceOver, turning **Without this move** on or off announces the change once, and nothing else is read as it plays.
 
 ## Desktop app commands
 

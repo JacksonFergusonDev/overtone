@@ -34,6 +34,28 @@ The captions are HTML with SVG lines over the picture. Their places come from th
 
 Moves that start within a quarter bar of each other are one stop. Previous and next land a bar before a stop; Previous first returns to the current stop if you are more than half a bar into it. The stop you stepped to stays current until the next one starts, even while an earlier move plays in its lead, such as a loop roll before its cut. Otherwise the current stop is the last to have started. Loop and pause run in the page on a 20 ms timer over the engine's existing seek, so a loop's seam can be that much late, and pausing waits for the engine to pause and then seeks back to the exact start of the move. A jump further than the time that passed counts as a seek, so the 1 s timers of a hidden window still work, though a loop there can run up to 1 s late, and stop instead of repeating if it ends at the timeline's end. A seek by hand or a change to the moves ends a loop.
 
+## Leaving a move out
+
+**Without this move** replays a transition with one move not made. The skipped move is `DoubleLiveControls::without` (kind, deck, and number among those). It exists only in the live controls: saved transitions, blocks, and the planner never see it. `skip::held` (`crates/audio/src/double/skip.rs`) is the one place that says what leaving a move out means, in one exhaustive match:
+
+| Move | What is held | From |
+| --- | --- | --- |
+| Bass swap | Both Lows at noon | The move before on the same control, or the start |
+| Low, Mid, High turned down or back | The knob where it was before the move | Just before the move |
+| Low-pass or high-pass, either direction | The filter at noon | The move before on the filter, or the start |
+| Echo throw, reverb wash | That send at zero, on both decks for a joint move | The move before on that send, or the start |
+| Backspin, brake, loop roll | The platter playing on at normal speed | The move before on the platter, or the start |
+| Deck A fader down or cut | The fader where it was | Just before the move |
+| Deck B fader down or cut, fader up, crossfade, cut | Nothing: not offered, since the new track would never arrive |  |
+
+A hold ends where the next move on the same control starts, and covers no other control. A move that would hold nothing is not offered. Vocal ducking is decided from the faders as the transition has them, so leaving a move out never starts or stops a duck, and a held Mid keeps the duck's dip.
+
+`LiveMix` resolves the identity to at most two holds when the controls are set, on the control thread, and is `Copy`, so applying them allocates nothing. The mixer and the deck view both evaluate through it. If the changed controls no longer make the move, `without` is cleared and the page says so, and no other move is skipped in its place. Putting a move back or taking it out while playing goes through the gain, EQ, filter, and send smoothing and Deck A's source crossfade, which tests check with a tone at 44.1 and 48 kHz.
+
+Each `DeckMove` carries its holds, so the page draws the waveform overlay with the move left out by applying them to its own evaluation, with none of the rules written twice. A move that holds nothing there is how the page knows not to offer it.
+
+The page keeps the move out only while you can see that it is out: it loops the move, keeps its caption up, and restores the transition on anything that moves you away (another move, the end of the loop, a seek, a change to the controls or tracks, closing the deck, saving, or leaving Quick Double).
+
 ## Drawing
 
 One instanced quad per panel and control, each a signed distance field in `shaders/deck.wgsl` with a single key light. No textures and no new dependencies. It draws straight to the surface, in whatever format the stage has (SDR or extended range), and skips tint, held frames, pacing, and transitions.

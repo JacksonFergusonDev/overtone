@@ -13,6 +13,7 @@ use overtone_model::{
     DeckControl, DeckControlId, DeckMove, DeckMoveKind, DeckSide, DoubleLiveControls,
 };
 
+use super::skip;
 use super::transition::evaluate_moves;
 use super::view::readings;
 
@@ -276,6 +277,7 @@ fn named(
         from: tidy(run.from),
         to: tidy(run.to),
         instant: Samples::instant(first, last),
+        held: Vec::new(),
     }
 }
 
@@ -594,6 +596,7 @@ fn join_sends(moves: &mut Vec<DeckMove>) {
 
 /// Every move `controls` make on a timeline with `pre_roll_bars` before Drop 0
 /// and `post_drop_bars` after it, in the order they start. A solo makes none.
+/// [`DoubleLiveControls::without`] changes nothing here.
 pub fn deck_moves(
     controls: DoubleLiveControls,
     pre_roll_bars: u32,
@@ -633,6 +636,9 @@ pub fn deck_moves(
             .filter(|m| m.kind == this.kind && m.deck == this.deck)
             .count();
         this.nth = u8::try_from(earlier).unwrap_or(u8::MAX);
+    }
+    for i in 0..moves.len() {
+        moves[i].held = skip::held(controls.sanitized(), &moves, i, SAMPLE_BAR_SEC);
     }
     moves
 }

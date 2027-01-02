@@ -1,14 +1,18 @@
 import { create } from "zustand";
 import type { DeckMove } from "../bindings/DeckMove";
+import type { SkippedMove } from "../bindings/SkippedMove";
 import { backend, errorMessage, isCommandError } from "../lib/backend";
 import { PlaybackClock, TransportPoller } from "../lib/playbackClock";
 import {
+  isSkipped,
   loopRange,
+  mainSkippable,
   moveKey,
   stepFrom,
   currentStop,
   stopsOf,
   stopTargetSec,
+  withoutText,
   type Timing,
 } from "../lib/deckCaptions";
 import {
@@ -90,6 +94,13 @@ export interface QuickDoubleStore {
   loopStop: number | null;
   /** Whether the list of moves is showing. */
   movesOpen: boolean;
+  /**
+   * The move you are listening without, only while Loop move repeats its
+   * stop. Nothing saves it.
+   */
+  without: SkippedMove | null;
+  /** What to announce when a move is left out or put back. */
+  withoutStatus: string;
 }
 
 const NO_FILTERS: CandidateFilters = {
@@ -133,6 +144,8 @@ const initialState: QuickDoubleStore = {
   steppedStop: null,
   loopStop: null,
   movesOpen: false,
+  without: null,
+  withoutStatus: "",
 };
 
 export const useQuickDouble = create<QuickDoubleStore>(() => initialState);
@@ -226,6 +239,7 @@ usePlayer.subscribe((state, prev) => {
 });
 
 export function resetQuickDouble(): void {
+  controlsSent = null;
   engineLost = false;
   prepareSeq += 1;
   transportSeq += 1;
@@ -244,6 +258,7 @@ export function toggleTune(): void {
 }
 
 export function toggleDeck(): void {
+  restoreFullTransition();
   useQuickDouble.setState((s) => ({
     deckOpen: !s.deckOpen,
     deckFailure: null,
@@ -270,6 +285,87 @@ export function setMovesOpen(movesOpen: boolean): void {
   useQuickDouble.setState({ movesOpen });
 }
 
+/** Puts a move that was left out back, so the whole transition plays. */
+export function restoreFullTransition(): void {
+  if (useQuickDouble.getState().without === null) return;
+  useQuickDouble.setState({
+    withoutStatus: "Full transition, with every move.",
+  });
+  pushLiveControls({ ...currentControls(), without: null });
+}
+
+/**
+ * Hears the transition without move `index`, looping its stop, or with it
+ * again in the same loop.
+ */
+export function toggleWithout(index: number): void {
+  const now = stepping();
+  const move = now?.s.deckMoves[index];
+  if (!now || !move) return;
+  if (isSkipped(move, now.s.without)) {
+    restoreFullTransition();
+    return;
+  }
+  const text = withoutText(move, now.s.deckMoves);
+  const stop = now.stops.findIndex((s) => s.moves.includes(index));
+  if (!text || stop < 0 || now.s.loading) return;
+  const { start, end } = loopRange(now.stops[stop], now.timing);
+  // The engine works the move out on the pair it holds, so load it first.
+  if (engineLost) {
+    void pauseForQuickDouble()
+      .then(() => resumeLostDouble(start))
+      .then(() => {
+        if (!engineLost) toggleWithout(index);
+      });
+    return;
+  }
+  const looping = now.s.loopStop === stop;
+  useQuickDouble.setState({
+    loopStop: stop,
+    steppedStop: stop,
+    focusStop: stop,
+    // The words say what to listen for.
+    captionsOn: true,
+    withoutStatus: `${text.what}. ${text.listen}`,
+  });
+  pushLiveControls({
+    ...currentControls(),
+    without: { kind: move.kind, deck: move.deck, nth: move.nth },
+  });
+  if (!looping || now.position < start || now.position >= end) {
+    seekWithin(start);
+  }
+  if (!useQuickDouble.getState().playing) toggleDoublePlay();
+}
+
+/**
+ * Leaves out the current stop's most instructive move, or puts the one left
+ * out back.
+ */
+export function toggleWithoutCurrent(): void {
+  const now = stepping();
+  if (!now) return;
+  if (now.s.without !== null) {
+    restoreFullTransition();
+    return;
+  }
+  const stop =
+    now.stops[
+      Math.max(
+        0,
+        currentStop(
+          now.stops,
+          now.timing,
+          now.position,
+          now.s.steppedStop,
+          now.s.loopStop,
+        ),
+      )
+    ];
+  const index = mainSkippable(now.s.deckMoves, stop);
+  if (index !== null) toggleWithout(index);
+}
+
 /** New moves end a loop: it was around a move that may be gone. */
 export function setDeckMoves(deckMoves: DeckMove[]): void {
   const key = (moves: DeckMove[]) =>
@@ -279,6 +375,7 @@ export function setDeckMoves(deckMoves: DeckMove[]): void {
     useQuickDouble.setState(loaded);
     return;
   }
+  restoreFullTransition();
   useQuickDouble.setState({
     ...loaded,
     steppedStop: null,
@@ -319,6 +416,10 @@ function stepping() {
 export function goToStop(index: number): void {
   const now = stepping();
   if (!now || index < 0 || index >= now.stops.length) return;
+  const skipped = now.s.deckMoves.findIndex((m) => isSkipped(m, now.s.without));
+  if (skipped >= 0 && !now.stops[index].moves.includes(skipped)) {
+    restoreFullTransition();
+  }
   useQuickDouble.setState({
     steppedStop: index,
     focusStop: index,
@@ -347,6 +448,7 @@ export function toggleLoopMove(): void {
   const now = stepping();
   if (!now) return;
   if (now.s.loopStop !== null) {
+    restoreFullTransition();
     useQuickDouble.setState({ loopStop: null });
     return;
   }
@@ -360,6 +462,7 @@ export function toggleLoopMove(): void {
 }
 
 export function setDeckFailure(deckFailure: string | null): void {
+  if (deckFailure !== null) restoreFullTransition();
   useQuickDouble.setState({ deckFailure });
 }
 
@@ -490,6 +593,10 @@ export async function loadDoublePair(
       return;
     }
   }
+
+  // Before loading begins, so the pair you have gets its move back even if
+  // the new one fails.
+  restoreFullTransition();
 
   const prev = useQuickDouble.getState();
   const sameA = prev.trackAId === trackAId;
@@ -632,6 +739,7 @@ export async function loadDoublePair(
         solo: latest.solo,
         nudge_ms: latest.nudgeMs,
         bar_offset_b: latest.barOffsetB,
+        without: null,
       });
     }
     if (pausedDuringLoad && useQuickDouble.getState().playing) {
@@ -667,10 +775,43 @@ export function loadNewPair(
   });
 }
 
-function pushLiveControls(next: DoubleLiveControls): void {
+/** The last controls sent, while the engine hasn't answered. */
+let controlsSent: Promise<void> | null = null;
+
+/** Sends controls one at a time, so they can't arrive out of order. */
+function sendControls(next: DoubleLiveControls): Promise<DoublePlaybackState> {
+  const send = () => backend.doubleSetControls(next);
+  const call = controlsSent ? controlsSent.then(send) : send();
+  const done = call.then(
+    () => {},
+    () => {},
+  );
+  controlsSent = done;
+  void done.then(() => {
+    if (controlsSent === done) controlsSent = null;
+  });
+  return call;
+}
+
+function pushLiveControls(requested: DoubleLiveControls): void {
   const seq = ++transportSeq;
-  controlSeq += 1;
+  const control = ++controlSeq;
+  const was = useQuickDouble.getState();
+  // A move is left out of one transition: changing it plays all of it.
+  const changed =
+    was.without !== null &&
+    requested.without !== null &&
+    (requested.transition !== was.transition ||
+      requested.bass_owner !== was.bassOwner ||
+      requested.solo !== was.solo);
+  const next = changed ? { ...requested, without: null } : requested;
+  if (changed) {
+    useQuickDouble.setState({
+      withoutStatus: "Full transition, with every move.",
+    });
+  }
   useQuickDouble.setState((s) => ({
+    without: next.without,
     transition: next.transition,
     bassOwner: next.bass_owner,
     solo: next.solo,
@@ -688,10 +829,22 @@ function pushLiveControls(next: DoubleLiveControls): void {
   }));
   const current = useQuickDouble.getState();
   if (!current.plan || current.loading) return;
-  void backend
-    .doubleSetControls(next)
+  void sendControls(next)
     .then((state) => {
       if (seq === transportSeq) applyDoublePlaybackState(state);
+      // The engine doesn't make that move, so say you hear all of them.
+      if (
+        control === controlSeq &&
+        next.without !== null &&
+        state.active &&
+        state.without === null
+      ) {
+        useQuickDouble.setState({
+          without: null,
+          withoutStatus:
+            "That move isn't in this transition, so you hear all of it.",
+        });
+      }
     })
     .catch((err) => {
       if (seq === transportSeq) {
@@ -708,6 +861,7 @@ function currentControls(): DoubleLiveControls {
     solo: s.solo,
     nudge_ms: s.nudgeMs,
     bar_offset_b: s.barOffsetB,
+    without: s.without,
   };
 }
 
@@ -875,6 +1029,7 @@ async function resumeLostDouble(position: number): Promise<void> {
 
 /** Seeks by hand, which leaves a loop and forgets the move stepped to. */
 export function seekDouble(seconds: number): void {
+  restoreFullTransition();
   useQuickDouble.setState({
     steppedStop: null,
     focusStop: null,
@@ -1068,6 +1223,13 @@ export function stepCandidateB(direction: 1 | -1): void {
     });
   }
 }
+
+// Leaving Quick Double plays the whole transition again.
+useUi.subscribe((state, prev) => {
+  if (state.view !== "double" && prev.view === "double") {
+    restoreFullTransition();
+  }
+});
 
 registerDoubleTransport({
   // Media keys follow what you can hear, then whatever the engine holds (as

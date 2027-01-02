@@ -228,6 +228,7 @@ fn main() -> anyhow::Result<()> {
             solo: None,
             nudge_ms,
             bar_offset_b: 0,
+            without: None,
         },
     };
 

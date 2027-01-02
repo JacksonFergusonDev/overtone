@@ -18,6 +18,8 @@ import {
   stopTargetSec,
   type CaptionSpan,
   type Timing,
+  WITHOUT,
+  withoutText,
 } from "./deckCaptions";
 
 const presets = movesByPreset as unknown as Record<string, DeckMove[]>;
@@ -38,6 +40,7 @@ const move = (over: Partial<DeckMove>): DeckMove => ({
   end_bar: 0,
   from: 0,
   to: -150,
+  held: [],
   instant: true,
   ...over,
 });
@@ -330,5 +333,49 @@ describe("what the words claim", () => {
     expect(idleText(moves, timing, 0, null, true)).toMatch(/Vocal Duck/);
     expect(idleText(moves, timing, 0, null, true)).not.toMatch(/No controls/);
     expect(idleText([], timing, 0, null, true)).toMatch(/Vocal Duck/);
+  });
+});
+
+describe("the words for a move left out", () => {
+  const all = Object.values(presets).flat();
+
+  it("has them for exactly the moves Rust can leave out", () => {
+    for (const moves of Object.values(presets)) {
+      for (const m of moves) {
+        expect(withoutText(m, moves) !== null).toBe(m.held.length > 0);
+        // A fader is only left up on the outgoing deck, and never for the
+        // moves that bring the new track in.
+        if (["fader_up", "crossfade", "cut"].includes(m.kind)) {
+          expect(m.held).toHaveLength(0);
+        } else {
+          expect(WITHOUT[m.kind]).not.toBeNull();
+        }
+      }
+    }
+    expect(all.filter((m) => m.held.length > 0).length).toBeGreaterThan(20);
+  });
+
+  it("keeps each line short, plain, and about listening", () => {
+    const kinds = Object.keys(WITHOUT) as DeckMove["kind"][];
+    for (const kind of kinds) {
+      const words = WITHOUT[kind];
+      if (words === null) continue;
+      for (const deck of ["a", "b"] as const) {
+        const joint = [
+          { deck: "a", control: "echo" },
+          { deck: "b", control: "echo" },
+        ] as const;
+        for (const targets of [[{ deck, control: "low" } as const], joint]) {
+          for (const to of [0, 0.45]) {
+            const m = move({ kind, deck, to, targets: [...targets] });
+            const { what, listen } = words(m, [m]);
+            expect(what).toMatch(/^Without /);
+            expect(listen).toMatch(/^Listen for: .*\.$/);
+            expect(listen.length, listen).toBeLessThanOrEqual(92);
+            expect(what + listen).not.toContain("\u2014");
+          }
+        }
+      }
+    }
   });
 });

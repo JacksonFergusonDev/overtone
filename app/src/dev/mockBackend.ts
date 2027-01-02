@@ -1220,6 +1220,7 @@ export function createMockBackend(): Backend {
     solo: null,
     nudge_ms: 0,
     bar_offset_b: 0,
+    without: null,
     error: null,
   };
 
@@ -1982,6 +1983,7 @@ export function createMockBackend(): Backend {
         solo: null,
         nudge_ms: nudge,
         bar_offset_b: req.bar_offset_b,
+        without: null,
         error: null,
       };
       return clone({
@@ -2093,6 +2095,7 @@ export function createMockBackend(): Backend {
         solo: c.solo,
         nudge_ms: c.nudge_ms,
         bar_offset_b: c.bar_offset_b,
+        without: c.without,
       };
       return clone(mockDoubleState);
     },

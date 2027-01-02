@@ -14,7 +14,16 @@
       "end_bar": 0.0,
       "from": 1.0,
       "to": -3.971,
-      "instant": false
+      "instant": false,
+      "held": [
+        {
+          "deck": "a",
+          "control": "platter",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 1.0
+        }
+      ]
     },
     {
       "kind": "cut",
@@ -34,7 +43,8 @@
       "end_bar": 0.0,
       "from": 0.0,
       "to": 1.0,
-      "instant": true
+      "instant": true,
+      "held": []
     }
   ],
   "brake": [
@@ -52,7 +62,16 @@
       "end_bar": 0.0,
       "from": 1.0,
       "to": 0.0,
-      "instant": false
+      "instant": false,
+      "held": [
+        {
+          "deck": "a",
+          "control": "platter",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 1.0
+        }
+      ]
     },
     {
       "kind": "cut",
@@ -72,7 +91,8 @@
       "end_bar": 0.0,
       "from": 0.0,
       "to": 1.0,
-      "instant": true
+      "instant": true,
+      "held": []
     }
   ],
   "breakdown_blend": [
@@ -94,7 +114,23 @@
       "end_bar": 0.0,
       "from": -150.0,
       "to": -96.0,
-      "instant": false
+      "instant": false,
+      "held": [
+        {
+          "deck": "a",
+          "control": "reverb",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 0.0
+        },
+        {
+          "deck": "b",
+          "control": "reverb",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 0.0
+        }
+      ]
     },
     {
       "kind": "crossfade",
@@ -114,7 +150,8 @@
       "end_bar": 0.0,
       "from": 0.0,
       "to": 1.0,
-      "instant": false
+      "instant": false,
+      "held": []
     },
     {
       "kind": "bass_swap",
@@ -134,7 +171,23 @@
       "end_bar": -4.0,
       "from": -150.0,
       "to": 0.0,
-      "instant": false
+      "instant": false,
+      "held": [
+        {
+          "deck": "b",
+          "control": "low",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 1.0
+        },
+        {
+          "deck": "a",
+          "control": "low",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 1.0
+        }
+      ]
     },
     {
       "kind": "high_pass_rising",
@@ -150,7 +203,16 @@
       "end_bar": 0.0,
       "from": 0.0,
       "to": 52.397,
-      "instant": false
+      "instant": false,
+      "held": [
+        {
+          "deck": "a",
+          "control": "filter",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 0.0
+        }
+      ]
     }
   ],
   "double_drop": [
@@ -168,7 +230,8 @@
       "end_bar": 0.0,
       "from": 0.0,
       "to": 1.0,
-      "instant": false
+      "instant": false,
+      "held": []
     },
     {
       "kind": "mid_cut",
@@ -184,7 +247,16 @@
       "end_bar": 0.0,
       "from": 0.0,
       "to": -20.105,
-      "instant": true
+      "instant": true,
+      "held": [
+        {
+          "deck": "b",
+          "control": "mid",
+          "from_bar": -0.03125,
+          "to_bar": 1000.0,
+          "value": 1.0
+        }
+      ]
     }
   ],
   "drop_switchup": [
@@ -202,7 +274,16 @@
       "end_bar": 0.0,
       "from": 0.0,
       "to": 37.5,
-      "instant": false
+      "instant": false,
+      "held": [
+        {
+          "deck": "a",
+          "control": "filter",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 0.0
+        }
+      ]
     },
     {
       "kind": "fader_up",
@@ -218,7 +299,8 @@
       "end_bar": 0.0,
       "from": 0.0,
       "to": 0.55,
-      "instant": false
+      "instant": false,
+      "held": []
     },
     {
       "kind": "echo_throw",
@@ -234,7 +316,16 @@
       "end_bar": 0.0,
       "from": -150.0,
       "to": -96.422,
-      "instant": false
+      "instant": false,
+      "held": [
+        {
+          "deck": "a",
+          "control": "echo",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 0.0
+        }
+      ]
     },
     {
       "kind": "cut",
@@ -254,7 +345,8 @@
       "end_bar": 0.0,
       "from": 0.55,
       "to": 1.0,
-      "instant": true
+      "instant": true,
+      "held": []
     },
     {
       "kind": "bass_swap",
@@ -274,7 +366,23 @@
       "end_bar": 0.0,
       "from": -150.0,
       "to": 0.0,
-      "instant": true
+      "instant": true,
+      "held": [
+        {
+          "deck": "b",
+          "control": "low",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 1.0
+        },
+        {
+          "deck": "a",
+          "control": "low",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 1.0
+        }
+      ]
     }
   ],
   "echo_out": [
@@ -292,7 +400,16 @@
       "end_bar": 0.0,
       "from": -150.0,
       "to": 119.98,
-      "instant": false
+      "instant": false,
+      "held": [
+        {
+          "deck": "a",
+          "control": "echo",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 0.0
+        }
+      ]
     },
     {
       "kind": "cut",
@@ -312,7 +429,8 @@
       "end_bar": 0.0,
       "from": 0.0,
       "to": 1.0,
-      "instant": true
+      "instant": true,
+      "held": []
     }
   ],
   "echo_out_wash": [
@@ -330,7 +448,16 @@
       "end_bar": 0.0,
       "from": 1.0,
       "to": 0.45,
-      "instant": false
+      "instant": false,
+      "held": [
+        {
+          "deck": "a",
+          "control": "fader",
+          "from_bar": -4.03125,
+          "to_bar": 0.0,
+          "value": 1.0
+        }
+      ]
     },
     {
       "kind": "high_pass_rising",
@@ -346,7 +473,16 @@
       "end_bar": 0.0,
       "from": 0.0,
       "to": 45.0,
-      "instant": false
+      "instant": false,
+      "held": [
+        {
+          "deck": "a",
+          "control": "filter",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 0.0
+        }
+      ]
     },
     {
       "kind": "echo_throw",
@@ -362,7 +498,16 @@
       "end_bar": 0.0,
       "from": -150.0,
       "to": 44.619,
-      "instant": false
+      "instant": false,
+      "held": [
+        {
+          "deck": "a",
+          "control": "echo",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 0.0
+        }
+      ]
     },
     {
       "kind": "reverb_wash",
@@ -378,7 +523,16 @@
       "end_bar": 0.0,
       "from": -150.0,
       "to": -6.281,
-      "instant": false
+      "instant": false,
+      "held": [
+        {
+          "deck": "a",
+          "control": "reverb",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 0.0
+        }
+      ]
     },
     {
       "kind": "cut",
@@ -398,7 +552,8 @@
       "end_bar": 0.0,
       "from": 0.0,
       "to": 1.0,
-      "instant": true
+      "instant": true,
+      "held": []
     }
   ],
   "eq_blend": [
@@ -416,7 +571,8 @@
       "end_bar": 0.0,
       "from": 0.0,
       "to": 1.0,
-      "instant": false
+      "instant": false,
+      "held": []
     },
     {
       "kind": "mid_high_cut",
@@ -436,7 +592,23 @@
       "end_bar": 0.0,
       "from": 0.0,
       "to": -30.0,
-      "instant": true
+      "instant": true,
+      "held": [
+        {
+          "deck": "a",
+          "control": "mid",
+          "from_bar": -0.03125,
+          "to_bar": 1000.0,
+          "value": 1.0
+        },
+        {
+          "deck": "a",
+          "control": "high",
+          "from_bar": -0.03125,
+          "to_bar": 1000.0,
+          "value": 1.0
+        }
+      ]
     },
     {
       "kind": "bass_swap",
@@ -456,7 +628,23 @@
       "end_bar": 0.0,
       "from": -150.0,
       "to": 0.0,
-      "instant": true
+      "instant": true,
+      "held": [
+        {
+          "deck": "b",
+          "control": "low",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 1.0
+        },
+        {
+          "deck": "a",
+          "control": "low",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 1.0
+        }
+      ]
     },
     {
       "kind": "mid_high_restore",
@@ -476,7 +664,23 @@
       "end_bar": 0.0,
       "from": -30.0,
       "to": 0.0,
-      "instant": true
+      "instant": true,
+      "held": [
+        {
+          "deck": "b",
+          "control": "mid",
+          "from_bar": -0.03125,
+          "to_bar": 1000.0,
+          "value": 0.64000005
+        },
+        {
+          "deck": "b",
+          "control": "high",
+          "from_bar": -0.03125,
+          "to_bar": 1000.0,
+          "value": 0.64000005
+        }
+      ]
     },
     {
       "kind": "fader_down",
@@ -492,7 +696,16 @@
       "end_bar": 8.0,
       "from": 1.0,
       "to": 0.0,
-      "instant": false
+      "instant": false,
+      "held": [
+        {
+          "deck": "a",
+          "control": "fader",
+          "from_bar": -0.03125,
+          "to_bar": 1000.0,
+          "value": 1.0
+        }
+      ]
     }
   ],
   "extended_phrase": [
@@ -510,7 +723,8 @@
       "end_bar": 0.0,
       "from": 0.0,
       "to": 1.0,
-      "instant": false
+      "instant": false,
+      "held": []
     },
     {
       "kind": "low_pass_opening",
@@ -526,7 +740,16 @@
       "end_bar": 0.0,
       "from": -67.17,
       "to": 0.0,
-      "instant": false
+      "instant": false,
+      "held": [
+        {
+          "deck": "b",
+          "control": "filter",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 0.0
+        }
+      ]
     },
     {
       "kind": "bass_swap",
@@ -546,7 +769,23 @@
       "end_bar": 0.0,
       "from": -150.0,
       "to": 0.0,
-      "instant": true
+      "instant": true,
+      "held": [
+        {
+          "deck": "b",
+          "control": "low",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 1.0
+        },
+        {
+          "deck": "a",
+          "control": "low",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 1.0
+        }
+      ]
     },
     {
       "kind": "fader_down",
@@ -562,7 +801,16 @@
       "end_bar": 8.0,
       "from": 1.0,
       "to": 0.0,
-      "instant": false
+      "instant": false,
+      "held": [
+        {
+          "deck": "a",
+          "control": "fader",
+          "from_bar": -0.03125,
+          "to_bar": 1000.0,
+          "value": 1.0
+        }
+      ]
     }
   ],
   "filter_sweep": [
@@ -580,7 +828,16 @@
       "end_bar": 0.0,
       "from": 0.0,
       "to": 116.886,
-      "instant": false
+      "instant": false,
+      "held": [
+        {
+          "deck": "a",
+          "control": "filter",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 0.0
+        }
+      ]
     },
     {
       "kind": "crossfade",
@@ -600,7 +857,8 @@
       "end_bar": 0.0,
       "from": 0.0,
       "to": 1.0,
-      "instant": false
+      "instant": false,
+      "held": []
     },
     {
       "kind": "low_pass_opening",
@@ -616,7 +874,16 @@
       "end_bar": 0.0,
       "from": -115.857,
       "to": 0.0,
-      "instant": false
+      "instant": false,
+      "held": [
+        {
+          "deck": "b",
+          "control": "filter",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 0.0
+        }
+      ]
     },
     {
       "kind": "bass_swap",
@@ -636,7 +903,23 @@
       "end_bar": 0.0,
       "from": -150.0,
       "to": 0.0,
-      "instant": false
+      "instant": false,
+      "held": [
+        {
+          "deck": "b",
+          "control": "low",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 1.0
+        },
+        {
+          "deck": "a",
+          "control": "low",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 1.0
+        }
+      ]
     }
   ],
   "loop_roll": [
@@ -654,7 +937,16 @@
       "end_bar": 0.0,
       "from": 1.0,
       "to": 0.125,
-      "instant": false
+      "instant": false,
+      "held": [
+        {
+          "deck": "a",
+          "control": "loop",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 1.0
+        }
+      ]
     },
     {
       "kind": "cut",
@@ -674,7 +966,8 @@
       "end_bar": 0.0,
       "from": 0.0,
       "to": 1.0,
-      "instant": true
+      "instant": true,
+      "held": []
     }
   ],
   "reverb_out": [
@@ -692,7 +985,16 @@
       "end_bar": -3.0,
       "from": 0.0,
       "to": -150.0,
-      "instant": false
+      "instant": false,
+      "held": [
+        {
+          "deck": "a",
+          "control": "low",
+          "from_bar": -4.03125,
+          "to_bar": 1000.0,
+          "value": 1.0
+        }
+      ]
     },
     {
       "kind": "reverb_wash",
@@ -708,7 +1010,16 @@
       "end_bar": 0.0,
       "from": -150.0,
       "to": 120.0,
-      "instant": false
+      "instant": false,
+      "held": [
+        {
+          "deck": "a",
+          "control": "reverb",
+          "from_bar": -1000.0,
+          "to_bar": 1000.0,
+          "value": 0.0
+        }
+      ]
     },
     {
       "kind": "fader_down",
@@ -724,7 +1035,16 @@
       "end_bar": 0.0,
       "from": 1.0,
       "to": 0.0,
-      "instant": false
+      "instant": false,
+      "held": [
+        {
+          "deck": "a",
+          "control": "fader",
+          "from_bar": -2.03125,
+          "to_bar": 1000.0,
+          "value": 1.0
+        }
+      ]
     },
     {
       "kind": "fader_up",
@@ -740,7 +1060,8 @@
       "end_bar": 0.0,
       "from": 0.0,
       "to": 1.0,
-      "instant": true
+      "instant": true,
+      "held": []
     }
   ]
 }

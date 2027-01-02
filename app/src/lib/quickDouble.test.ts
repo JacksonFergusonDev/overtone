@@ -8,6 +8,7 @@ import {
   evaluateTransition,
   foldTempo,
   formatTransitionDuration,
+  holdControls,
   isTransitionCustomized,
   rankDeckBCandidates,
   timelineToTrackSec,
@@ -502,4 +503,34 @@ it("scopes Deck B to direct shared membership or a selected subtree", () => {
   expect(
     rank({ kind: "branch", vibeId: 99, includeDescendants: true }),
   ).toEqual([]);
+});
+
+describe("drawing a transition with a move left out", () => {
+  const played = evaluateTransition(
+    defaultTransitionConfig("eq_blend"),
+    0,
+    1.9,
+    "b",
+    null,
+  ).a;
+
+  it("changes only the held control, on its deck, for its bars", () => {
+    const held = [
+      { deck: "a", control: "low", from_bar: -1, to_bar: 2, value: 1 },
+    ] as const;
+    expect(holdControls(played, "a", 0, held)).toEqual({ ...played, low: 1 });
+    expect(holdControls(played, "a", -1.5, held)).toEqual(played);
+    expect(holdControls(played, "a", 2, held)).toEqual(played);
+    expect(holdControls(played, "b", 0, held)).toEqual(played);
+  });
+
+  it("holds a send under its drawn name", () => {
+    const held = [
+      { deck: "a", control: "echo", from_bar: -1, to_bar: 1, value: 0 },
+    ] as const;
+    expect(holdControls({ ...played, echoSend: 0.8 }, "a", 0, held)).toEqual({
+      ...played,
+      echoSend: 0,
+    });
+  });
 });

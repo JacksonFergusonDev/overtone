@@ -196,27 +196,30 @@ pub fn evaluate_transition(
     vocal_b: f32,
 ) -> TransitionFrameTarget {
     let mut target = evaluate_moves(config, bar_rel, bar_sec, bass_owner, solo);
-    duck_vocals(&mut target, config, vocal_a, vocal_b);
+    let _ = duck_vocals(&mut target, config, vocal_a, vocal_b);
     target
 }
 
 /// Orthogonal vocal ducking: when both decks are audible and only one has active vocals,
 /// ducks the opposing deck's Mid band by -3.5 dB (~0.668). The vocal levels are the ones at
-/// the positions [`evaluate_moves`] says the decks read.
+/// the positions [`evaluate_moves`] says the decks read. Returns the deck it ducked.
 pub fn duck_vocals(
     target: &mut TransitionFrameTarget,
     config: DoubleTransitionConfig,
     vocal_a: f32,
     vocal_b: f32,
-) {
+) -> Option<DeckSide> {
     if config.vocal_ducking && target.deck_a.fader > 0.05 && target.deck_b.fader > 0.05 {
         let duck = db_to_linear(-3.5);
         if vocal_a > VOCAL_ACTIVE_THRESHOLD && vocal_b < VOCAL_QUIET_THRESHOLD {
             target.deck_b.mid *= duck;
+            return Some(DeckSide::B);
         } else if vocal_b > VOCAL_ACTIVE_THRESHOLD && vocal_a < VOCAL_QUIET_THRESHOLD {
             target.deck_a.mid *= duck;
+            return Some(DeckSide::A);
         }
     }
+    None
 }
 
 /// Where Deck A's platter or loop has it reading `bar_rel` bars from Drop 0.

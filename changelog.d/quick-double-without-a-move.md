@@ -1,0 +1,1 @@
+- **Quick Double**'s **Deck** view can now play a transition without one of its moves, so you can hear what the move does: press **Without this move** (`W`), or **Without** in the move list, and press it again to compare.

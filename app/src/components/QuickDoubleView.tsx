@@ -119,6 +119,7 @@ export function QuickDoubleView() {
   const tuneOpen = useQuickDouble((s) => s.tuneOpen);
   const deckOpen = useQuickDouble((s) => s.deckOpen);
   const deckFailure = useQuickDouble((s) => s.deckFailure);
+  const withoutStatus = useQuickDouble((s) => s.withoutStatus);
   const modal = useUi((s) => s.modal);
   // Not offered on a phone, where it has no room.
   const deckOffered = !phone && !isAndroid();
@@ -581,6 +582,11 @@ export function QuickDoubleView() {
         <InfoButton topic="quickDouble" />
         {!phone && pairSummary}
       </header>
+
+      {/* Always here, so a move put back is announced as the deck closes. */}
+      <span className="visually-hidden" role="status">
+        {withoutStatus}
+      </span>
 
       {error && (
         <p className="error qd-banner" role="alert">

@@ -162,6 +162,8 @@ Each deck's anchor menu lists every detected drop alongside any Serato hot cues 
 
 **Captions** in the deck view say what the transition is doing and why, such as a high-pass filter rising and what that does to the sound, with a line to the control. A caption appears about a bar before its move, marked **Next**, and at most two show at once. **Why** hides the reasons, and `C` hides the captions. To study a transition, step from move to move with **Previous move** and **Next move** (`P` and `N`), which jump to a bar before the move so you hear it arrive. **Loop move** (`L`) repeats the current move with a bar either side until you seek or change what the transition does. **Pause at each** (`H`) stops as each move begins so you can read, and `Space` carries on. **List** shows every move in order as text, including any that didn't fit in the captions, and choosing one jumps there. Marks along the bottom of each waveform show where that deck's controls move. The captions leave out the Mid dip that **Vocal Duck** makes, which depends on the audio.
 
+To hear why a move matters, choose **Without this move** (`W`), or **Without** beside any entry in **List**. The move loops with one move left out: skip the bass swap and you hear both tracks' bass together. Everything else plays as before, the caption says what to listen for, and the knobs and waveforms show what you hear. Press `W` again to put the move back in the same loop and compare. The whole transition comes back by itself when you go to another move, end the loop, seek, change the preset, **Tune**, bass, solo, or tracks, close the deck view, save, or leave Quick Double. Moves that bring the new track in, such as its fader coming up, say **Needed for Deck B** instead. With several moves at once, the button leaves out the one that teaches most; use **List** to pick another.
+
 Choose **Save transition** to keep a setup, or **Add to block…** to save it and chain the two tracks in a [block](blocks.md).
 
 ## Check metadata, sound, and files
@@ -291,6 +293,7 @@ Press `D` from the track table to load the focused or selected tracks into **Qui
 | `V` | Show or hide the deck view |
 | `P` / `N` | Previous or next move, in the deck view |
 | `L` | Loop the current move, in the deck view |
+| `W` | Hear the current move left out, or put back, in the deck view |
 | `H` | Pause at each move, in the deck view |
 | `C` | Show or hide captions, in the deck view |
 | `M` | Switch between **Master Tempo** and **Repitch** |

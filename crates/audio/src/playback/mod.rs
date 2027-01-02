@@ -30,7 +30,7 @@ use overtone_model::{
 };
 use rtrb::{Consumer, RingBuffer};
 
-use crate::double::{DeckTimeline, DoubleSession};
+use crate::double::{DeckTimeline, DoubleSession, LiveMix};
 use crate::visualizer::VisualizerDsp;
 
 use control::audio_control_loop;
@@ -81,7 +81,7 @@ struct SharedState {
     ended: AtomicBool,
     double_active: AtomicBool,
     double_drop_ms: AtomicU64,
-    double_controls: Mutex<DoubleLiveControls>,
+    double_controls: Mutex<LiveMix>,
     /// What the deck view needs from the loaded double. Never touched by the
     /// audio callback.
     double_deck: Mutex<Option<Arc<DeckTimeline>>>,
@@ -126,7 +126,7 @@ impl SharedState {
             ended: AtomicBool::new(false),
             double_active: AtomicBool::new(false),
             double_drop_ms: AtomicU64::new(0),
-            double_controls: Mutex::new(DoubleLiveControls::default()),
+            double_controls: Mutex::new(LiveMix::default()),
             double_deck: Mutex::new(None),
             deck_listener: Mutex::new(None),
             volume_bits: AtomicU32::new(0.8_f32.to_bits()),
@@ -213,7 +213,7 @@ impl SharedState {
         let controls = self
             .double_controls
             .lock()
-            .map_or_else(|_| DoubleLiveControls::default(), |g| *g);
+            .map_or_else(|_| DoubleLiveControls::default(), |g| g.controls());
         if !active {
             return DoublePlaybackState {
                 active: false,
@@ -227,6 +227,7 @@ impl SharedState {
                 solo: controls.solo,
                 nudge_ms: controls.nudge_ms,
                 bar_offset_b: controls.bar_offset_b,
+                without: controls.without,
                 error: None,
             };
         }
@@ -244,6 +245,7 @@ impl SharedState {
             solo: controls.solo,
             nudge_ms: controls.nudge_ms,
             bar_offset_b: controls.bar_offset_b,
+            without: controls.without,
             error: raw.error,
         }
     }
@@ -260,7 +262,7 @@ struct VisualizerTap {
 #[derive(Debug, Clone)]
 pub struct DeckView {
     pub timeline: Arc<DeckTimeline>,
-    pub controls: DoubleLiveControls,
+    pub controls: LiveMix,
     /// What the output device has taken, as `DoublePlaybackState` counts it.
     pub position_sec: f64,
     pub playing: bool,
@@ -922,6 +924,7 @@ mod tests {
             solo: Some(DeckSide::A),
             nudge_ms: -12.5,
             bar_offset_b: 1,
+            without: None,
         });
         assert_eq!(updated.transition, custom_transition);
         assert_eq!(updated.bass_owner, DeckSide::B);
@@ -943,7 +946,7 @@ mod tests {
         let view = engine.deck_view().expect("a double is loaded");
         assert!(!view.playing);
         assert!((view.position_sec - 5.5).abs() < 0.05);
-        assert_eq!(view.controls.solo, Some(DeckSide::A));
+        assert_eq!(view.controls.controls().solo, Some(DeckSide::A));
 
         let stopped = engine.double_stop();
         assert!(!stopped.active);

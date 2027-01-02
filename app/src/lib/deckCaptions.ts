@@ -6,6 +6,7 @@
 import type { DeckMove } from "../bindings/DeckMove";
 import type { DeckMoveKind } from "../bindings/DeckMoveKind";
 import type { DeckSide } from "../bindings/DeckSide";
+import type { SkippedMove } from "../bindings/SkippedMove";
 
 /** The pair's timeline: the seconds of Drop 0, of a bar, and of its end. */
 export interface Timing {
@@ -218,6 +219,166 @@ export const captionText = (
   move: DeckMove,
   all: readonly DeckMove[],
 ): CaptionText => CAPTIONS[move.kind](move, all);
+
+/** What the captions say while a move is left out. */
+export interface WithoutText {
+  what: string;
+  /** What to listen for, to hear why the move is there. */
+  listen: string;
+}
+
+const without = (what: string, listen: string): WithoutText => ({
+  what: `Without ${what}`,
+  listen: `Listen for: ${listen}`,
+});
+
+/** A knob that stays where it was: `what` you would have done, and the sound. */
+const knob =
+  (verb: (deck: string) => string, listen: (deck: string) => string) =>
+  (m: DeckMove) =>
+    without(verb(name(m.deck)), listen(name(m.deck)));
+
+const filter = (pass: string, listen: (deck: string) => string) =>
+  knob((deck) => `${deck}'s ${pass} filter`, listen);
+
+/**
+ * The words for each kind of move while it is left out, or `null` for the ones
+ * the new track can't arrive without. Rust decides what is held (`held` on the
+ * move); these say what that sounds like, and promise nothing about the music.
+ */
+export const WITHOUT: Record<
+  DeckMoveKind,
+  ((move: DeckMove, all: readonly DeckMove[]) => WithoutText) | null
+> = {
+  fader_up: null,
+  crossfade: null,
+  cut: null,
+  fader_down: (m) =>
+    without(
+      `${name(m.deck)}'s fader coming down`,
+      m.to <= 0.1
+        ? `${name(m.deck)} carrying on under the new track instead of leaving.`
+        : `${name(m.deck)} staying as loud as before instead of dropping back.`,
+    ),
+  fader_cut: knob(
+    (deck) => `${deck}'s fader cut`,
+    (deck) => `${deck} carrying on where it would stop short.`,
+  ),
+  bass_swap: () =>
+    without(
+      "the bass swap",
+      "both tracks' bass while they overlap. It can sound muddy or uneven.",
+    ),
+  low_off: knob(
+    (deck) => `turning ${deck}'s Low down`,
+    (deck) => `${deck}'s bass and kick staying in the mix.`,
+  ),
+  low_on: knob(
+    (deck) => `turning ${deck}'s Low up`,
+    (deck) => `${deck} sounding thin, its bass and kick held back.`,
+  ),
+  mid_cut: knob(
+    (deck) => `turning ${deck}'s Mid down`,
+    (deck) => `${deck}'s voices and leads staying up. It can be subtle.`,
+  ),
+  mid_restore: knob(
+    (deck) => `bringing ${deck}'s Mid back`,
+    (deck) => `${deck}'s voices and leads staying held back.`,
+  ),
+  high_cut: knob(
+    (deck) => `turning ${deck}'s High down`,
+    (deck) => `${deck}'s hats and cymbals staying as loud as before.`,
+  ),
+  high_restore: knob(
+    (deck) => `bringing ${deck}'s High back`,
+    (deck) => `${deck}'s hats and cymbals staying dull.`,
+  ),
+  mid_high_cut: knob(
+    (deck) => `turning ${deck}'s Mid and High down`,
+    (deck) => `${deck}'s mids and highs staying up, not stepping back.`,
+  ),
+  mid_high_restore: knob(
+    (deck) => `bringing ${deck}'s Mid and High back`,
+    (deck) => `${deck} staying muted-sounding, its mids and highs low.`,
+  ),
+  low_pass_opening: filter(
+    "low-pass",
+    (deck) => `${deck} clear from the start instead of muffled at first.`,
+  ),
+  low_pass_closing: filter(
+    "low-pass",
+    (deck) => `${deck} staying clear instead of turning muffled.`,
+  ),
+  high_pass_rising: filter(
+    "high-pass",
+    (deck) => `${deck} staying as full as it was instead of thinning out.`,
+  ),
+  high_pass_releasing: filter(
+    "high-pass",
+    (deck) => `${deck} full from the start instead of thin at first.`,
+  ),
+  echo_throw: (m, all) => {
+    const deck = name(m.deck);
+    if (onBoth(m)) {
+      return without("the echo", "no repeats trailing after either track.");
+    }
+    return without(
+      `${deck}'s echo`,
+      fadesOut(m, all)
+        ? `no repeats to carry ${deck} on after its fader closes.`
+        : `no repeats trailing behind ${deck}.`,
+    );
+  },
+  reverb_wash: (m) =>
+    onBoth(m)
+      ? without(
+          "the reverb",
+          "less room sound around both tracks. It can be subtle.",
+        )
+      : without(
+          `${name(m.deck)}'s reverb`,
+          `${name(m.deck)} staying dry, with no added room tail.`,
+        ),
+  backspin: knob(
+    () => "the backspin",
+    (deck) => `${deck} playing straight into the change, with no spin.`,
+  ),
+  brake: knob(
+    () => "the brake",
+    (deck) => `${deck} holding its speed into the change, with no slowdown.`,
+  ),
+  loop_roll: knob(
+    () => "the loop roll",
+    (deck) => `${deck} playing on, with no stutter building up.`,
+  ),
+};
+
+/** The words for `move` left out, or `null` if it can't be. */
+export const withoutText = (
+  move: DeckMove,
+  all: readonly DeckMove[],
+): WithoutText | null =>
+  move.held.length > 0 ? (WITHOUT[move.kind]?.(move, all) ?? null) : null;
+
+/** Whether `move` is the one `skipped` names. */
+export const isSkipped = (move: DeckMove, skipped: SkippedMove | null) =>
+  skipped !== null &&
+  move.kind === skipped.kind &&
+  move.deck === skipped.deck &&
+  move.nth === skipped.nth;
+
+/**
+ * The move of `stop` to leave out when you ask for the current one: the one
+ * that teaches most, or `null` if the new track needs them all.
+ */
+export function mainSkippable(
+  moves: readonly DeckMove[],
+  stop: Stop,
+): number | null {
+  const able = stop.moves.filter((i) => moves[i].held.length > 0);
+  able.sort((a, b) => IMPORTANCE[moves[b].kind] - IMPORTANCE[moves[a].kind]);
+  return able[0] ?? null;
+}
 
 /** Which of two moves teaches more, when only two captions fit. */
 const IMPORTANCE: Record<DeckMoveKind, number> = {

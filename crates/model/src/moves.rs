@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{DeckControlId, DeckSide};
+use crate::{DeckControl, DeckControlId, DeckSide};
 
 /// What one move does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
@@ -45,6 +45,40 @@ pub enum DeckMoveKind {
     LoopRoll,
 }
 
+/// A move to leave out while you listen, named as a [`DeckMove`] is within a
+/// list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SkippedMove {
+    pub kind: DeckMoveKind,
+    pub deck: DeckSide,
+    pub nth: u8,
+}
+
+impl SkippedMove {
+    pub const fn of(m: &DeckMove) -> Self {
+        Self {
+            kind: m.kind,
+            deck: m.deck,
+            nth: m.nth,
+        }
+    }
+}
+
+/// A control held still in place of a move that is left out.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HeldControl {
+    pub deck: DeckSide,
+    pub control: DeckControl,
+    /// The bars from Drop 0 it is held between.
+    pub from_bar: f32,
+    pub to_bar: f32,
+    /// A gain for a fader or EQ knob, `-1.0..=1.0` for the filter, a send
+    /// level, or the platter's speed.
+    pub value: f32,
+}
+
 /// One move of a transition. `(kind, deck, nth)` names it within a list.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -70,4 +104,7 @@ pub struct DeckMove {
     pub to: f32,
     /// Done in one stroke, too fast to follow.
     pub instant: bool,
+    /// What is held still to hear the transition without this move. Empty if
+    /// it can't be left out: without it the new track would never arrive.
+    pub held: Vec<HeldControl>,
 }

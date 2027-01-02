@@ -1,10 +1,13 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
+import type { UserEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { saveDouble } from "../../store/blocks";
 import { mockDeckLayout } from "../../dev/deckMock";
 import { loopRange, stopsOf, stopTargetSec } from "../../lib/deckCaptions";
 import {
   doublePlaybackClock,
   doubleTiming,
+  goToStop,
   loadDoublePair,
   seekDouble,
   seekWithin,
@@ -115,7 +118,10 @@ describe("stepping through the moves", () => {
     const list = screen.getByRole("region", {
       name: "Moves in this transition",
     });
-    const entries = within(list).getAllByRole("button");
+    // Each entry, beside its button for hearing the transition without it.
+    const entries = within(list)
+      .getAllByRole("button")
+      .filter((b) => !b.classList.contains("qd-without"));
     expect(entries).toHaveLength(state().deckMoves.length);
     await user.click(entries.at(-1)!);
     const { at, stops } = targets();
@@ -299,5 +305,161 @@ describe("stepping through the moves", () => {
     expect(state().loopStop).toBeNull();
     expect(state().holdAtMoves).toBe(false);
     expect(state().captionsOn).toBe(true);
+  });
+});
+
+/** EQ Blend, whose drop swaps the bass among other moves. */
+async function openEqBlend() {
+  const app = await openDeck();
+  act(() => setTransitionPreset("eq_blend"));
+  await waitFor(() =>
+    expect(state().deckMoves.map((m) => m.kind)).toContain("bass_swap"),
+  );
+  return app;
+}
+
+const moveOf = (kind: string) =>
+  state().deckMoves.findIndex((m) => m.kind === kind);
+
+const stopOf = (kind: string) =>
+  stopsOf(state().deckMoves).findIndex((stop) =>
+    stop.moves.includes(moveOf(kind)),
+  );
+
+const sent = () => backend.doubleSetControls.mock.lastCall?.[0];
+
+const withoutButton = () => button("Without this move");
+
+/** At the stop with the bass swap, paused, with the swap left out. */
+async function leaveOutTheSwap() {
+  const app = await openEqBlend();
+  act(() => goToStop(stopOf("bass_swap")));
+  await app.user.click(withoutButton());
+  await waitFor(() => expect(state().without?.kind).toBe("bass_swap"));
+  await waitFor(() => expect(sent()?.without?.kind).toBe("bass_swap"));
+  return app;
+}
+
+describe("hearing a transition without a move", () => {
+  it("loops the move with its most instructive part left out, and says so", async () => {
+    const { user } = await leaveOutTheSwap();
+    const { timing, stops } = targets();
+    const range = loopRange(stops[state().loopStop!], timing);
+
+    expect(state().loopStop).toBe(stopOf("bass_swap"));
+    await waitFor(() => expect(state().playing).toBe(true));
+    expect(backend.doubleSeek).toHaveBeenCalledWith(range.start);
+    expect(withoutButton()).toHaveAttribute("aria-pressed", "true");
+    expect(withoutButton()).toHaveAccessibleDescription(
+      "Without the bass swap",
+    );
+    const captions = screen.getByRole("group", { name: "Captions" });
+    await waitFor(() =>
+      expect(captions).toHaveTextContent("Without the bass swap"),
+    );
+    expect(captions).toHaveTextContent(/Listen for: both tracks' bass/);
+    expect(captions).not.toHaveTextContent("Bass swap: Deck B takes");
+    expect(
+      screen.getByText(/^Without the bass swap\. Listen for/),
+    ).toHaveAttribute("role", "status");
+    // The words are the point, so hiding reasons keeps them.
+    await user.click(button("Why"));
+    expect(captions).toHaveTextContent(/Listen for:/);
+  });
+
+  it("puts the move back in the same loop, and out again", async () => {
+    const { user } = await leaveOutTheSwap();
+    const loop = state().loopStop;
+    await waitFor(() => expect(state().playing).toBe(true));
+    const seeks = backend.doubleSeek.mock.calls.length;
+
+    await user.keyboard("w");
+    await waitFor(() => expect(sent()?.without).toBeNull());
+    expect(state().without).toBeNull();
+    expect(state().loopStop).toBe(loop);
+    expect(
+      screen.getByText("Full transition, with every move."),
+    ).toHaveAttribute("role", "status");
+    await user.keyboard("w");
+    await waitFor(() => expect(sent()?.without?.kind).toBe("bass_swap"));
+    expect(state().loopStop).toBe(loop);
+    // Nothing jumped: the same bars, with and without.
+    expect(backend.doubleSeek.mock.calls.length).toBe(seeks);
+  });
+
+  it.each<[string, (user: UserEvent) => unknown]>([
+    ["going to another move", (user) => user.keyboard("p")],
+    ["ending the loop", (user) => user.keyboard("l")],
+    ["seeking by hand", (user) => user.keyboard("0")],
+    ["changing the preset", (user) => user.keyboard("e")],
+    ["soloing a deck", (user) => user.keyboard("a")],
+    ["flipping the bass owner", (user) => user.keyboard("x")],
+    ["closing the deck view", (user) => user.keyboard("v")],
+    ["leaving Quick Double", () => act(() => setView("library"))],
+    ["saving the transition", () => act(() => void saveDouble())],
+    ["loading the pair again", (user) => user.keyboard("m")],
+  ])("plays the whole transition again after %s", async (_name, leave) => {
+    const { user } = await leaveOutTheSwap();
+    await leave(user);
+    await waitFor(() => expect(state().without).toBeNull());
+    await waitFor(() => expect(sent()?.without).toBeNull());
+  });
+
+  it("isn't offered for a move the new track needs", async () => {
+    const { user } = await openDeck();
+    // Double Drop opens by bringing Deck B's fader up.
+    act(() => goToStop(stopOf("fader_up")));
+    expect(screen.getByText("Needed for Deck B")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Without this move" }),
+    ).toBeNull();
+    await user.keyboard("w");
+    expect(state().without).toBeNull();
+    expect(state().loopStop).toBeNull();
+
+    await user.click(button("List"));
+    const list = within(
+      screen.getByRole("region", { name: "Moves in this transition" }),
+    );
+    expect(list.getAllByText("Needed for Deck B")).toHaveLength(
+      state().deckMoves.filter((m) => m.held.length === 0).length,
+    );
+  });
+
+  it("offers each move in the list", async () => {
+    const { user } = await openEqBlend();
+    await user.click(button("List"));
+    const list = within(
+      screen.getByRole("region", { name: "Moves in this transition" }),
+    );
+    const fade = list.getByRole("button", {
+      name: "Without Deck A's fader coming down",
+    });
+    await user.click(fade);
+    await waitFor(() => expect(sent()?.without?.kind).toBe("fader_down"));
+    expect(fade).toHaveAttribute("aria-pressed", "true");
+    // Another takes its place.
+    await user.click(
+      list.getByRole("button", { name: "Without the bass swap" }),
+    );
+    await waitFor(() => expect(sent()?.without?.kind).toBe("bass_swap"));
+    expect(fade).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("says so if the engine doesn't make the move", async () => {
+    const { user } = await openEqBlend();
+    backend.doubleSetControls.mockImplementationOnce(async (controls) => ({
+      ...(await backend.doubleState()),
+      ...controls,
+      active: true,
+      without: null,
+    }));
+    act(() => goToStop(stopOf("bass_swap")));
+    await user.click(withoutButton());
+    await waitFor(() => expect(state().without).toBeNull());
+    expect(screen.getByText(/isn't in this transition/)).toHaveAttribute(
+      "role",
+      "status",
+    );
   });
 });

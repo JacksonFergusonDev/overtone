@@ -2,6 +2,7 @@
 import type { DeckControlId } from "./DeckControlId";
 import type { DeckMoveKind } from "./DeckMoveKind";
 import type { DeckSide } from "./DeckSide";
+import type { HeldControl } from "./HeldControl";
 
 /**
  * One move of a transition. `(kind, deck, nth)` names it within a list.
@@ -36,4 +37,9 @@ from: number, to: number,
 /**
  * Done in one stroke, too fast to follow.
  */
-instant: boolean, };
+instant: boolean, 
+/**
+ * What is held still to hear the transition without this move. Empty if
+ * it can't be left out: without it the new track would never arrive.
+ */
+held: Array<HeldControl>, };

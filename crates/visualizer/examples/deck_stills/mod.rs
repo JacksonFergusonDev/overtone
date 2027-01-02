@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use overtone_audio::double::{DeckMotion, DeckTimeline, DoubleDeckAudio, DoubleSession};
+use overtone_audio::double::{DeckMotion, DeckTimeline, DoubleDeckAudio, DoubleSession, LiveMix};
 use overtone_model::{DoubleLiveControls, DoubleTransitionConfig, DoubleTransitionPreset};
 use overtone_visualizer::clock::GpuClock;
 use overtone_visualizer::deck::{DeckColors, DeckPainter};
@@ -127,7 +127,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
     };
     let pose = |bar: f64| {
         let seconds = (DROP_BAR as f64 + bar) * BAR_FRAMES as f64 / 48_000.0;
-        timeline.pose(controls, seconds, DeckMotion::Full)
+        timeline.pose(
+            &LiveMix::resolve(controls, 16, 32),
+            seconds,
+            DeckMotion::Full,
+        )
     };
 
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());

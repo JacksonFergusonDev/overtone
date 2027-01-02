@@ -122,6 +122,10 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ["V"], action: "Show or hide the deck view" },
       { keys: ["P", "N"], action: "Previous or next move (deck view)" },
       { keys: ["L"], action: "Loop the current move (deck view)" },
+      {
+        keys: ["W"],
+        action: "Hear the current move left out, or put back (deck view)",
+      },
       { keys: ["H"], action: "Pause at each move (deck view)" },
       { keys: ["C"], action: "Show or hide captions (deck view)" },
       { keys: ["M"], action: "Switch between Master Tempo and Repitch" },

@@ -125,6 +125,8 @@ function useDeckMoves() {
       transition: s.transition,
       bass_owner: s.bassOwner,
       solo: s.solo,
+      // The list is of the whole transition.
+      without: null,
       // Neither moves a control.
       nudge_ms: 0,
       bar_offset_b: 0,

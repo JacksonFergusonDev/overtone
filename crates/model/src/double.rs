@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{GridReview, TimeRange, TrackId, TrackSection};
+use crate::{GridReview, SkippedMove, TimeRange, TrackId, TrackSection};
 
 /// Which deck in a Quick Double pair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, TS)]
@@ -525,6 +525,10 @@ pub struct DoubleLiveControls {
     pub solo: Option<DeckSide>,
     pub nudge_ms: f32,
     pub bar_offset_b: i32,
+    /// A move to leave out while you listen. Only for listening: nothing
+    /// saves it, and loading a pair starts without it.
+    #[serde(default)]
+    pub without: Option<SkippedMove>,
 }
 
 impl DoubleLiveControls {
@@ -551,6 +555,7 @@ impl Default for DoubleLiveControls {
             solo: None,
             nudge_ms: 0.0,
             bar_offset_b: 0,
+            without: None,
         }
     }
 }
@@ -570,6 +575,9 @@ pub struct DoublePlaybackState {
     pub solo: Option<DeckSide>,
     pub nudge_ms: f32,
     pub bar_offset_b: i32,
+    /// The move the engine is leaving out. `None` if it was asked for one the
+    /// controls don't make.
+    pub without: Option<SkippedMove>,
     pub error: Option<String>,
 }
 

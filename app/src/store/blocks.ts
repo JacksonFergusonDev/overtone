@@ -18,7 +18,11 @@ import type {
 import { confirmAction } from "./confirm";
 import { openContextMenu } from "./contextMenu";
 import { useLibrary } from "./library";
-import { loadDoublePair, useQuickDouble } from "./quickDouble";
+import {
+  loadDoublePair,
+  useQuickDouble,
+  restoreFullTransition,
+} from "./quickDouble";
 import { notify, notifyError } from "./toasts";
 import { setView, useUi } from "./ui";
 
@@ -372,6 +376,8 @@ function currentSetup(): {
 
 /** Saves the transition in Quick Double, or updates it for the same drops. */
 export async function saveDouble(): Promise<SavedTransition | null> {
+  // What is saved has every move, so you should hear every move.
+  restoreFullTransition();
   const setup = currentSetup();
   if (!setup) return null;
   try {

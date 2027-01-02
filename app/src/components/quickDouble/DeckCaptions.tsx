@@ -5,10 +5,13 @@ import {
   captionsAt,
   captionText,
   idleText,
+  isSkipped,
   moveKey,
   scheduleCaptions,
   secAt,
   stopsOf,
+  withoutText,
+  type CaptionSpan,
   type Timing,
 } from "../../lib/deckCaptions";
 import { useQuickDouble } from "../../store/quickDouble";
@@ -36,6 +39,9 @@ export function DeckCaptions({
   const loaded = useQuickDouble((s) => s.deckMovesLoaded);
   const failed = useQuickDouble((s) => s.deckMovesError);
   const ducking = useQuickDouble((s) => s.transition.vocal_ducking);
+  const skipped = useQuickDouble((s) => s.without);
+  /** The move left out, whose caption stays up while it is. */
+  const out = moves.findIndex((m) => isSkipped(m, skipped));
 
   const focus = useMemo(
     () => (stepped === null ? [] : (stopsOf(moves)[stepped]?.moves ?? [])),
@@ -48,9 +54,21 @@ export function DeckCaptions({
 
   const view = useCallback(
     (sec: number) => {
-      const shown = captionsAt(spans, sec).map((span) => ({
+      let showing: CaptionSpan[] = captionsAt(spans, sec);
+      if (out >= 0) {
+        // Its own place, and whatever else fits in the other.
+        const lane = moves[out].deck === "a" ? 0 : 1;
+        showing = [
+          { index: out, lane, from: 0, to: Number.MAX_VALUE },
+          ...showing.filter((s) => s.lane !== lane && s.index !== out),
+        ];
+        showing.sort((a, b) => a.lane - b.lane);
+      }
+      const shown = showing.map((span) => ({
         ...span,
-        next: sec < secAt(moves[span.index].start_bar, timing) - 0.02,
+        next:
+          span.index !== out &&
+          sec < secAt(moves[span.index].start_bar, timing) - 0.02,
       }));
       const idle = () => {
         if (failed !== null) return `Couldn't list the moves: ${failed}`;
@@ -58,7 +76,7 @@ export function DeckCaptions({
       };
       return { shown, idle: shown.length === 0 ? idle() : null };
     },
-    [spans, moves, timing, solo, ducking, loaded, failed],
+    [spans, moves, timing, solo, ducking, loaded, failed, out],
   );
   const sec = useClockView((at) => JSON.stringify(view(at)));
   const { shown, idle } = view(sec);
@@ -110,11 +128,13 @@ export function DeckCaptions({
       {placed.map(({ box, lane }, i) => {
         const { index, next } = ordered[i];
         const move = moves[index];
+        const missing = index === out ? withoutText(move, moves) : null;
         const text = captionText(move, moves);
+        const line = missing ? missing.listen : why ? text.why : null;
         return (
           <div
             key={moveKey(move)}
-            className={`qd-caption deck-${move.deck}`}
+            className={`qd-caption deck-${move.deck}${missing ? " without" : ""}`}
             style={{
               left: box.x,
               top: box.y,
@@ -132,9 +152,9 @@ export function DeckCaptions({
                 </span>
               )}
               {next && <span className="qd-caption-next">Next</span>}
-              {text.what}
+              {(missing ?? text).what}
             </p>
-            {why && <p className="qd-caption-why">{text.why}</p>}
+            {line && <p className="qd-caption-why">{line}</p>}
           </div>
         );
       })}

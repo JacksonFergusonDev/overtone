@@ -3,18 +3,22 @@ import { useEffect, useMemo, useRef } from "react";
 import {
   captionText,
   currentStop,
+  isSkipped,
   loopRange,
+  mainSkippable,
   moveKey,
   secAt,
   stepFrom,
   stopReached,
   stopsOf,
+  withoutText,
 } from "../../lib/deckCaptions";
 import {
   doublePlaybackClock,
   doubleTiming,
   goToStop,
   pauseDoubleAt,
+  restoreFullTransition,
   seekWithin,
   setMovesOpen,
   stepMove,
@@ -22,6 +26,8 @@ import {
   toggleCaptionsWhy,
   toggleHoldAtMoves,
   toggleLoopMove,
+  toggleWithout,
+  toggleWithoutCurrent,
   useQuickDouble,
 } from "../../store/quickDouble";
 import { useUi } from "../../store/ui";
@@ -100,6 +106,7 @@ function MoveList() {
   const loaded = useQuickDouble((s) => s.deckMovesLoaded);
   const failed = useQuickDouble((s) => s.deckMovesError);
   const ducking = useQuickDouble((s) => s.transition.vocal_ducking);
+  const skipped = useQuickDouble((s) => s.without);
   const stops = useMemo(() => stopsOf(moves), [moves]);
   return (
     <div
@@ -112,6 +119,7 @@ function MoveList() {
         {stops.flatMap((stop, at) =>
           stop.moves.map((i) => {
             const text = captionText(moves[i], moves);
+            const without = withoutText(moves[i], moves);
             return (
               <li key={moveKey(moves[i])}>
                 <button type="button" onClick={() => goToStop(at)}>
@@ -121,6 +129,25 @@ function MoveList() {
                   <strong>{text.what}</strong>
                   <span className="dim">{text.why}</span>
                 </button>
+                {without ? (
+                  <button
+                    type="button"
+                    className="chip qd-without"
+                    aria-pressed={isSkipped(moves[i], skipped)}
+                    aria-label={without.what}
+                    title={`Hear it ${without.what.replace("Without", "without")}`}
+                    onClick={() => toggleWithout(i)}
+                  >
+                    Without
+                  </button>
+                ) : (
+                  <span
+                    className="qd-needed dim"
+                    title="Without it, the new track would never arrive."
+                  >
+                    Needed for Deck B
+                  </span>
+                )}
               </li>
             );
           }),
@@ -150,6 +177,9 @@ function MoveList() {
 /** Stepping through the moves, and what the captions show. */
 export function DeckStepper() {
   useMoveWatch();
+  // Nothing else would show that a move is still missing.
+  useEffect(() => restoreFullTransition, []);
+  const skipped = useQuickDouble((s) => s.without);
   const plan = useQuickDouble((s) => s.plan);
   const moves = useQuickDouble((s) => s.deckMoves);
   const stepped = useQuickDouble((s) => s.steppedStop);
@@ -176,6 +206,12 @@ export function DeckStepper() {
   const sec = useClockView((at) => JSON.stringify(view(at)));
   const { at, previous, next } = view(sec);
   const count = stops.length;
+  // The move Without this move acts on: the one left out, or the one that
+  // teaches most where you are.
+  const stop = stops[Math.max(0, at)];
+  const out = moves.findIndex((m) => isSkipped(m, skipped));
+  const chosen = out >= 0 ? out : stop ? mainSkippable(moves, stop) : null;
+  const without = chosen === null ? null : withoutText(moves[chosen], moves);
 
   return (
     <div
@@ -232,6 +268,32 @@ export function DeckStepper() {
       >
         <Repeat size={12} aria-hidden="true" /> Loop move
       </button>
+      {without && (
+        <span id="qd-without-which" hidden>
+          {without.what}
+        </span>
+      )}
+      {stop && chosen === null ? (
+        <span
+          className="qd-needed dim"
+          title="Without this move, Deck B would never arrive."
+        >
+          Needed for Deck B
+        </span>
+      ) : (
+        <button
+          type="button"
+          className="chip qd-without"
+          aria-pressed={skipped !== null}
+          // The words say which move, without the visible name changing.
+          aria-describedby={without ? "qd-without-which" : undefined}
+          title={`${without ? without.what : "Without this move"} (W)`}
+          disabled={without === null}
+          onClick={toggleWithoutCurrent}
+        >
+          Without this move
+        </button>
+      )}
       <button
         type="button"
         className="chip"

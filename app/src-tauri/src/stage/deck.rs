@@ -232,7 +232,7 @@ impl Deck {
         };
         let playing = view.playing;
         let position = self.clock.at(view.position_sec, playing, now);
-        let target = view.timeline.pose(view.controls, position, self.motion);
+        let target = view.timeline.pose(&view.controls, position, self.motion);
         let pose = match &self.shown {
             Some((shown, then)) if playing => {
                 follow(shown, &target, now.duration_since(*then).as_secs_f32())

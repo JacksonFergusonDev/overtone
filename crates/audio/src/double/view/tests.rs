@@ -1,12 +1,13 @@
 //! Bars are 2 s long and Drop 0 is at 32 s, so `bar(n)` is `n` bars from it.
 
 use overtone_model::{
-    DeckControl as C, DeckSide, DoubleTransitionConfig, DoubleTransitionPreset as P,
+    DeckControl as C, DeckSide, DoubleLiveControls, DoubleTransitionConfig,
+    DoubleTransitionPreset as P, SkippedMove,
 };
 
 use super::*;
 use crate::double::mixer::{DoubleDeckAudio, DoubleMixer};
-use crate::double::transition_window_bars;
+use crate::double::{deck_moves, evaluate_transition, transition_window_bars};
 
 const OFF: f32 = -150.0;
 
@@ -42,7 +43,11 @@ fn bar(bars: f64) -> f64 {
 }
 
 fn pose(controls: DoubleLiveControls, bars: f64) -> DeckPose {
-    DeckTimeline::of(&session(Vec::new())).pose(controls, bar(bars), DeckMotion::Full)
+    DeckTimeline::of(&session(Vec::new())).pose(&mix(controls), bar(bars), DeckMotion::Full)
+}
+
+fn mix(controls: DoubleLiveControls) -> LiveMix {
+    LiveMix::resolve(controls, 16, 32)
 }
 
 fn near(a: f32, b: f32) -> bool {
@@ -104,7 +109,7 @@ fn every_knob_and_fader_is_where_the_evaluator_says() {
                 0.0,
                 0.0,
             );
-            let got = timeline.pose(controls, bar(bars), DeckMotion::Full);
+            let got = timeline.pose(&mix(controls), bar(bars), DeckMotion::Full);
             for (deck, pose) in [(want.deck_a, got.a), (want.deck_b, got.b)] {
                 assert!(near(pose.value(C::High), eq_angle_from_gain(deck.high)));
                 assert!(near(pose.value(C::Mid), eq_angle_from_gain(deck.mid)));
@@ -175,7 +180,7 @@ fn vocal_ducking_moves_the_other_decks_mid_knob() {
     let mut controls = controls(P::DoubleDrop);
     controls.transition.vocal_ducking = true;
     let vocals = session(vec![1.0; 2_000]);
-    let ducked = DeckTimeline::of(&vocals).pose(controls, bar(-1.0), DeckMotion::Full);
+    let ducked = DeckTimeline::of(&vocals).pose(&mix(controls), bar(-1.0), DeckMotion::Full);
     assert!(ducked.b.value(C::Mid) < -10.0, "{}", ducked.b.value(C::Mid));
     assert!(near(ducked.a.value(C::Mid), 0.0));
 }
@@ -214,7 +219,7 @@ fn ducking_follows_the_vocals_where_the_mixer_reads_them() {
             mixer.render_frames(1, &mut Vec::new());
             let mixed = mixer.last_target().expect("a frame was mixed");
             #[allow(clippy::cast_precision_loss)]
-            let drawn = timeline.pose(controls, frame as f64 / 48_000.0, DeckMotion::Full);
+            let drawn = timeline.pose(&mix(controls), frame as f64 / 48_000.0, DeckMotion::Full);
             for (side, pose, gains) in [(0, drawn.a, mixed.deck_a), (1, drawn.b, mixed.deck_b)] {
                 let mid = eq_angle_from_gain(gains.mid);
                 assert!(
@@ -227,6 +232,53 @@ fn ducking_follows_the_vocals_where_the_mixer_reads_them() {
         }
     }
     assert!(ducks[0] > 20 && ducks[1] > 20, "{ducks:?}");
+}
+
+/// With a move left out, the drawn knobs are still what you hear.
+#[test]
+fn the_picture_matches_the_mixer_with_any_move_left_out() {
+    let mut session = session(Vec::new());
+    session.deck_a.samples = Arc::new(vec![0.0; 2 * 48 * 96_000]);
+    session.deck_b.samples = Arc::clone(&session.deck_a.samples);
+    let timeline = DeckTimeline::of(&session);
+    let mut left_out = 0;
+    for preset in P::ALL {
+        for m in deck_moves(controls(preset), 16, 32) {
+            if m.held.is_empty() {
+                continue;
+            }
+            left_out += 1;
+            let controls = DoubleLiveControls {
+                without: Some(SkippedMove::of(&m)),
+                ..controls(preset)
+            };
+            let mut mixer = DoubleMixer::new(session.clone(), 48_000);
+            mixer.set_controls(controls);
+            assert_eq!(mixer.controls().without, controls.without, "{m:?}");
+            for step in -2..=8 {
+                let bars = f64::from(m.start_bar)
+                    + f64::from(step) * f64::from(m.end_bar - m.start_bar).max(0.5) / 6.0;
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let frame = (bar(bars) * 48_000.0).round() as u64;
+                mixer.seek_output_frame(frame);
+                mixer.render_frames(1, &mut Vec::new());
+                let mixed = mixer.last_target().expect("a frame was mixed");
+                #[allow(clippy::cast_precision_loss)]
+                let drawn =
+                    timeline.pose(&mixer.live_mix(), frame as f64 / 48_000.0, DeckMotion::Full);
+                for (pose, gains) in [(drawn.a, mixed.deck_a), (drawn.b, mixed.deck_b)] {
+                    for (control, value) in readings(&gains) {
+                        assert!(
+                            near(pose.value(control), value),
+                            "{preset:?} {control:?} at {bars}: {} != {value} {m:?}",
+                            pose.value(control)
+                        );
+                    }
+                }
+            }
+        }
+    }
+    assert!(left_out > 20, "{left_out}");
 }
 
 #[test]
@@ -292,7 +344,7 @@ fn reduced_motion_holds_a_steady_platter_but_shows_the_moves() {
     let timeline = DeckTimeline::of(&session(Vec::new()));
     let still = |preset, bars| {
         timeline
-            .pose(controls(preset), bar(bars), DeckMotion::Reduced)
+            .pose(&mix(controls(preset)), bar(bars), DeckMotion::Reduced)
             .a
             .value(C::Platter)
     };
@@ -303,7 +355,7 @@ fn reduced_motion_holds_a_steady_platter_but_shows_the_moves() {
     assert!(!near(still(P::Backspin, -0.3), still(P::Backspin, -0.29)));
     let b = |bars| {
         timeline
-            .pose(controls(P::Brake), bar(bars), DeckMotion::Reduced)
+            .pose(&mix(controls(P::Brake)), bar(bars), DeckMotion::Reduced)
             .b
             .value(C::Platter)
     };

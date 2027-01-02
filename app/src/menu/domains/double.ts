@@ -15,6 +15,7 @@ import {
   toggleDeck,
   toggleTune,
   toggleVocalDucking,
+  toggleWithoutCurrent,
   useQuickDouble,
 } from "../../store/quickDouble";
 import { useUi } from "../../store/ui";
@@ -74,6 +75,10 @@ export const doubleDomain: MenuDomain = {
     "double.nextMove": onDeck(() => stepMove(1)),
     "double.loopMove": onDeck(toggleLoopMove, () => double().loopStop !== null),
     "double.holdMoves": onDeck(toggleHoldAtMoves, () => double().holdAtMoves),
+    "double.without": onDeck(
+      toggleWithoutCurrent,
+      () => double().without !== null,
+    ),
     "double.captions": onDeck(toggleCaptions, () => double().captionsOn),
     "double.captionsWhy": onDeck(toggleCaptionsWhy, () => double().captionsWhy),
     "double.drop": onDouble(() => jumpDoublePreRoll(0)),

@@ -4,13 +4,12 @@
 
 use std::sync::Arc;
 
-use overtone_model::{ChannelPose, DeckControl, DeckPose, DoubleLiveControls, eq_angle_from_gain};
+use overtone_model::{ChannelPose, DeckControl, DeckPose, eq_angle_from_gain};
 
 use super::mixer::{DoubleSession, compute_shift_frames, vocal_at};
 use super::platter::DeckSource;
-use super::transition::{
-    DeckAutomation, TransitionFrameTarget, deck_a_source, evaluate_transition,
-};
+use super::skip::LiveMix;
+use super::transition::{DeckAutomation, TransitionFrameTarget};
 
 /// How far a knob turns each way from noon, in degrees.
 const KNOB_TRAVEL_DEG: f32 = 150.0;
@@ -77,14 +76,15 @@ impl DeckTimeline {
 
     /// The mixer's evaluation at `position_sec` on the shared timeline.
     #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
-    fn at(&self, controls: DoubleLiveControls, position_sec: f64) -> Moment {
+    fn at(&self, mix: &LiveMix, position_sec: f64) -> Moment {
+        let controls = mix.controls();
         let src = position_sec.max(0.0) * f64::from(self.sample_rate);
         let from_drop = src - self.drop_frame as f64;
         let bar_rel = from_drop / self.bar_frames as f64;
         let bar_sec = self.bar_sec() as f32;
         // The vocal levels are read where the mixer reads the samples.
         let (vocal_a, vocal_b) = if controls.transition.vocal_ducking {
-            let source = deck_a_source(controls.transition, bar_rel, bar_sec, controls.solo);
+            let source = mix.deck_a_source(bar_rel, bar_sec);
             let read_a =
                 (self.anchor_a as f64 + from_drop + source.offset_bars * self.bar_frames as f64)
                     .round() as isize;
@@ -100,38 +100,20 @@ impl DeckTimeline {
             (0.0, 0.0)
         };
         Moment {
-            target: evaluate_transition(
-                controls.transition,
-                bar_rel as f32,
-                bar_sec,
-                controls.bass_owner,
-                controls.solo,
-                vocal_a,
-                vocal_b,
-            ),
+            target: mix.evaluate(bar_rel as f32, bar_sec, vocal_a, vocal_b),
             rel_sec: from_drop / f64::from(self.sample_rate),
         }
     }
 
     /// Both decks at `position_sec` seconds on the shared timeline.
     #[allow(clippy::cast_possible_truncation)]
-    pub fn pose(
-        &self,
-        controls: DoubleLiveControls,
-        position_sec: f64,
-        motion: DeckMotion,
-    ) -> DeckPose {
-        let controls = controls.sanitized();
-        let now = self.at(controls, position_sec);
-        let before = self.at(controls, position_sec - MOVING_WINDOW_SEC);
-        let after = self.at(controls, position_sec + MOVING_WINDOW_SEC);
+    pub fn pose(&self, mix: &LiveMix, position_sec: f64, motion: DeckMotion) -> DeckPose {
+        let controls = mix.controls();
+        let now = self.at(mix, position_sec);
+        let before = self.at(mix, position_sec - MOVING_WINDOW_SEC);
+        let after = self.at(mix, position_sec + MOVING_WINDOW_SEC);
         let bar_rel = now.rel_sec / self.bar_sec();
-        let source_a = deck_a_source(
-            controls.transition,
-            bar_rel,
-            self.bar_sec() as f32,
-            controls.solo,
-        );
+        let source_a = mix.deck_a_source(bar_rel, self.bar_sec() as f32);
         // Deck B's shift by bar offset and nudge, which moves its record too.
         let shift_sec = compute_shift_frames(self.bar_frames, self.sample_rate, controls) as f64
             / f64::from(self.sample_rate);

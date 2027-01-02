@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use crate::double::{DeckTimeline, DoubleMixer, DoubleSession};
+use crate::double::{DeckTimeline, DoubleMixer, DoubleSession, LiveMix};
 
 use super::decode_session::DecodeSession;
 use super::stream::{ActiveStream, PLAYBACK_RING_SAMPLES, open_output_stream};
@@ -409,12 +409,16 @@ fn handle_cmd(
             false
         }
         EngineCmd::SetDoubleControls(controls) => {
-            let sanitized = controls.sanitized();
+            // The mixer works out a move to leave out on this thread, never in
+            // the audio callback. Without a double there is no move to leave.
+            let mix = if let ActiveDeck::Double(deck) = &mut transport.deck {
+                deck.mixer.set_controls(controls);
+                deck.mixer.live_mix()
+            } else {
+                LiveMix::resolve(controls, 0, 0)
+            };
             if let Ok(mut guard) = shared.double_controls.lock() {
-                *guard = sanitized;
-            }
-            if let ActiveDeck::Double(deck) = &mut transport.deck {
-                deck.mixer.set_controls(sanitized);
+                *guard = mix;
             }
             false
         }
@@ -445,7 +449,7 @@ fn load_double_deck(
     shared.duration_ms.store(dur_ms, Ordering::Relaxed);
     shared.double_drop_ms.store(drop_ms, Ordering::Relaxed);
     if let Ok(mut guard) = shared.double_controls.lock() {
-        *guard = session.initial_controls.sanitized();
+        *guard = session.live_mix(session.initial_controls);
     }
     let timeline = Arc::new(DeckTimeline::of(&session));
     shared.double_active.store(true, Ordering::Release);

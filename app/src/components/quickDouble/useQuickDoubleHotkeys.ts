@@ -14,6 +14,7 @@ import {
   toggleLoopMove,
   toggleStretchMode,
   toggleTune,
+  toggleWithoutCurrent,
   useQuickDouble,
 } from "../../store/quickDouble";
 
@@ -40,6 +41,7 @@ export function useQuickDoubleHotkeys(active: boolean): void {
   useHotkeys("p", () => stepMove(-1), scoped);
   useHotkeys("n", () => stepMove(1), scoped);
   useHotkeys("l", toggleLoopMove, scoped);
+  useHotkeys("w", toggleWithoutCurrent, scoped);
   useHotkeys("h", () => onDeck(toggleHoldAtMoves), scoped);
   useHotkeys("c", () => onDeck(toggleCaptions), scoped);
   useHotkeys(

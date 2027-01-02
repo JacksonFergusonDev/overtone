@@ -1,3 +1,4 @@
+import type { HeldControl } from "../bindings/HeldControl";
 import { trackTitle } from "./format";
 import type {
   DeckSide,
@@ -567,6 +568,44 @@ const NORMAL_SOURCE: DeckSource = {
   platterSpeed: 1,
   loopBars: 0,
 };
+
+/**
+ * `state` with the controls held that Rust holds while a move is left out
+ * (`held` on a `DeckMove`). It decides nothing: which, when and where are in
+ * the data.
+ */
+export function holdControls(
+  state: DeckTransitionState,
+  side: DeckSide,
+  barRel: number,
+  held: readonly HeldControl[],
+): DeckTransitionState {
+  const out = { ...state };
+  for (const hold of held) {
+    if (hold.deck !== side) continue;
+    if (barRel < hold.from_bar || barRel >= hold.to_bar) continue;
+    switch (hold.control) {
+      case "high":
+      case "mid":
+      case "low":
+      case "filter":
+      case "fader":
+        out[hold.control] = hold.value;
+        break;
+      case "echo":
+        out.echoSend = hold.value;
+        break;
+      case "reverb":
+        out.reverbSend = hold.value;
+        break;
+      case "platter":
+      case "loop":
+        Object.assign(out, NORMAL_SOURCE);
+        break;
+    }
+  }
+  return out;
+}
 
 /** A platter thrown backwards, matching `platter::backspin`. */
 function backspinSource(elapsed: number, span: number): DeckSource {

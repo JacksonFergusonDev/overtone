@@ -13,6 +13,7 @@ pub mod fx;
 pub mod mixer;
 pub mod moves;
 pub mod platter;
+pub mod skip;
 pub mod stretch;
 pub mod transition;
 mod varispeed;
@@ -30,6 +31,7 @@ pub use mixer::{
     CANONICAL_SAMPLE_RATE, DoubleDeckAudio, DoubleMixer, DoubleSession, VOCAL_ACTIVE_THRESHOLD,
 };
 pub use moves::deck_moves;
+pub use skip::LiveMix;
 pub use stretch::{RubatoVarispeedStretcher, SignalsmithStretcher, TimeStretcher, stretch_window};
 pub use transition::{
     DeckAutomation, TransitionFrameTarget, evaluate_transition, transition_window_bars,

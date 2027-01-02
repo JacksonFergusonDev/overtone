@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { cssVar } from "../../lib/cssVar";
-import { moveKey } from "../../lib/deckCaptions";
+import { isSkipped, moveKey } from "../../lib/deckCaptions";
 import { timelineToTrackSec } from "../../lib/quickDouble";
 import type {
   DeckSide,
@@ -56,6 +56,12 @@ export function DropLockedWaveform({
   const dragging = useRef(false);
   const theme = useTheme((s) => s.theme);
   const moves = useQuickDouble((s) => (s.deckOpen ? s.deckMoves : null));
+  const skipped = useQuickDouble((s) => s.without);
+  // What Rust holds still in place of the move left out.
+  const held = useMemo(
+    () => moves?.find((m) => isSkipped(m, skipped))?.held,
+    [moves, skipped],
+  );
   const [size, setSize] = useState({ width: 0, height: 0 });
 
   useEffect(() => {
@@ -171,6 +177,7 @@ export function DropLockedWaveform({
       transition,
       bassOwner,
       solo,
+      held,
     );
     return offscreen;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on plan timing fields + transition state
@@ -184,6 +191,7 @@ export function DropLockedWaveform({
     transition,
     bassOwner,
     solo,
+    held,
     theme,
   ]);
 

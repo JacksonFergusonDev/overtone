@@ -43,6 +43,7 @@ function createBackend(): Mocked<Backend> {
     solo: null,
     nudge_ms: -3.5,
     bar_offset_b: 0,
+    without: null,
     error: null,
   };
 
@@ -345,6 +346,7 @@ function createBackend(): Mocked<Backend> {
           solo: null,
           nudge_ms: nudge,
           bar_offset_b: request.bar_offset_b,
+          without: null,
           error: null,
         };
         // The engine keeps a playing library track.
@@ -467,6 +469,7 @@ function createBackend(): Mocked<Backend> {
         solo: "a" | "b" | null;
         nudge_ms: number;
         bar_offset_b: number;
+        without?: DoubleLiveControls["without"];
       }) => {
         doublePlayback = {
           ...doublePlayback,
@@ -476,6 +479,7 @@ function createBackend(): Mocked<Backend> {
           solo: controls.solo,
           nudge_ms: controls.nudge_ms,
           bar_offset_b: controls.bar_offset_b,
+          without: controls.without ?? null,
         };
         return { ...doublePlayback };
       },
@@ -517,6 +521,7 @@ function createBackend(): Mocked<Backend> {
         solo: null,
         nudge_ms: 0,
         bar_offset_b: 0,
+        without: null,
         error: null,
       };
       return { ...doublePlayback };
@@ -733,6 +738,7 @@ function createBackend(): Mocked<Backend> {
       downloaded: 0,
       failed: 0,
       cache_bytes: 0,
+      without: null,
       error: null,
       maps_fetched: 0,
     })),

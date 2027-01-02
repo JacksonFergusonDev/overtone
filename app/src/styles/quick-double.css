@@ -963,6 +963,30 @@
   text-align: center;
 }
 
+.qd-stepper .chip {
+  white-space: nowrap;
+}
+
+/* A move left out changes what you hear, so the button is hard to miss. */
+.qd-without[aria-pressed="true"],
+.qd-moves li .qd-without[aria-pressed="true"] {
+  border-color: var(--warn);
+  background: var(--warn-soft);
+  color: var(--text);
+}
+
+/* As wide as the button it stands in for, so stepping shifts nothing. */
+.qd-needed {
+  min-width: 122px;
+  font-size: 12px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.qd-caption.without {
+  --caption: var(--warn);
+}
+
 .qd-stepper-end {
   display: flex;
   gap: 6px;
@@ -991,7 +1015,20 @@
   list-style: none;
 }
 
-.qd-moves li button {
+.qd-moves li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.qd-moves li .qd-without,
+.qd-moves li .qd-needed {
+  flex-shrink: 0;
+  min-width: 0;
+  margin-right: 4px;
+}
+
+.qd-moves li button:not(.qd-without) {
   display: grid;
   width: 100%;
   padding: 5px 8px;
@@ -1005,8 +1042,8 @@
   cursor: pointer;
 }
 
-.qd-moves li button:hover,
-.qd-moves li button:focus-visible {
+.qd-moves li button:not(.qd-without):hover,
+.qd-moves li button:not(.qd-without):focus-visible {
   background: var(--raised);
 }
 
@@ -1092,7 +1129,21 @@
 
 .qd-view.compact .qd-stepper {
   flex-wrap: nowrap;
-  padding-top: 4px;
+  gap: 4px;
+  padding: 4px 10px 0;
+}
+
+/* Tighter, not smaller: the row has to fit the narrowest window. */
+.qd-view.compact .qd-stepper .chip {
+  padding-inline: 7px;
+}
+
+.qd-view.compact .qd-stepper-end {
+  gap: 4px;
+}
+
+.qd-view.compact .qd-step-count {
+  min-width: 68px;
 }
 
 .qd-view.compact .qd-deckview {

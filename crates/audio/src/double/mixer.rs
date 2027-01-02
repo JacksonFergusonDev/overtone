@@ -9,8 +9,10 @@ use overtone_model::DoubleLiveControls;
 use super::dsp::{DeckGains, SoftLimiter, ThreeBandIsolator};
 use super::fx::{BeatSyncedEcho, DattorroPlate, StereoTptSvf, echo_delay_sec};
 use super::platter::DeckSource;
+use super::skip::LiveMix;
+#[cfg(test)]
+use super::transition::TransitionFrameTarget;
 pub use super::transition::VOCAL_ACTIVE_THRESHOLD;
-use super::transition::{TransitionFrameTarget, deck_a_source, duck_vocals, evaluate_moves};
 use super::varispeed;
 
 /// Platter speed below which a deck's output fades out, as a stopped record makes no sound.
@@ -145,6 +147,17 @@ impl DoubleSession {
     pub fn drop_sec(&self) -> f64 {
         self.drop_frame as f64 / f64::from(self.sample_rate.max(1))
     }
+
+    /// `controls` as the mixer and the deck view follow them on this timeline.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub fn live_mix(&self, controls: DoubleLiveControls) -> LiveMix {
+        let bars = |frames: usize| (frames as f64 / self.bar_frames.max(1) as f64).round() as u32;
+        LiveMix::resolve(
+            controls,
+            bars(self.drop_frame),
+            bars(self.timeline_frames.saturating_sub(self.drop_frame)),
+        )
+    }
 }
 
 /// Stateful stereo mixer rendering [`DoubleSession`] at an arbitrary output device rate.
@@ -155,7 +168,7 @@ pub struct DoubleMixer {
     /// Current playback cursor in *output* device stereo frames (`0..out_total_frames`).
     out_cursor: u64,
     out_total_frames: u64,
-    controls: DoubleLiveControls,
+    controls: LiveMix,
     iso_a: ThreeBandIsolator,
     iso_b: ThreeBandIsolator,
     svf_a: StereoTptSvf,
@@ -179,8 +192,8 @@ pub struct DoubleMixer {
     xfade_total: usize,
     /// The controls that place Deck A's platter or loop, and the ones it is crossfading
     /// away from. They trail [`Self::controls`] while an earlier crossfade finishes.
-    source_a: DoubleLiveControls,
-    prev_source_a: DoubleLiveControls,
+    source_a: LiveMix,
+    prev_source_a: LiveMix,
     /// Frames left of the [`Self::xfade_total`] crossfade after Deck A's position jumped.
     xfade_a_remaining: usize,
     /// What the latest frame was mixed with, for tests to compare against.
@@ -196,8 +209,9 @@ impl DoubleMixer {
         let out_total_frames = ((session.timeline_frames as f64) * f64::from(out_sr)
             / f64::from(src_sr))
         .round() as u64;
-        let controls = session.initial_controls.sanitized();
-        let shift = compute_shift_frames(session.bar_frames, session.sample_rate, controls);
+        let controls = session.live_mix(session.initial_controls);
+        let shift =
+            compute_shift_frames(session.bar_frames, session.sample_rate, controls.controls());
         #[allow(clippy::cast_possible_truncation)]
         let smooth_alpha = (1.0 - (-1.0 / (0.006 * f64::from(out_sr))).exp()) as f32;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -244,6 +258,11 @@ impl DoubleMixer {
     }
 
     pub fn controls(&self) -> DoubleLiveControls {
+        self.controls.controls()
+    }
+
+    /// The controls with the move to leave out worked out, for the deck view.
+    pub fn live_mix(&self) -> LiveMix {
         self.controls
     }
 
@@ -303,7 +322,8 @@ impl DoubleMixer {
 
     /// Updates live transition/bass-owner/solo/nudge/bar-offset controls without interrupting playback.
     pub fn set_controls(&mut self, next: DoubleLiveControls) {
-        let next = next.sanitized();
+        let mix = self.session.live_mix(next);
+        let next = mix.controls();
         let new_shift =
             compute_shift_frames(self.session.bar_frames, self.session.sample_rate, next);
         if new_shift != self.active_shift_b {
@@ -311,30 +331,28 @@ impl DoubleMixer {
             self.active_shift_b = new_shift;
             self.xfade_remaining = self.xfade_total;
         }
-        self.controls = next;
+        self.controls = mix;
         if self.xfade_a_remaining == 0 {
             self.follow_source_controls();
         }
     }
 
-    /// Where `controls` have Deck A's platter or loop at `src_pos`.
+    /// Where `mix` has Deck A's platter or loop at `src_pos`.
     #[inline]
-    fn source_at(&self, controls: DoubleLiveControls, src_pos: f64) -> DeckSource {
+    fn source_at(&self, mix: &LiveMix, src_pos: f64) -> DeckSource {
         let bar_frames = self.session.bar_frames.max(1) as f64;
         #[allow(clippy::cast_possible_truncation)]
         let bar_sec = self.bar_sec_f64() as f32;
-        deck_a_source(
-            controls.transition,
+        mix.deck_a_source(
             (src_pos - self.session.drop_frame as f64) / bar_frames,
             bar_sec,
-            controls.solo,
         )
     }
 
     /// Moves Deck A over to the current controls, crossfading if that makes it jump.
     fn follow_source_controls(&mut self) {
         let src_pos = self.out_to_src_frame(self.out_cursor);
-        if self.source_at(self.source_a, src_pos) != self.source_at(self.controls, src_pos) {
+        if self.source_at(&self.source_a, src_pos) != self.source_at(&self.controls, src_pos) {
             self.prev_source_a = self.source_a;
             self.xfade_a_remaining = self.xfade_total;
         }
@@ -343,7 +361,7 @@ impl DoubleMixer {
 
     fn reset_dsp_at_cursor(&mut self) {
         let src_pos = self.out_to_src_frame(self.out_cursor);
-        let target = self.evaluate_at(src_pos);
+        let target = self.evaluate_at(src_pos, 0.0, 0.0);
         self.iso_a.reset(DeckGains {
             low: target.deck_a.low,
             mid: target.deck_a.mid,
@@ -380,19 +398,18 @@ impl DoubleMixer {
     }
 
     #[inline]
-    fn evaluate_at(&self, src_pos: f64) -> TransitionFrameTarget {
+    fn evaluate_at(
+        &self,
+        src_pos: f64,
+        vocal_a: f32,
+        vocal_b: f32,
+    ) -> super::transition::TransitionFrameTarget {
         let bar_frames = self.session.bar_frames.max(1) as f64;
         #[allow(clippy::cast_possible_truncation)]
         let bar_rel = ((src_pos - self.session.drop_frame as f64) / bar_frames) as f32;
         #[allow(clippy::cast_possible_truncation)]
         let bar_sec = self.bar_sec_f64() as f32;
-        evaluate_moves(
-            self.controls.transition,
-            bar_rel,
-            bar_sec,
-            self.controls.bass_owner,
-            self.controls.solo,
-        )
+        self.controls.evaluate(bar_rel, bar_sec, vocal_a, vocal_b)
     }
 
     /// The gains and positions the latest frame was mixed with.
@@ -419,7 +436,7 @@ impl DoubleMixer {
         let trim_a = self.session.deck_a.trim_gain;
         let trim_b = self.session.deck_b.trim_gain;
         let step_frames = self.session.curve_step_frames.max(1);
-        let cfg = self.controls.transition;
+        let cfg = self.controls.controls().transition;
         let delay_sec = echo_delay_sec(self.bar_sec_f64(), cfg.echo_division);
         let alpha = self.smooth_alpha;
         let bar_frames = self.session.bar_frames.max(1) as f64;
@@ -435,11 +452,10 @@ impl DoubleMixer {
                 .saturating_add(rel_from_drop)
                 .saturating_sub(self.active_shift_b);
 
-            let mut target = self.evaluate_at(src_pos);
             // Only Deck A's platter and loop ever move. Playing normally, this reads the
             // same frames as Deck B does below.
             let normal_a = anchor_a as f64 + src_pos - self.session.drop_frame as f64;
-            let source = self.source_at(self.source_a, src_pos);
+            let source = self.source_at(&self.source_a, src_pos);
             let (mut al, mut ar) = self
                 .session
                 .deck_a
@@ -447,7 +463,7 @@ impl DoubleMixer {
             #[allow(clippy::cast_possible_truncation)]
             let read_idx_a = (normal_a + source.offset_bars * bar_frames).round() as isize;
             if self.xfade_a_remaining > 0 {
-                let prev = self.source_at(self.prev_source_a, src_pos);
+                let prev = self.source_at(&self.prev_source_a, src_pos);
                 let (pl, pr) = self
                     .session
                     .deck_a
@@ -500,7 +516,7 @@ impl DoubleMixer {
                 (0.0, 0.0)
             };
 
-            duck_vocals(&mut target, cfg, va, vb);
+            let target = self.evaluate_at(src_pos, va, vb);
             #[cfg(test)]
             {
                 self.last_target = Some(target);
@@ -950,6 +966,125 @@ mod tests {
                 .fold(0.0_f32, f32::max);
             assert!(worst < 2e-3, "{preset:?} differs by {worst}");
         }
+    }
+
+    /// The largest step between neighboring output frames from `from`.
+    fn worst_step(out: &[f32], from: usize) -> f32 {
+        out[from * 2..]
+            .as_chunks::<2>()
+            .0
+            .windows(2)
+            .map(|w| (w[1][0] - w[0][0]).abs())
+            .fold(0.0_f32, f32::max)
+    }
+
+    /// Each preset's moves that can be left out, with their controls.
+    fn skippable() -> Vec<(DoubleLiveControls, overtone_model::DeckMove)> {
+        DoubleTransitionPreset::ALL
+            .into_iter()
+            .flat_map(|preset| {
+                let controls = DoubleLiveControls {
+                    transition: DoubleTransitionConfig::for_preset(preset),
+                    ..DoubleLiveControls::default()
+                };
+                crate::double::deck_moves(controls, 16, 32)
+                    .into_iter()
+                    .filter(|m| !m.held.is_empty())
+                    .map(move |m| (controls, m))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn leaving_a_move_out_or_putting_it_back_never_clicks() {
+        const HZ: f64 = 110.0;
+        /// Bars of audio before the drop, and after it, at 1 s a bar.
+        const BEFORE: usize = 16;
+        const AFTER: usize = 9;
+        let tone = |n: usize| 0.4 * (TAU * HZ * n as f64 / 48_000.0).sin();
+        let audio = signal(BEFORE + AFTER, tone);
+        let mut session = make_session(audio.clone(), audio, BEFORE * 48_000);
+        session.deck_b.anchor_frame = session.drop_frame;
+        let cases = skippable();
+        let kinds: std::collections::HashSet<_> = cases.iter().map(|(_, m)| m.kind).collect();
+        assert!(kinds.len() >= 11, "{kinds:?}");
+        let mut worst = 0.0_f32;
+        for (controls, m) in cases {
+            let skipped = DoubleLiveControls {
+                without: Some(overtone_model::SkippedMove::of(&m)),
+                ..controls
+            };
+            session.initial_controls = controls;
+            // In the middle of the move, and just after it starts and ends.
+            let middle = f32::midpoint(m.start_bar, m.end_bar);
+            for (rate, at) in [
+                (48_000_u32, middle + 0.004),
+                (44_100, middle + 0.01),
+                (48_000, m.start_bar + 0.015),
+                (44_100, m.end_bar + 0.02),
+            ] {
+                let mut mixer = DoubleMixer::new(session.clone(), rate);
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let frames = |sec: f64| (sec * f64::from(rate)).round() as usize;
+                let start = (BEFORE as f64 + f64::from(at) - 0.2).max(0.0);
+                mixer.seek_output_frame(frames(start) as u64);
+                let mut out = Vec::new();
+                mixer.render_frames(frames(0.2), &mut out);
+                let from = out.len() / 2 - 100;
+                mixer.set_controls(skipped);
+                assert_eq!(mixer.controls().without, skipped.without, "{m:?}");
+                mixer.render_frames(frames(0.05), &mut out);
+                mixer.set_controls(controls);
+                mixer.render_frames(frames(0.05), &mut out);
+                // A burst that outruns the crossfade.
+                for burst in [skipped, controls, skipped, controls] {
+                    mixer.set_controls(burst);
+                    mixer.render_frames(frames(0.002), &mut out);
+                }
+                mixer.render_frames(frames(0.05), &mut out);
+                let step = worst_step(&out, from);
+                // Two decks of the tone at up to 4x speed, plus a crossfade.
+                #[allow(clippy::cast_possible_truncation)]
+                let limit = (0.8 * TAU * HZ * 4.0 / f64::from(rate)
+                    + 0.8 / (0.008 * f64::from(rate))) as f32;
+                assert!(
+                    step < limit,
+                    "{m:?} at {rate}, bar {at}: {step} over {limit}"
+                );
+                // Apart from a platter, no louder a jump than the tone's own.
+                if !matches!(
+                    m.kind,
+                    overtone_model::DeckMoveKind::Backspin
+                        | overtone_model::DeckMoveKind::Brake
+                        | overtone_model::DeckMoveKind::LoopRoll
+                ) {
+                    worst = worst.max(step * rate as f32 / 48_000.0);
+                }
+            }
+        }
+        // Two 0.4 tones in step, moving 0.012 a sample at most.
+        assert!(worst < 0.03, "{worst}");
+    }
+
+    #[test]
+    fn two_full_basslines_never_pass_full_scale() {
+        let tone = |n: usize| (TAU * 55.0 * n as f64 / 48_000.0).sin();
+        let audio = signal(20, tone);
+        let mut session = make_session(audio.clone(), audio, 16 * 48_000);
+        session.initial_controls.transition =
+            DoubleTransitionConfig::for_preset(DoubleTransitionPreset::EqBlend);
+        session.deck_a.trim_gain = 1.4;
+        session.deck_b.trim_gain = 1.4;
+        let swap = crate::double::deck_moves(session.initial_controls, 16, 4)
+            .into_iter()
+            .find(|m| m.kind == overtone_model::DeckMoveKind::BassSwap)
+            .expect("a swap");
+        session.initial_controls.without = Some(overtone_model::SkippedMove::of(&swap));
+        let out = render_all(session);
+        let peak = out.iter().map(|s| s.abs()).fold(0.0_f32, f32::max);
+        assert!(peak <= 1.0, "{peak}");
+        // Both were there: louder than either alone would be.
+        assert!(peak > 0.9, "{peak}");
     }
 
     #[test]

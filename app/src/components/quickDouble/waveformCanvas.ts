@@ -1,3 +1,4 @@
+import type { HeldControl } from "../../bindings/HeldControl";
 import { INSTRUMENTS } from "../../lib/arrangement";
 import { cssVar } from "../../lib/cssVar";
 import {
@@ -5,6 +6,7 @@ import {
   echoDivisionBarFraction,
   evaluateTransition,
   formatTransitionDuration,
+  holdControls,
   timelineToTrackSec,
   TRANSITION_PRESET_LABELS,
   transitionWindowBars,
@@ -224,6 +226,7 @@ export function drawTransitionOverlay(
   transition: DoubleTransitionConfig,
   bassOwner: DeckSide,
   solo: DeckSide | null,
+  held: readonly HeldControl[] = [],
 ): void {
   const ctx = overlay.getContext("2d");
   if (!ctx) return;
@@ -287,13 +290,12 @@ export function drawTransitionOverlay(
     const x = i === sampleCount - 1 ? cssWidth : Math.min(cssWidth, i * stepPx);
     const tTimeline = (x / cssWidth) * totalSec;
     const barRel = (tTimeline - plan.drop_timeline_sec) / barSec;
-    const evalState = evaluateTransition(
-      transition,
+    const evalState = holdControls(
+      evaluateTransition(transition, barRel, barSec, bassOwner, solo)[side],
+      side,
       barRel,
-      barSec,
-      bassOwner,
-      solo,
-    )[side];
+      held,
+    );
     xs.push(x);
     faders.push(evalState.fader);
     lows.push(evalState.low);
