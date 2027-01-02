@@ -3,13 +3,15 @@
 use std::sync::Arc;
 
 use overtone_audio::tags::read_cover_art;
-use overtone_core::model::{BeatStructure, MusicMap, MusicalKey, TrackId};
+use overtone_core::model::{BeatStructure, DeckLayout, MusicMap, MusicalKey, TrackId};
+use overtone_visualizer::deck::DeckColors;
 use overtone_visualizer::levels::LoudnessReference;
 use tauri::{AppHandle, Manager, Runtime, State, Webview};
 
 use super::join_error;
 use crate::error::CommandError;
-use crate::ipc::StageArea;
+use crate::ipc::{DeckStageColors, StageArea};
+use crate::stage::Owner;
 use crate::state::AppState;
 
 /// The visualizers this system can draw.
@@ -31,6 +33,7 @@ pub async fn show_native_visualizer<R: Runtime>(
     area: StageArea,
     shuffled: Option<bool>,
     reduced_motion: Option<bool>,
+    claim: Option<u64>,
 ) -> Result<(), CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
@@ -42,6 +45,7 @@ pub async fn show_native_visualizer<R: Runtime>(
             area,
             shuffled.unwrap_or(false),
             reduced_motion.unwrap_or(false),
+            claim,
         )
     })
     .await
@@ -97,13 +101,82 @@ pub async fn prepare_native_visualizer<R: Runtime>(
 pub fn move_native_visualizer(
     state: State<'_, AppState>,
     area: StageArea,
+    claim: Option<u64>,
 ) -> Result<(), CommandError> {
-    state.stage().set_area(area)
+    state.stage().set_area(Owner::Visualizer, area, claim)
 }
 
+/// Takes the visualizer down. `claim` orders this against requests to show
+/// either native picture (`stage::owner`).
 #[tauri::command]
-pub fn hide_native_visualizer(state: State<'_, AppState>) -> Result<(), CommandError> {
-    state.stage().hide()
+pub async fn hide_native_visualizer<R: Runtime>(
+    app: AppHandle<R>,
+    claim: Option<u64>,
+) -> Result<(), CommandError> {
+    hide(app, Owner::Visualizer, claim).await
+}
+
+async fn hide<R: Runtime>(
+    app: AppHandle<R>,
+    owner: Owner,
+    claim: Option<u64>,
+) -> Result<(), CommandError> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<AppState>().stage().hide(owner, claim))
+        .await
+        .map_err(|err| join_error(&err))?
+}
+
+/// Where each control of the deck view goes in a picture of this size, for the
+/// page to label. The page asks again only when the size changes. `captions`
+/// keeps room for text about the controls.
+#[tauri::command]
+pub fn deck_layout(width: f32, height: f32, captions: Option<bool>) -> DeckLayout {
+    overtone_visualizer::deck::layout(width, height, captions.unwrap_or(false))
+}
+
+/// Shows the deck view behind the page at `area`, returning once it is up.
+#[tauri::command]
+pub async fn show_deck<R: Runtime>(
+    app: AppHandle<R>,
+    webview: Webview<R>,
+    area: StageArea,
+    colors: DeckStageColors,
+    reduced_motion: bool,
+    claim: Option<u64>,
+) -> Result<(), CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let player = Arc::clone(state.player());
+        let colors = DeckColors {
+            background: colors.background,
+            deck_a: colors.deck_a,
+            deck_b: colors.deck_b,
+        };
+        state
+            .stage()
+            .show_deck(&webview, &player, area, reduced_motion, colors, claim)
+    })
+    .await
+    .map_err(|err| join_error(&err))?
+}
+
+/// Follows the page when the deck view's place in it changes.
+#[tauri::command]
+pub fn move_deck(
+    state: State<'_, AppState>,
+    area: StageArea,
+    claim: Option<u64>,
+) -> Result<(), CommandError> {
+    state.stage().set_area(Owner::Deck, area, claim)
+}
+
+/// Takes the deck view down.
+#[tauri::command]
+pub async fn hide_deck<R: Runtime>(
+    app: AppHandle<R>,
+    claim: Option<u64>,
+) -> Result<(), CommandError> {
+    hide(app, Owner::Deck, claim).await
 }
 
 /// Morphs to the visualizer's next look.

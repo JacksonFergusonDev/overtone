@@ -6,6 +6,7 @@ import {
   jumpDoublePreRoll,
   nudgeDeckB,
   shiftDeckBBars,
+  toggleDeck,
   toggleDeckSolo,
   toggleStretchMode,
   toggleTune,
@@ -23,6 +24,7 @@ export function useQuickDoubleHotkeys(active: boolean): void {
   useHotkeys("x", () => flipBassOwner(), scoped);
   useHotkeys("e", () => cycleTransitionPreset(), scoped);
   useHotkeys("t", toggleTune, scoped);
+  useHotkeys("v", toggleDeck, scoped);
   useHotkeys("m", toggleStretchMode, scoped);
   useHotkeys(
     ["r", "shift+r"],

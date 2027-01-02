@@ -209,6 +209,7 @@ fn main() -> anyhow::Result<()> {
         drop_frame: win_a.anchor_frame,
         bar_frames,
         curve_step_frames: 4_800,
+        tempo_ratio_b: 1.0,
         deck_a: DoubleDeckAudio {
             samples: Arc::new(win_a.samples),
             anchor_frame: win_a.anchor_frame,

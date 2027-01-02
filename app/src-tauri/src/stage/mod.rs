@@ -19,6 +19,20 @@ mod cover;
     target_os = "windows",
     target_os = "linux"
 ))]
+mod deck;
+#[cfg(any(
+    target_os = "macos",
+    target_os = "android",
+    target_os = "windows",
+    target_os = "linux"
+))]
+mod owner;
+#[cfg(any(
+    target_os = "macos",
+    target_os = "android",
+    target_os = "windows",
+    target_os = "linux"
+))]
 mod renderer;
 #[cfg(any(
     target_os = "macos",
@@ -36,8 +50,16 @@ mod shelf;
 mod slot;
 
 use std::sync::Mutex;
+#[cfg(any(
+    target_os = "macos",
+    target_os = "android",
+    target_os = "windows",
+    target_os = "linux"
+))]
+use std::sync::mpsc::Receiver;
 
 use overtone_core::model::{BeatStructure, MusicMap, TrackId};
+use overtone_visualizer::deck::DeckColors;
 use overtone_visualizer::levels::LoudnessReference;
 #[cfg(any(
     target_os = "macos",
@@ -47,8 +69,37 @@ use overtone_visualizer::levels::LoudnessReference;
 ))]
 use overtone_visualizer::pace::Display;
 
+#[cfg(any(
+    target_os = "macos",
+    target_os = "android",
+    target_os = "windows",
+    target_os = "linux"
+))]
+pub use owner::Owner;
+/// A view that draws on the native stage.
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "android",
+    target_os = "windows",
+    target_os = "linux"
+)))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Owner {
+    Visualizer,
+    Deck,
+}
+
 use crate::error::CommandError;
 use crate::ipc::StageArea;
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "android",
+    target_os = "windows",
+    target_os = "linux"
+))]
+/// What the drawing thread says once a picture is up, or why there is none.
+type Answer = Result<(), String>;
 
 /// The one native stage of the main window.
 #[derive(Default)]
@@ -60,15 +111,24 @@ pub struct Stage {
         target_os = "linux"
     ))]
     renderer: slot::Slot<renderer::Renderer>,
-    /// The last place the page asked for, which a renderer that was still
-    /// starting hasn't heard.
+    /// Where each view last asked to be, shared with the main thread's moves.
+    /// Locked after `owners` where both are, and only briefly.
     #[cfg(any(
         target_os = "macos",
         target_os = "android",
         target_os = "windows",
         target_os = "linux"
     ))]
-    moved: Mutex<Option<StageArea>>,
+    places: std::sync::Arc<Mutex<owner::Places>>,
+    /// Which view has the stage. Locked before `renderer` where both are, and
+    /// never while waiting for the main thread.
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "android",
+        target_os = "windows",
+        target_os = "linux"
+    ))]
+    owners: Mutex<owner::Arbiter>,
     /// Whether the person asked for HDR highlights, kept for a renderer that
     /// starts later.
     hdr: std::sync::atomic::AtomicBool,
@@ -197,6 +257,7 @@ impl Stage {
     /// switch that `shuffled` made waits for a downbeat first. With
     /// `reduced_motion`, the light stays in place during the switch. Blocks,
     /// so call it off the main thread.
+    #[allow(clippy::too_many_arguments)]
     pub fn show<R: tauri::Runtime>(
         &self,
         webview: &tauri::Webview<R>,
@@ -205,11 +266,79 @@ impl Stage {
         area: StageArea,
         shuffled: bool,
         reduced_motion: bool,
+        claim: Option<u64>,
     ) -> Result<(), CommandError> {
-        self.move_to(None)?;
+        self.take(
+            Owner::Visualizer,
+            webview,
+            player,
+            area,
+            claim,
+            |renderer| renderer.show(visualizer, shuffled, reduced_motion),
+        )
+    }
+
+    /// Shows the deck view at `area` in the app's `colors`, and waits until it
+    /// is up. Blocks, so call it off the main thread.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_deck<R: tauri::Runtime>(
+        &self,
+        webview: &tauri::Webview<R>,
+        player: &std::sync::Arc<overtone_audio::PlaybackEngine>,
+        area: StageArea,
+        reduced_motion: bool,
+        colors: DeckColors,
+        claim: Option<u64>,
+    ) -> Result<(), CommandError> {
+        self.take(Owner::Deck, webview, player, area, claim, |renderer| {
+            renderer.show_deck(colors, reduced_motion)
+        })
+    }
+
+    /// Gives `owner` the stage and waits for its first frame, unless a newer
+    /// request, from either view, has made this one old.
+    fn take<R: tauri::Runtime>(
+        &self,
+        owner: Owner,
+        webview: &tauri::Webview<R>,
+        player: &std::sync::Arc<overtone_audio::PlaybackEngine>,
+        area: StageArea,
+        claim: Option<u64>,
+        ask: impl FnOnce(&renderer::Renderer) -> Result<Receiver<Answer>, CommandError>,
+    ) -> Result<(), CommandError> {
+        let Some(claim) = self.owners()?.show(owner, claim) else {
+            return Ok(());
+        };
+        self.note(owner, Some(claim), area)?;
         let renderer = self.renderer(webview, player)?;
-        let area = self.move_to(None)?.unwrap_or(area);
-        renderer.show(visualizer, area, shuffled, reduced_motion)
+        // Asks the main thread, so before the lock.
+        let scale = renderer.scale();
+        let answer = {
+            let owners = self.owners()?;
+            if !owners.holds(owner, claim) {
+                return Ok(());
+            }
+            // The newest place, which may not be the one this show came with.
+            renderer.place(&self.places, owner, scale);
+            // Visible first, so that Linux's drawing area takes the first
+            // frames.
+            renderer.set_visible(true);
+            ask(&renderer)?
+        };
+        let result = renderer::Renderer::first_frame(&answer);
+        if result.is_err() {
+            let owners = self.owners()?;
+            if owners.holds(owner, claim) {
+                renderer.set_visible(false);
+            }
+        }
+        result
+    }
+
+    fn owners(&self) -> Result<std::sync::MutexGuard<'_, owner::Arbiter>, CommandError> {
+        self.owners
+            .lock()
+            .map_err(|_| CommandError::internal("stage owner lock poisoned"))
     }
 
     /// Gets `visualizer` ready, so that showing it later is instant.
@@ -281,22 +410,42 @@ impl Stage {
             .map_err(|_| CommandError::internal("cover tint lock poisoned"))
     }
 
-    pub fn set_area(&self, area: StageArea) -> Result<(), CommandError> {
-        self.move_to(Some(area))?;
-        self.with(|renderer| renderer.set_area(area))
+    /// Follows `owner`'s place in the page. `number` orders it among the
+    /// page's requests.
+    pub fn set_area(
+        &self,
+        owner: Owner,
+        area: StageArea,
+        number: Option<u64>,
+    ) -> Result<(), CommandError> {
+        self.note(owner, number, area)?;
+        let Some(renderer) = self.lock()?.clone() else {
+            return Ok(());
+        };
+        let scale = renderer.scale();
+        // Under the lock, so the sizes reach the renderer in order.
+        let owners = self.owners()?;
+        if owners.may_move(owner) {
+            renderer.place(&self.places, owner, scale);
+        }
+        Ok(())
     }
 
-    /// Notes the last place asked for, and returns the one before.
-    fn move_to(&self, area: Option<StageArea>) -> Result<Option<StageArea>, CommandError> {
-        let mut moved = self
-            .moved
+    fn note(&self, owner: Owner, number: Option<u64>, area: StageArea) -> Result<(), CommandError> {
+        self.places
             .lock()
-            .map_err(|_| CommandError::internal("visualizer area lock poisoned"))?;
-        Ok(std::mem::replace(&mut *moved, area))
+            .map_err(|_| CommandError::internal("visualizer area lock poisoned"))?
+            .note(owner, number, area);
+        Ok(())
     }
 
-    pub fn hide(&self) -> Result<(), CommandError> {
-        self.with(renderer::Renderer::hide)
+    /// Takes `owner`'s picture down, if it is the one up.
+    pub fn hide(&self, owner: Owner, claim: Option<u64>) -> Result<(), CommandError> {
+        let mut owners = self.owners()?;
+        if owners.hide(owner, claim) {
+            self.with(|renderer| renderer.hide(owner))?;
+        }
+        Ok(())
     }
 
     pub fn next_look(&self) -> Result<(), CommandError> {
@@ -358,6 +507,7 @@ impl Stage {
         &[]
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn show<R: tauri::Runtime>(
         &self,
         _webview: &tauri::Webview<R>,
@@ -366,10 +516,24 @@ impl Stage {
         _area: StageArea,
         _shuffled: bool,
         _reduced_motion: bool,
+        _claim: Option<u64>,
     ) -> Result<(), CommandError> {
         Err(CommandError::internal(
             "this system has no native visualizers",
         ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_deck<R: tauri::Runtime>(
+        &self,
+        _webview: &tauri::Webview<R>,
+        _player: &std::sync::Arc<overtone_audio::PlaybackEngine>,
+        _area: StageArea,
+        _reduced_motion: bool,
+        _colors: DeckColors,
+        _claim: Option<u64>,
+    ) -> Result<(), CommandError> {
+        Err(CommandError::internal("this system can't draw the deck"))
     }
 
     pub fn prepare<R: tauri::Runtime>(
@@ -381,11 +545,16 @@ impl Stage {
         Ok(())
     }
 
-    pub fn set_area(&self, _area: StageArea) -> Result<(), CommandError> {
+    pub fn set_area(
+        &self,
+        _owner: Owner,
+        _area: StageArea,
+        _number: Option<u64>,
+    ) -> Result<(), CommandError> {
         Ok(())
     }
 
-    pub fn hide(&self) -> Result<(), CommandError> {
+    pub fn hide(&self, _owner: Owner, _claim: Option<u64>) -> Result<(), CommandError> {
         Ok(())
     }
 

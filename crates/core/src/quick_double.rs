@@ -940,6 +940,7 @@ pub fn build_double_session(
         drop_frame: win_a.anchor_frame,
         bar_frames: timeline.bar_frames,
         curve_step_frames: CURVE_STEP_FRAMES,
+        tempo_ratio_b: timeline.tempo_ratio,
         deck_a: DoubleDeckAudio {
             samples: Arc::new(win_a.samples.clone()),
             anchor_frame: win_a.anchor_frame,

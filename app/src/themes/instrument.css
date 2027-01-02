@@ -116,9 +116,10 @@
 }
 
 /* A graticule behind the pages. Tables and cards sit on it. A native
-   visualizer is drawn behind the page, so it goes away for one. */
+   visualizer or deck view is drawn behind the page, so it goes away for one. */
 
-:where(:root[data-theme="instrument"]:not(.native-visualizer)) .main {
+:where(:root[data-theme="instrument"]:not(.native-visualizer, .native-deck))
+  .main {
   background-image:
     linear-gradient(to right, var(--grid) 1px, transparent 1px),
     linear-gradient(to bottom, var(--grid) 1px, transparent 1px);

@@ -3,6 +3,8 @@
 //!
 //! `capture <track> --at 41.3,41.8,42.4 [--scene particles|blackHole|ink|oscilloscope|fractal|pulsar] [--look 0] [--then LOOK@SECONDS,...] [--size 1500x1000] [--out sheet.png] [--cols 3] [--lead 8] [--particles N] [--grid N] [--detail N] [--steps STEP,STEP@SECONDS,...] [--music FILE.json] [--bench | --passes | --govern HZ]`
 //!
+//! `capture --deck PRESET` draws the deck view instead (`deck_stills`).
+//!
 //! `--watch` (needs `--features hot-reload`) draws again, and rewrites the
 //! sheet, each time a `.wgsl` file changes. A shader that doesn't compile is
 //! reported and the last sheet stays.
@@ -26,6 +28,7 @@
     clippy::cast_precision_loss
 )]
 
+mod deck_stills;
 mod shared;
 
 use std::collections::VecDeque;
@@ -1001,6 +1004,16 @@ fn govern(
 }
 
 fn main() {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    if words
+        .iter()
+        .any(|word| word == "--deck" || word.starts_with("--deck="))
+    {
+        if let Err(message) = deck_stills::run(&words) {
+            fail(&message);
+        }
+        return;
+    }
     let args = match parse_args() {
         Ok(args) => args,
         Err(message) => {

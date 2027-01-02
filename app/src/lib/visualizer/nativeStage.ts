@@ -11,7 +11,7 @@ export function areaOf(element: Element): StageArea {
  * Runs `then` once the page has painted what it's drawing now. It waits while
  * the window is hidden, and the native picture costs nothing then either.
  */
-function afterPaint(then: () => void): void {
+export function afterPaint(then: () => void): void {
   requestAnimationFrame(() => requestAnimationFrame(then));
 }
 

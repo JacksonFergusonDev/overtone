@@ -746,3 +746,186 @@
   max-width: min(230px, 100%);
   min-width: 0;
 }
+
+/* The deck view is drawn behind the page, which clears a window for it: the
+   shadow paints the rest of the view in the page's color. */
+.qd-deckview {
+  position: relative;
+  flex: 1 0 280px;
+  margin: 8px 16px;
+  overflow: hidden;
+}
+
+.qd-deckview[hidden] {
+  display: none;
+}
+
+:root.native-deck body {
+  background: transparent;
+}
+
+:root.native-deck .qd-view {
+  isolation: isolate;
+}
+
+:root.native-deck .qd-deckview {
+  overflow: visible;
+}
+
+:root.native-deck .qd-deckview::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  box-shadow: 0 0 0 9999px var(--bg);
+}
+
+/* Labels sit on the drawn hardware, which is dark in every theme. */
+.qd-deck-label {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #b8c2d4;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.qd-deck-label.letter {
+  font-weight: 700;
+}
+
+/* The picture's theme colors, lightened to stay readable on the dark plate
+   in a light theme. */
+.qd-deck-label.letter.deck-a {
+  color: color-mix(in srgb, var(--accent) 70%, white);
+}
+
+.qd-deck-label.letter.deck-b {
+  color: color-mix(in srgb, var(--deck-b) 70%, white);
+}
+
+.qd-lower:not([hidden]) {
+  display: contents;
+}
+
+/* With the deck open, a short window scrolls instead of cutting it off. */
+.qd-view:has(.qd-deckview) {
+  overflow-y: auto;
+}
+
+/* With the deck open in a short window, one row each for the header, the two
+   waveforms, and the transport, so the deck fits under them. */
+.qd-view.compact .qd-header {
+  flex-wrap: nowrap;
+  padding-top: 8px;
+  padding-bottom: 6px;
+  overflow: hidden;
+}
+
+.qd-view.compact .qd-compat-strip {
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.qd-view.compact .qd-decks {
+  gap: 4px;
+  padding-top: 0;
+  padding-bottom: 6px;
+}
+
+.qd-view.compact .qd-deck {
+  padding: 3px 8px;
+  gap: 2px;
+}
+
+.qd-view.compact .qd-deck-head {
+  flex-wrap: nowrap;
+}
+
+.qd-view.compact .qd-deck-badge {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.qd-view.compact .qd-waveform {
+  height: 38px;
+}
+
+.qd-view.compact .qd-transport {
+  flex-wrap: nowrap;
+  gap: 8px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.qd-view.compact .qd-transport-group {
+  flex-wrap: nowrap;
+}
+
+.qd-view.compact .qd-clock-time {
+  display: none;
+}
+
+.qd-view.compact .qd-deckview {
+  flex: 1 0 264px;
+  margin-top: 6px;
+  margin-bottom: 6px;
+}
+
+.qd-tune-drawer {
+  position: relative;
+  z-index: 5;
+  height: 0;
+}
+
+/* What is left of an 840 x 560 window under the transport, and more in a
+   taller one. */
+.qd-tune-sheet {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  max-height: calc(100vh - 256px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+}
+
+.qd-preset-select {
+  max-width: 130px;
+}
+
+.qd-tune-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-2);
+  flex-shrink: 0;
+}
+
+.qd-tune-deck {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  flex-basis: 100%;
+}
+
+.qd-tune-deck .qd-deck-controls {
+  margin-left: 0;
+}
+
+.qd-tune-more .qd-header-actions {
+  margin-left: 0;
+}

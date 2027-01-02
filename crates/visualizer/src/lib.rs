@@ -8,6 +8,7 @@
 pub mod black_hole;
 mod change;
 pub mod clock;
+pub mod deck;
 pub mod events;
 pub mod fractal;
 pub mod frame;

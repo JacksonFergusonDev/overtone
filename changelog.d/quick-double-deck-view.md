@@ -1,0 +1,1 @@
+- **Quick Double** has a **Deck** view (`V`) that shows two decks and a mixer with their knobs, faders, and platters moving as the transition plays, so you can see how each transition is done.

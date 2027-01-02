@@ -624,6 +624,27 @@ impl Stage {
         Some(self.present(encoder, shown))
     }
 
+    /// Shows one frame that `paint` draws over the whole target, which is
+    /// [`Self::size`] pixels in [`Self::format`]. For pictures that aren't
+    /// visualizers: no pace, tint, transition, or held frames. Blocks like
+    /// `draw` does.
+    pub fn paint(
+        &mut self,
+        paint: impl FnOnce(&wgpu::Queue, &mut wgpu::CommandEncoder, &wgpu::TextureView),
+    ) -> Drawn {
+        if self.failed.load(Ordering::Acquire) {
+            return Drawn::Lost;
+        }
+        self.held = None;
+        let (shown, view) = match self.acquire() {
+            Ok(acquired) => acquired,
+            Err(why) => return why,
+        };
+        let mut encoder = self.encoder();
+        paint(&self.queue, &mut encoder, &view);
+        self.present(encoder, shown)
+    }
+
     /// Advances `visualizer` by `dt` seconds and shows it. Blocks until the
     /// display is ready for another frame.
     pub fn draw(&mut self, visualizer: &mut dyn Visualizer, dt: f32, moment: &Moment) -> Drawn {

@@ -2,6 +2,8 @@
 
 What an Overtone visualizer is, and the rules every one of them follows. Read this before you add or change one. When a rule here is wrong, change it here instead of working around it in one visualizer.
 
+The [Quick Double deck view](decisions/deck-view.md) is drawn on the same GPU stage but is a teaching picture, not a visualizer, so none of these rules govern it.
+
 Most rules come from the maintainer's reactions to earlier versions, and say so where the reason isn't obvious.
 
 ## Identity

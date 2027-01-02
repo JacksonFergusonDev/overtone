@@ -30,4 +30,4 @@ pub use overtone_model::{
     BeatStructure, OutputDevice, PlaybackState, QualityReport, QualityVerdict,
 };
 #[cfg(feature = "playback")]
-pub use playback::PlaybackEngine;
+pub use playback::{DeckView, PlaybackEngine};

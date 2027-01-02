@@ -58,6 +58,10 @@ export interface QuickDoubleStore {
   sheetOpen: boolean;
   /** Whether Tune, with the transition's details, is showing. */
   tuneOpen: boolean;
+  /** Whether the deck view takes the candidate list's place. */
+  deckOpen: boolean;
+  /** Why the deck view couldn't be drawn, which brings the list back. */
+  deckFailure: string | null;
 }
 
 const NO_FILTERS: CandidateFilters = {
@@ -89,6 +93,8 @@ const initialState: QuickDoubleStore = {
   filters: NO_FILTERS,
   sheetOpen: false,
   tuneOpen: false,
+  deckOpen: false,
+  deckFailure: null,
 };
 
 export const useQuickDouble = create<QuickDoubleStore>(() => initialState);
@@ -197,6 +203,17 @@ export function setDoubleSheetOpen(open: boolean): void {
 
 export function toggleTune(): void {
   useQuickDouble.setState((s) => ({ tuneOpen: !s.tuneOpen }));
+}
+
+export function toggleDeck(): void {
+  useQuickDouble.setState((s) => ({
+    deckOpen: !s.deckOpen,
+    deckFailure: null,
+  }));
+}
+
+export function setDeckFailure(deckFailure: string | null): void {
+  useQuickDouble.setState({ deckFailure });
 }
 
 export function setCandidateFilters(patch: Partial<CandidateFilters>): void {

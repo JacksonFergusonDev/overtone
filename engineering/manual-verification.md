@@ -292,6 +292,20 @@ Known limit, nothing to check: the start time of a set played in another time zo
 - [ ] Turn on the Plays column in **Settings**, **Appearance**, and sort by it.
 - [ ] Export a table as CSV and open it in Numbers: accents and commas in titles are right.
 
+## Quick Double deck view
+
+Added with the [deck view](decisions/deck-view.md). The picture itself is covered by tests and stills; it has not been seen running inside the app on any system.
+
+- [ ] In the packaged Mac app, press `V` in Quick Double and play each transition preset. The knobs and faders move when you hear the change, a cut doesn't lag, the platters turn smoothly, a backspin, brake, and loop roll look like they sound, and pausing and scrubbing put every control where it was. Note the delay with Bluetooth output, which isn't compensated.
+- [ ] Switch between Quick Double with the deck open and the Visualizer, quickly and in both directions, also by the menu while the deck is starting. No frame of the other picture shows, neither is the wrong size, and the visualizer keeps its scene and look. Repeat with **HDR highlights** on, on a display that supports it.
+- [ ] With the deck open, go to Library and back, open and close the shortcuts list and the quick-tag palette, minimize and restore, and resize across the height where Quick Double folds up: the picture follows and never bleeds outside its place. At 840 × 560 with the title bar, both waveforms, the transport, and the whole deck show without scrolling, and **Tune** covers the deck and scrolls.
+- [ ] Move the window between displays with different scale factors, and on Windows try 100%, 125%, 150%, and 200% scaling: every label stays on its control.
+- [ ] On Windows (DirectX 12) and on Linux (Vulkan, X11 and Wayland), open the deck, resize the window, and switch to the Visualizer and back. Neither was run.
+- [ ] In each theme, the picture's surroundings match the rest of the page, and the Deck A and Deck B colors match the waveforms.
+- [ ] With **Reduce motion** on, controls still move and the platters only turn during a backspin or brake.
+- [ ] With the deck open and playback paused, Activity Monitor shows next to no GPU use.
+- [ ] Judge by eye whether it teaches: can a new DJ follow an EQ Blend from the knobs alone?
+
 ## Desktop app commands
 
 Run the desktop app against a copy of your library under `local/` (see AGENTS.md), not real data.

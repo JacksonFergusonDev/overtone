@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use overtone_audio::PlaybackEngine;
 use overtone_core::model::{BeatStructure, MusicMap, TrackId};
 use overtone_underlay::{Area, Underlay};
+use overtone_visualizer::deck::DeckColors;
 use overtone_visualizer::levels::LoudnessReference;
 use overtone_visualizer::music::Conductor;
 use overtone_visualizer::pace::Display;
@@ -20,7 +21,8 @@ use overtone_visualizer::{Visualizer, VisualizerKind};
 use tauri::{Runtime, Webview};
 
 use crate::error::CommandError;
-use crate::ipc::StageArea;
+use crate::stage::deck::{self, Deck};
+use crate::stage::owner::{Owner, Places};
 use crate::stage::shelf::Shelf;
 use crate::stage::{Headroom, look_up_display};
 
@@ -73,7 +75,14 @@ enum Message {
     /// Android reports sizes with its surface events instead.
     #[cfg(not(target_os = "android"))]
     Resize(u32, u32),
-    Hide,
+    ShowDeck {
+        colors: DeckColors,
+        reduced_motion: bool,
+        shown: Sender<Result<(), String>>,
+    },
+    Hide(Owner),
+    /// Something the deck view shows may have changed.
+    Changed,
     NextLook,
     Beats(Option<Box<BeatStructure>>),
     /// The playing track changed, or is being loaded again.
@@ -286,15 +295,20 @@ impl Renderer {
             });
         });
         look_up();
+        let changed = messages.clone();
+        player.on_deck_change(move || {
+            let _ = changed.send(Message::Changed);
+        });
         let stopped = Arc::new(AtomicBool::new(false));
         let thread = Thread {
             inbox,
             messages: messages.clone(),
             look_up,
             player: Arc::clone(player),
+            others: VISUALIZERS,
             conductor: Conductor::default(),
             size: (1, 1),
-            visible: false,
+            tenant: Tenant::Nobody,
             wanted: None,
             display: None,
             hdr: false,
@@ -357,49 +371,80 @@ impl Renderer {
         self.stopped.load(Ordering::Acquire)
     }
 
+    /// Asks for `visualizer`. Returns where the answer comes once a frame of
+    /// it is on screen, for [`Self::first_frame`].
     pub fn show(
         &self,
         visualizer: &str,
-        area: StageArea,
         shuffled: bool,
         reduced_motion: bool,
-    ) -> Result<(), CommandError> {
-        let gone = || CommandError::internal("the visualizer stopped");
-        self.set_area(area);
-        // Visible first, so that Linux's drawing area takes the first frames.
-        self.set_visible(true);
+    ) -> Result<Receiver<Result<(), String>>, CommandError> {
         let (shown, answer) = mpsc::channel();
-        self.messages
-            .send(Message::Show {
-                visualizer: visualizer.to_owned(),
-                shuffled,
-                reduced_motion,
-                shown,
-            })
-            .map_err(|_| gone())?;
-        let result = match answer.recv_timeout(FIRST_FRAME) {
+        self.send(Message::Show {
+            visualizer: visualizer.to_owned(),
+            shuffled,
+            reduced_motion,
+            shown,
+        })?;
+        Ok(answer)
+    }
+
+    /// Asks for the deck view, answering like [`Self::show`].
+    pub fn show_deck(
+        &self,
+        colors: DeckColors,
+        reduced_motion: bool,
+    ) -> Result<Receiver<Result<(), String>>, CommandError> {
+        let (shown, answer) = mpsc::channel();
+        self.send(Message::ShowDeck {
+            colors,
+            reduced_motion,
+            shown,
+        })?;
+        Ok(answer)
+    }
+
+    pub fn first_frame(answer: &Receiver<Result<(), String>>) -> Result<(), CommandError> {
+        match answer.recv_timeout(FIRST_FRAME) {
             Ok(result) => result.map_err(CommandError::internal),
             Err(RecvTimeoutError::Timeout) => Err(CommandError::internal(
                 "the visualizer took too long to start",
             )),
             Err(RecvTimeoutError::Disconnected) => Err(gone()),
-        };
-        if result.is_err() {
-            self.set_visible(false);
         }
-        result
+    }
+
+    fn send(&self, message: Message) -> Result<(), CommandError> {
+        self.messages.send(message).map_err(|_| gone())
     }
 
     pub fn prepare(&self, visualizer: &str) {
         let _ = self.messages.send(Message::Prepare(visualizer.to_owned()));
     }
 
-    pub fn set_area(&self, area: StageArea) {
-        // On Android the window always claims a scale of 1, and the surface
-        // events carry the real size.
+    /// Pixels per unit of the page. Off the main thread this waits for it.
+    /// On Android the window always claims a scale of 1, and the surface
+    /// events carry the real size, so there is none.
+    #[cfg_attr(not(target_os = "android"), allow(clippy::unnecessary_wraps))]
+    #[cfg_attr(target_os = "android", allow(clippy::unused_self))]
+    pub fn scale(&self) -> Option<f64> {
+        #[cfg(target_os = "android")]
+        {
+            None
+        }
         #[cfg(not(target_os = "android"))]
         {
-            let scale = (self.scale)();
+            Some((self.scale)())
+        }
+    }
+
+    /// Puts the native view at `owner`'s newest place. Never waits.
+    pub fn place(&self, places: &Arc<Mutex<Places>>, owner: Owner, scale: Option<f64>) {
+        let Some(area) = newest(places, owner) else {
+            return;
+        };
+        #[cfg(not(target_os = "android"))]
+        if let Some(scale) = scale {
             let pixels = |length: f64| {
                 // A display side is far below 2^32 pixels, and `max` rules out
                 // negative and missing sizes.
@@ -411,8 +456,16 @@ impl Renderer {
                 .messages
                 .send(Message::Resize(pixels(area.width), pixels(area.height)));
         }
+        #[cfg(target_os = "android")]
+        let _ = (scale, area);
         let underlay = Arc::clone(&self.underlay);
+        let places = Arc::clone(places);
+        // The main thread runs its own requests at once and the others' in
+        // turn, so it reads the place when it gets there, not before.
         (self.on_main)(Box::new(move || {
+            let Some(area) = newest(&places, owner) else {
+                return;
+            };
             underlay.set_area(Area {
                 x: area.x,
                 y: area.y,
@@ -423,8 +476,8 @@ impl Renderer {
         }));
     }
 
-    pub fn hide(&self) {
-        let _ = self.messages.send(Message::Hide);
+    pub fn hide(&self, owner: Owner) {
+        let _ = self.messages.send(Message::Hide(owner));
         self.set_visible(false);
     }
 
@@ -479,10 +532,26 @@ impl Renderer {
         });
     }
 
-    fn set_visible(&self, visible: bool) {
+    pub fn set_visible(&self, visible: bool) {
         let underlay = Arc::clone(&self.underlay);
         (self.on_main)(Box::new(move || underlay.set_visible(visible)));
     }
+}
+
+fn newest(places: &Mutex<Places>, owner: Owner) -> Option<crate::ipc::StageArea> {
+    places.lock().ok()?.newest(owner)
+}
+
+fn gone() -> CommandError {
+    CommandError::internal("the visualizer stopped")
+}
+
+/// Which view the thread is drawing for.
+enum Tenant {
+    Nobody,
+    /// The visualizers, whose state the thread keeps either way.
+    Visualizer,
+    Deck(Box<Deck>),
 }
 
 struct SetOnDrop(Arc<AtomicBool>);
@@ -499,11 +568,13 @@ struct Thread {
     messages: Sender<Message>,
     look_up: LookUp,
     player: Arc<PlaybackEngine>,
+    /// What to get ready once the Visualizer has drawn.
+    others: &'static [&'static str],
     /// The beats and music map of the playing track, and the music events
     /// that every visualizer shares.
     conductor: Conductor,
     size: (u32, u32),
-    visible: bool,
+    tenant: Tenant,
     /// Visualizer requested by the most recent `Show`.
     wanted: Option<String>,
     /// Most recent display info, re-applied if `Stage` opens lazily on Android.
@@ -538,7 +609,7 @@ impl Thread {
     fn refuse(self, reason: &str) {
         log::error!("visualizer: {reason}");
         while let Ok(message) = self.inbox.recv_timeout(FIRST_FRAME) {
-            if let Message::Show { shown, .. } = message {
+            if let Message::Show { shown, .. } | Message::ShowDeck { shown, .. } = message {
                 let _ = shown.send(Err(reason.to_owned()));
                 return;
             }
@@ -566,7 +637,7 @@ impl Thread {
         self.on = false;
         self.wait = None;
         let dropped = self.shelf.take_down();
-        if self.visible {
+        if self.visualizing() {
             // Once the one on screen has drawn, it asks for the rest.
             self.prepare.clear();
         } else {
@@ -575,9 +646,33 @@ impl Thread {
         release(stage);
     }
 
+    fn visualizing(&self) -> bool {
+        matches!(self.tenant, Tenant::Visualizer)
+    }
+
+    /// Waits for the next message, or until the shelf is due to close.
+    fn receive(&self) -> Result<Message, RecvTimeoutError> {
+        match self.shelf.closes_at() {
+            Some(at) => self
+                .inbox
+                .recv_timeout(at.saturating_duration_since(Instant::now())),
+            None => self
+                .inbox
+                .recv()
+                .map_err(|_| RecvTimeoutError::Disconnected),
+        }
+    }
+
+    /// Has the deck view draw again, which it wouldn't on its own while paused.
+    fn disturb_deck(&mut self) {
+        if let Tenant::Deck(deck) = &mut self.tenant {
+            deck.disturb();
+        }
+    }
+
     /// Stops drawing, and frees the memory that only drawing needs.
     fn leave(&mut self, stage: Option<&mut Stage>) {
-        self.visible = false;
+        self.tenant = Tenant::Nobody;
         self.on = false;
         self.wanted = None;
         // Opening the Visualizer again asks for the rest again.
@@ -596,7 +691,7 @@ impl Thread {
     /// until the drawing thread has let go of a surface that is going away, so
     /// the drawing thread must not build either.
     fn build_next(&mut self, stage: &Stage) {
-        let wanted = self.wanted.clone().filter(|_| self.visible);
+        let wanted = self.wanted.clone().filter(|_| self.visualizing());
         if wanted.is_none() && self.hdr && self.display.is_none() {
             // Whether to build for HDR depends on the display, which is about
             // to answer.
@@ -666,16 +761,23 @@ impl Thread {
             // Waits for work while hidden, while Android has no surface, and
             // while nothing is built to show, so it costs nothing then. While
             // another is being built, the one on screen goes on moving.
-            let message = if !self.visible || !has_surface || !(self.on || switch) {
-                match self.shelf.closes_at() {
-                    Some(at) => self
-                        .inbox
-                        .recv_timeout(at.saturating_duration_since(Instant::now())),
-                    None => self
-                        .inbox
-                        .recv()
-                        .map_err(|_| RecvTimeoutError::Disconnected),
+            let deck_wait = match &self.tenant {
+                Tenant::Deck(deck) if has_surface => Some(deck.wait()),
+                _ => None,
+            };
+            let message = if let Some(wait) = deck_wait {
+                match wait {
+                    deck::Wait::Display => self.inbox.try_recv().map_err(|err| match err {
+                        TryRecvError::Empty => RecvTimeoutError::Timeout,
+                        TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
+                    }),
+                    deck::Wait::For(wait) => self.inbox.recv_timeout(wait),
+                    // Nothing moves until a message, but the shelf still
+                    // closes in its time.
+                    deck::Wait::Message => self.receive(),
                 }
+            } else if !self.visualizing() || !has_surface || !(self.on || switch) {
+                self.receive()
             } else if covered {
                 self.inbox.recv_timeout(COVERED_WAIT)
             } else {
@@ -703,7 +805,10 @@ impl Thread {
                     self.reduced_motion = reduced_motion;
                     self.wait = None;
                     (self.look_up)();
-                    self.visible = true;
+                    if let Tenant::Deck(deck) = &mut self.tenant {
+                        deck.answer(&Ok(()));
+                    }
+                    self.tenant = Tenant::Visualizer;
                     covered = false;
                     last = Instant::now();
                     shown_at = last;
@@ -714,7 +819,7 @@ impl Thread {
                 Ok(Message::Prepare(name)) => {
                     // Android has no GPU open until it first shows a surface.
                     if stage.is_some() && !self.prepare.contains(&name) {
-                        if !self.visible {
+                        if !self.visualizing() {
                             self.shelf.favor(&name);
                         }
                         self.prepare.push_back(name);
@@ -738,10 +843,41 @@ impl Thread {
                 #[cfg(not(target_os = "android"))]
                 Ok(Message::Resize(width, height)) => {
                     self.size = (width, height);
+                    self.disturb_deck();
                     continue;
                 }
-                Ok(Message::Hide) => {
-                    if self.visible {
+                Ok(Message::ShowDeck {
+                    colors,
+                    reduced_motion,
+                    shown,
+                }) => {
+                    (self.look_up)();
+                    if let Tenant::Deck(deck) = &mut self.tenant {
+                        deck.ask(colors, reduced_motion, shown);
+                    } else {
+                        // The visualizer keeps its state for next time.
+                        self.leave(stage.as_mut());
+                        for (_, page) in self.waiting.drain(..) {
+                            let _ = page.send(Ok(()));
+                        }
+                        let mut deck = Box::new(Deck::new(colors, reduced_motion));
+                        deck.ask(colors, reduced_motion, shown);
+                        self.tenant = Tenant::Deck(deck);
+                    }
+                    continue;
+                }
+                Ok(Message::Hide(Owner::Deck)) => {
+                    if let Tenant::Deck(deck) = &mut self.tenant {
+                        deck.answer(&Ok(()));
+                        self.tenant = Tenant::Nobody;
+                    }
+                    continue;
+                }
+                Ok(Message::Hide(Owner::Visualizer)) => {
+                    if matches!(self.tenant, Tenant::Deck(_)) {
+                        continue;
+                    }
+                    if self.visualizing() {
                         let seconds = shown_at.elapsed().as_secs_f64();
                         log::info!(
                             "visualizer: drew {frames} frames of {}x{} in {seconds:.1} s, {:.0} a second",
@@ -758,6 +894,8 @@ impl Thread {
                     }
                     continue;
                 }
+                // Draw below, as when the time is up.
+                Ok(Message::Changed) => {}
                 Ok(Message::NextLook) => {
                     if let Some(ready) = self.shelf.ready.last_mut().filter(|_| self.on) {
                         ready.look = (ready.look + 1) % ready.visualizer.looks();
@@ -770,6 +908,7 @@ impl Thread {
                     if let Some(stage) = &mut stage {
                         self.apply_hdr(stage);
                     }
+                    self.disturb_deck();
                     continue;
                 }
                 Ok(Message::Hue(hue)) => {
@@ -803,6 +942,7 @@ impl Thread {
                         self.apply_hdr(stage);
                         stage.set_headroom(headroom.current);
                     }
+                    self.disturb_deck();
                     continue;
                 }
                 #[cfg(target_os = "android")]
@@ -837,16 +977,21 @@ impl Thread {
                                     }
                                 }
                             }
+                            self.disturb_deck();
                             self.size = size;
                             covered = false;
                             last = Instant::now();
                         }
                         overtone_underlay::SurfaceEvent::Changed(width, height) => {
                             self.size = (width, height);
+                            self.disturb_deck();
                         }
                         overtone_underlay::SurfaceEvent::Destroyed(ack) => {
                             if let Some(stage) = &mut stage {
                                 stage.detach_surface();
+                            }
+                            if let Tenant::Deck(deck) = &mut self.tenant {
+                                deck.answer(&Ok(()));
                             }
                             let _ = ack.send(());
                             // The app may be in the background for long.
@@ -873,13 +1018,29 @@ impl Thread {
                 Err(RecvTimeoutError::Disconnected) => return,
                 Err(RecvTimeoutError::Timeout) => {}
             }
-            if !self.visible {
+            if matches!(self.tenant, Tenant::Nobody) {
                 continue;
             }
             let Some(stage) = &mut stage else {
                 continue;
             };
             if !stage.has_surface() {
+                continue;
+            }
+            if let Tenant::Deck(deck) = &mut self.tenant {
+                if stage.size() != self.size {
+                    stage.resize(self.size.0, self.size.1);
+                    self.size = stage.size();
+                }
+                let now = Instant::now();
+                if now.duration_since(checked) >= DISPLAY_CHECK {
+                    checked = now;
+                    (self.look_up)();
+                }
+                if deck.draw(stage, &self.player) == Some(Drawn::Lost) {
+                    deck.answer(&Err("lost the GPU".to_owned()));
+                    return;
+                }
                 continue;
             }
             if let Some(index) = self
@@ -933,7 +1094,7 @@ impl Thread {
                         // The Visualizer opened: get the others ready to
                         // switch to, once this one has drawn.
                         self.prepare
-                            .extend(VISUALIZERS.iter().map(ToString::to_string));
+                            .extend(self.others.iter().map(ToString::to_string));
                     }
                     self.on = true;
                     last = Instant::now();
@@ -1133,9 +1294,10 @@ mod tests {
             messages: messages.clone(),
             look_up: Box::new(|| {}),
             player: Arc::new(PlaybackEngine::new()),
+            others: VISUALIZERS,
             conductor: Conductor::default(),
             size: (320, 200),
-            visible: false,
+            tenant: Tenant::Nobody,
             wanted: None,
             display: None,
             hdr: false,
@@ -1171,12 +1333,12 @@ mod tests {
         }
 
         // Coming back soon finds them all, and staying away leaves one.
-        messages.send(Message::Hide).unwrap();
+        messages.send(Message::Hide(Owner::Visualizer)).unwrap();
         let closed = built(&messages);
         assert_eq!(closed.len(), VISUALIZERS.len());
         assert_eq!(drawn(&closed), [""; 0]);
         show(&messages, "fractal");
-        messages.send(Message::Hide).unwrap();
+        messages.send(Message::Hide(Owner::Visualizer)).unwrap();
         wait_for(&messages, "tidied up", |built| {
             built == [("fractal".to_owned(), false)]
         });
@@ -1184,5 +1346,126 @@ mod tests {
         wait_for(&messages, "built again", |built| {
             built.len() == VISUALIZERS.len()
         });
+    }
+
+    /// A frame's width, height, and top left pixel.
+    type Frame = (u32, u32, [u8; 4]);
+
+    /// The last frame shown.
+    #[derive(Clone, Default)]
+    struct Seen(Arc<Mutex<Option<Frame>>>);
+
+    impl Sink for Seen {
+        fn ready(&self) -> bool {
+            true
+        }
+        fn show(&self, pixels: Vec<u8>, width: u32, height: u32) {
+            let corner = [pixels[0], pixels[1], pixels[2], pixels[3]];
+            *self.0.lock().unwrap() = Some((width, height, corner));
+        }
+    }
+
+    #[test]
+    fn the_deck_takes_the_stage_and_gives_it_back() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let seen = Seen::default();
+        let Ok(stage) =
+            pollster::block_on(Stage::open_offscreen(&instance, Box::new(seen.clone())))
+        else {
+            eprintln!("skipped: no GPU");
+            return;
+        };
+        stage.warm();
+        let (messages, inbox) = mpsc::channel();
+        let thread = Thread {
+            inbox,
+            messages: messages.clone(),
+            look_up: Box::new(|| {}),
+            player: Arc::new(PlaybackEngine::new()),
+            others: &["fractal"],
+            conductor: Conductor::default(),
+            size: (320, 200),
+            tenant: Tenant::Nobody,
+            wanted: None,
+            display: None,
+            hdr: false,
+            headroom: Headroom::default(),
+            hue: None,
+            building: HashSet::new(),
+            prepare: VecDeque::new(),
+            shelf: Shelf::default(),
+            on: false,
+            shuffled: false,
+            reduced_motion: false,
+            wait: None,
+            waiting: Vec::new(),
+        };
+        std::thread::spawn(move || thread.run(&instance, Some(stage)));
+        // A pure green, which reads the same in RGBA and BGRA and which no
+        // visualizer clears to.
+        let colors = DeckColors {
+            background: [0, 255, 0],
+            ..DeckColors::default()
+        };
+        let deck = |size: (u32, u32)| {
+            messages.send(Message::Resize(size.0, size.1)).unwrap();
+            let (shown, answer) = mpsc::channel();
+            messages
+                .send(Message::ShowDeck {
+                    colors,
+                    reduced_motion: false,
+                    shown,
+                })
+                .unwrap();
+            assert_eq!(answer.recv_timeout(PATIENCE), Ok(Ok(())));
+        };
+        let wait_for_frame = |what: &str, done: &dyn Fn(Frame) -> bool| {
+            let until = Instant::now() + PATIENCE;
+            loop {
+                let last = *seen.0.lock().unwrap();
+                if last.is_some_and(done) {
+                    return;
+                }
+                assert!(Instant::now() < until, "{what}: {last:?}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let green =
+            |(w, h, corner): (u32, u32, [u8; 4])| (w, h, corner) == (640, 280, [0, 255, 0, 255]);
+
+        // Paused, so the thread sleeps until a message: a new size alone
+        // must wake it and be drawn.
+        deck((640, 280));
+        wait_for_frame("the deck at first", &green);
+        messages.send(Message::Resize(600, 260)).unwrap();
+        wait_for_frame("the paused deck at a new size", &|(w, h, _)| {
+            (w, h) == (600, 260)
+        });
+        messages.send(Message::Hide(Owner::Deck)).unwrap();
+
+        show(&messages, "fractal");
+        deck((640, 280));
+        wait_for_frame("the deck", &green);
+        // The visualizers hold no pictures under it, and a late hide of
+        // theirs leaves it alone.
+        assert_eq!(drawn(&built(&messages)), [""; 0]);
+        messages.send(Message::Hide(Owner::Visualizer)).unwrap();
+        deck((600, 260));
+        wait_for_frame("the deck at a new size", &|(w, h, _)| (w, h) == (600, 260));
+
+        messages.send(Message::Resize(320, 200)).unwrap();
+        show(&messages, "fractal");
+        wait_for_frame("the visualizer", &|(w, h, corner)| {
+            (w, h) == (320, 200) && corner != [0, 255, 0, 255]
+        });
+        messages.send(Message::Hide(Owner::Deck)).unwrap();
+        wait_for(&messages, "the visualizer stays", |built| {
+            drawn(built) == ["fractal"]
+        });
+
+        deck((640, 280));
+        wait_for_frame("the deck again", &green);
+        messages.send(Message::Hide(Owner::Deck)).unwrap();
+        show(&messages, "fractal");
     }
 }

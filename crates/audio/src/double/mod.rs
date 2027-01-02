@@ -15,6 +15,7 @@ pub mod platter;
 pub mod stretch;
 pub mod transition;
 mod varispeed;
+pub mod view;
 pub mod window;
 
 pub use align::{MAX_MICRO_ALIGN_MS, micro_align_offset_ms};
@@ -31,4 +32,5 @@ pub use stretch::{RubatoVarispeedStretcher, SignalsmithStretcher, TimeStretcher,
 pub use transition::{
     DeckAutomation, TransitionFrameTarget, evaluate_transition, transition_window_bars,
 };
+pub use view::{DeckMotion, DeckTimeline};
 pub use window::{DecodedWindow, decode_deck_window};
