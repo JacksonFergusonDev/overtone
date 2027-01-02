@@ -6,11 +6,21 @@ import {
   jumpDoublePreRoll,
   nudgeDeckB,
   shiftDeckBBars,
+  stepMove,
+  toggleCaptions,
   toggleDeck,
   toggleDeckSolo,
+  toggleHoldAtMoves,
+  toggleLoopMove,
   toggleStretchMode,
   toggleTune,
+  useQuickDouble,
 } from "../../store/quickDouble";
+
+/** Runs `toggle` only while the deck view is open to show what it did. */
+function onDeck(toggle: () => void) {
+  if (useQuickDouble.getState().deckOpen) toggle();
+}
 
 export function useQuickDoubleHotkeys(active: boolean): void {
   const scoped = {
@@ -26,6 +36,12 @@ export function useQuickDoubleHotkeys(active: boolean): void {
   useHotkeys("t", toggleTune, scoped);
   useHotkeys("v", toggleDeck, scoped);
   useHotkeys("m", toggleStretchMode, scoped);
+  // For the deck view; without it, stepping and looping do nothing.
+  useHotkeys("p", () => stepMove(-1), scoped);
+  useHotkeys("n", () => stepMove(1), scoped);
+  useHotkeys("l", toggleLoopMove, scoped);
+  useHotkeys("h", () => onDeck(toggleHoldAtMoves), scoped);
+  useHotkeys("c", () => onDeck(toggleCaptions), scoped);
   useHotkeys(
     ["r", "shift+r"],
     (event) => jumpDoublePreRoll(event.shiftKey ? 16 : 8),

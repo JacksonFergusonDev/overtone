@@ -1,0 +1,492 @@
+/**
+ * What the deck view's captions say and when, and where Previous and Next move
+ * go. Everything here is a pure function of the moves Rust found
+ * (`deck_moves`) and the pair's timing.
+ */
+import type { DeckMove } from "../bindings/DeckMove";
+import type { DeckMoveKind } from "../bindings/DeckMoveKind";
+import type { DeckSide } from "../bindings/DeckSide";
+
+/** The pair's timeline: the seconds of Drop 0, of a bar, and of its end. */
+export interface Timing {
+  dropSec: number;
+  barSec: number;
+  durationSec: number;
+}
+
+export const secAt = (bar: number, t: Timing) => t.dropSec + bar * t.barSec;
+
+export const moveKey = (move: DeckMove) =>
+  `${move.kind}:${move.deck}:${move.nth}`;
+
+export interface CaptionText {
+  what: string;
+  why: string;
+}
+
+const name = (deck: DeckSide) => `Deck ${deck.toUpperCase()}`;
+const other = (deck: DeckSide): DeckSide => (deck === "a" ? "b" : "a");
+
+/** A move's deck, and whether it happens on Drop 0. */
+const onDrop = (move: DeckMove) => Math.abs(move.start_bar) < 0.1;
+
+/** A loop length in beats, as DJ controllers print it. */
+function beats(length: number): string {
+  return length >= 1
+    ? String(Math.round(length))
+    : `1/${Math.round(1 / length)}`;
+}
+
+/** When the two Low knobs trade places, as the end of a sentence. */
+function swapTiming(move: DeckMove): string {
+  if (move.instant && onDrop(move)) {
+    return "Only one Low stays on, swapped on the drop.";
+  }
+  if (move.end_bar <= 0.1) return "So they trade places before the drop.";
+  if (move.start_bar >= -0.1) return "So they trade places after the drop.";
+  return "So they trade places across the drop.";
+}
+
+const LOW = "Low is the bass knob.";
+const MID = "Mid holds most voices and leads.";
+const HIGH = "High is hi-hats and cymbals.";
+const MID_HIGH = "Mid is voices and leads, High is hats.";
+const LOW_PASS = "Low-pass lets lows through and cuts highs.";
+const HIGH_PASS = "High-pass lets highs through and cuts lows.";
+const FADER = "The channel fader is that deck's volume.";
+
+/**
+ * The words for each kind of move: what happens, and why a DJ does it or what
+ * it does to the sound. Deck B is the incoming track. They describe the
+ * controls, never the music.
+ */
+export const CAPTIONS: Record<DeckMoveKind, (move: DeckMove) => CaptionText> = {
+  fader_up: (m) => ({
+    what: `${name(m.deck)}: volume fader ${m.instant ? "up at once" : "rising"}`,
+    why:
+      m.to < 0.9
+        ? "Only partway up, so you hear it underneath before it takes over."
+        : m.instant
+          ? `${FADER} It arrives at full level in one stroke.`
+          : m.deck === "b"
+            ? `${FADER} Raising it brings the new track in.`
+            : `${FADER} Raising it makes this track louder.`,
+  }),
+  fader_down: (m) => ({
+    what: `${name(m.deck)}: volume fader falling`,
+    why:
+      m.to > 0.1
+        ? "Only partway down, so this track gets quieter but is still heard."
+        : `${FADER} Lowering it fades the track out.`,
+  }),
+  fader_cut: (m) => ({
+    what: `${name(m.deck)}: volume fader cut`,
+    why: "The volume fader shuts in one stroke, so this track stops at once.",
+  }),
+  crossfade: (m) => ({
+    what: `Crossfade: ${name(other(m.deck))} to ${name(m.deck)}`,
+    why: "One volume falls as the other rises, so one track hands over to the other.",
+  }),
+  cut: (m) => ({
+    what: `Cut from ${name(other(m.deck))} to ${name(m.deck)}`,
+    why: onDrop(m)
+      ? "Faders swap in an instant on the drop, where the new section hits."
+      : "The faders swap in an instant, so the two tracks do not blend.",
+  }),
+  low_off: (m) => ({
+    what: `${name(m.deck)}: Low turned ${m.to <= -140 ? "off" : "down"}`,
+    why: `${LOW} This track leaves the low notes to the other one.`,
+  }),
+  low_on: (m) => ({
+    what: `${name(m.deck)}: Low turned up`,
+    why: `${LOW} Turning it up lets this track's bass and kick drum through.`,
+  }),
+  bass_swap: (m) => ({
+    what: `Bass swap: ${name(m.deck)} takes the bass`,
+    why: `Two basslines fight for the same low notes. ${swapTiming(m)}`,
+  }),
+  mid_cut: (m) => ({
+    what: `${name(m.deck)}: Mid turned down`,
+    why:
+      m.deck === "b"
+        ? `${MID} Less of it keeps this track from crowding A.`
+        : `${MID} Less of it steps this track back.`,
+  }),
+  mid_restore: (m) => ({
+    what: `${name(m.deck)}: Mid back up`,
+    why: `${MID} At noon, straight up, they play at full level.`,
+  }),
+  high_cut: (m) => ({
+    what: `${name(m.deck)}: High turned down`,
+    why: `${HIGH} Less of it keeps two sets of hats from piling up.`,
+  }),
+  high_restore: (m) => ({
+    what: `${name(m.deck)}: High back up`,
+    why: `${HIGH} At noon, straight up, they are at full level.`,
+  }),
+  mid_high_cut: (m) => ({
+    what: `${name(m.deck)}: Mid and High turned down`,
+    why:
+      m.deck === "b"
+        ? `${MID_HIGH} Less of both leaves room for A.`
+        : `${MID_HIGH} Less of both steps this track back.`,
+  }),
+  mid_high_restore: (m) => ({
+    what: `${name(m.deck)}: Mid and High back up`,
+    why: "Voices, leads, and hats return to full, so this track sounds clear.",
+  }),
+  low_pass_opening: (m) => ({
+    what: `${name(m.deck)}: low-pass filter opening`,
+    why: `${LOW_PASS} Turning to noon brings highs back.`,
+  }),
+  low_pass_closing: (m) => ({
+    what: `${name(m.deck)}: low-pass filter closing`,
+    why: `${LOW_PASS} This track turns muffled.`,
+  }),
+  high_pass_rising: (m) => ({
+    what: `${name(m.deck)}: high-pass filter rising`,
+    why:
+      m.deck === "a"
+        ? `${HIGH_PASS} This thins the old track out.`
+        : `${HIGH_PASS} This track thins out.`,
+  }),
+  high_pass_releasing: (m) => ({
+    what: `${name(m.deck)}: high-pass filter releasing`,
+    why: "High-pass cuts lows. Turning back to noon lets the bass return.",
+  }),
+  echo_throw: (m) => ({
+    what: `${name(m.deck)}: echo on`,
+    why: "Echo repeats the sound in time with the beat, and the repeats trail off.",
+  }),
+  reverb_wash: (m) => ({
+    what: `${name(m.deck)}: reverb up`,
+    why: "Reverb adds the tail of a big room, which blurs and softens the sound.",
+  }),
+  backspin: (m) => ({
+    what: `${name(m.deck)}: backspin`,
+    why: "The record is spun backwards by hand, then friction slows it to a stop.",
+  }),
+  brake: (m) => ({
+    what: `${name(m.deck)}: brake`,
+    why: "The platter slows to a stop, so pitch and tempo fall together.",
+  }),
+  loop_roll: (m) => ({
+    what: `${name(m.deck)}: loop roll, ${beats(m.from)} to ${beats(m.to)} beat`,
+    why: "A short slice repeats, halving in length. Faster repeats build up.",
+  }),
+};
+
+export const captionText = (move: DeckMove): CaptionText =>
+  CAPTIONS[move.kind](move);
+
+/** Which of two moves teaches more, when only two captions fit. */
+const IMPORTANCE: Record<DeckMoveKind, number> = {
+  cut: 6,
+  bass_swap: 6,
+  backspin: 5,
+  brake: 5,
+  loop_roll: 5,
+  echo_throw: 4,
+  reverb_wash: 4,
+  low_off: 4,
+  low_on: 4,
+  fader_cut: 4,
+  high_pass_rising: 3,
+  high_pass_releasing: 3,
+  low_pass_opening: 3,
+  low_pass_closing: 3,
+  crossfade: 3,
+  fader_up: 2,
+  fader_down: 2,
+  mid_high_cut: 1,
+  mid_high_restore: 1,
+  mid_cut: 0,
+  mid_restore: 0,
+  high_cut: 0,
+  high_restore: 0,
+};
+
+/** A caption appears this many bars before its move starts. */
+const LEAD_BARS = 1;
+/** And stays this long after it ends, and this long at least. */
+const LINGER_SEC = 1;
+export const MIN_SEC = 1.5;
+/** How long after its start a move still counts as news. */
+const NEWS_SEC = 3;
+/** A caption that lost its place comes back only for at least this long. */
+const COMEBACK_SEC = 3;
+export const MOST_CAPTIONS = 2;
+
+interface Window {
+  index: number;
+  show: number;
+  start: number;
+  end: number;
+  hide: number;
+}
+
+function windowOf(move: DeckMove, index: number, t: Timing): Window {
+  const start = secAt(move.start_bar, t);
+  const end = secAt(move.end_bar, t);
+  const show = Math.max(0, start - LEAD_BARS * t.barSec);
+  return {
+    index,
+    show,
+    start,
+    end,
+    hide: Math.max(end + LINGER_SEC, show + MIN_SEC),
+  };
+}
+
+/** One caption on screen: move `index`, in place `lane`, from and to. */
+export interface CaptionSpan {
+  index: number;
+  lane: 0 | 1;
+  from: number;
+  to: number;
+}
+
+/**
+ * Which captions show when, over the whole timeline, so that the answer at a
+ * position never depends on how it was reached. At most two at once; each
+ * keeps its place while it shows and stays at least [`MIN_SEC`]. When more
+ * compete, news and moves under way beat ones that have finished, then the
+ * one that teaches more wins. `focus` is the moves you stepped to, which win
+ * while their time lasts.
+ */
+export function scheduleCaptions(
+  moves: readonly DeckMove[],
+  timing: Timing,
+  focus: readonly number[] = [],
+): CaptionSpan[] {
+  const windows = moves.map((move, i) => windowOf(move, i, timing));
+  const times = new Set<number>();
+  for (const w of windows) {
+    for (const at of [w.show, w.start + NEWS_SEC, w.end, w.hide]) times.add(at);
+  }
+  const ahead = [...times].sort((a, b) => a - b);
+
+  const spans: CaptionSpan[] = [];
+  const seats: (CaptionSpan | null)[] = [null, null];
+  const left = new Set<number>();
+  const rank = (w: Window, at: number) =>
+    focus.includes(w.index)
+      ? 0
+      : at < w.start + NEWS_SEC
+        ? 1
+        : at < w.end
+          ? 2
+          : 3;
+  const close = (lane: 0 | 1, at: number) => {
+    const span = seats[lane];
+    if (span === null) return;
+    span.to = at;
+    seats[lane] = null;
+    left.add(span.index);
+  };
+
+  let at = ahead[0] ?? 0;
+  while (at !== Infinity) {
+    for (const lane of [0, 1] as const) {
+      const span = seats[lane];
+      if (span !== null && at >= windows[span.index].hide - 1e-6) {
+        close(lane, at);
+      }
+    }
+    const ranked = windows
+      .filter((w) => at >= w.show - 1e-6 && at < w.hide - 1e-6)
+      .sort(
+        (x, y) =>
+          rank(x, at) - rank(y, at) ||
+          IMPORTANCE[moves[y.index].kind] - IMPORTANCE[moves[x.index].kind] ||
+          y.start - x.start ||
+          x.index - y.index,
+      );
+    const wanted = ranked.slice(0, MOST_CAPTIONS);
+    for (const w of wanted) {
+      if (seats.some((seat) => seat?.index === w.index)) continue;
+      const least = left.has(w.index) ? COMEBACK_SEC : MIN_SEC;
+      if (w.hide - at < least - 1e-6) continue;
+      const preferred = moves[w.index].deck === "a" ? 0 : 1;
+      let lane: 0 | 1 | null =
+        seats[preferred] === null
+          ? preferred
+          : seats[1 - preferred] === null
+            ? ((1 - preferred) as 0 | 1)
+            : null;
+      if (lane === null) {
+        // Take the place of the least wanted one that has had its time.
+        const victim = [...ranked].reverse().find((v) => {
+          if (wanted.includes(v)) return false;
+          const seat = seats.find((s) => s?.index === v.index);
+          return seat != null && at - seat.from >= MIN_SEC - 1e-6;
+        });
+        if (victim === undefined) continue;
+        lane = seats[0]?.index === victim.index ? 0 : 1;
+        close(lane, at);
+      }
+      const span: CaptionSpan = { index: w.index, lane, from: at, to: w.hide };
+      seats[lane] = span;
+      spans.push(span);
+    }
+    // The next moment anything can change.
+    let next = Infinity;
+    for (const time of ahead) {
+      if (time > at + 1e-6) {
+        next = time;
+        break;
+      }
+    }
+    for (const seat of seats) {
+      const free = seat === null ? Infinity : seat.from + MIN_SEC;
+      if (free > at + 1e-6) next = Math.min(next, free);
+    }
+    at = next;
+  }
+  return spans;
+}
+
+/** The captions at `sec`, by place. */
+export function captionsAt(
+  spans: readonly CaptionSpan[],
+  sec: number,
+): CaptionSpan[] {
+  return spans
+    .filter((span) => sec >= span.from - 1e-6 && sec < span.to - 1e-6)
+    .sort((a, b) => a.lane - b.lane);
+}
+
+const plural = (count: number) => `${count} ${count === 1 ? "bar" : "bars"}`;
+
+/** What to say when no caption shows, if anything true and useful. */
+export function idleText(
+  moves: readonly DeckMove[],
+  timing: Timing,
+  sec: number,
+  solo: DeckSide | null,
+): string | null {
+  if (solo !== null) {
+    return `Solo: you hear ${name(solo)} alone, so no controls move.`;
+  }
+  if (moves.length === 0) return "This transition moves no controls.";
+  const moving = moves.some(
+    (m) => sec >= secAt(m.start_bar, timing) && sec < secAt(m.end_bar, timing),
+  );
+  if (moving) return null;
+  const next = moves.find((m) => secAt(m.start_bar, timing) > sec);
+  if (next === undefined) return "No more moves in this transition.";
+  const bars = Math.ceil(
+    (secAt(next.start_bar, timing) - sec) / timing.barSec - 1e-6,
+  );
+  return `No controls are moving. Next move in ${plural(Math.max(1, bars))}.`;
+}
+
+/** The moves that start together, which stepping treats as one. */
+export interface Stop {
+  startBar: number;
+  endBar: number;
+  /** Indices into the moves. */
+  moves: number[];
+}
+
+/** Moves that start within this many bars of each other are one stop. */
+const TOGETHER_BARS = 0.25;
+
+export function stopsOf(moves: readonly DeckMove[]): Stop[] {
+  const stops: Stop[] = [];
+  moves.forEach((move, i) => {
+    const last = stops.at(-1);
+    if (last && move.start_bar - last.startBar <= TOGETHER_BARS) {
+      last.endBar = Math.max(last.endBar, move.end_bar);
+      last.moves.push(i);
+    } else {
+      stops.push({
+        startBar: move.start_bar,
+        endBar: move.end_bar,
+        moves: [i],
+      });
+    }
+  });
+  return stops;
+}
+
+/** Where stepping to `stop` lands: a bar before it starts. */
+export const stopTargetSec = (stop: Stop, t: Timing) =>
+  Math.max(0, secAt(stop.startBar - LEAD_BARS, t));
+
+/** The stop you are at: the last one stepped-to points already passed. */
+export function currentStop(
+  stops: readonly Stop[],
+  t: Timing,
+  sec: number,
+  stepped: number | null,
+): number {
+  let at = -1;
+  stops.forEach((stop, i) => {
+    if (stopTargetSec(stop, t) <= sec + 0.05) at = i;
+  });
+  // Two stops can share a target at the very start of the timeline.
+  if (
+    stepped !== null &&
+    at >= 0 &&
+    stepped < stops.length &&
+    stopTargetSec(stops[stepped], t) === stopTargetSec(stops[at], t)
+  ) {
+    return stepped;
+  }
+  return at;
+}
+
+/**
+ * The stop Previous or Next move goes to, or `null` at an end. Previous goes
+ * back to the start of the current move first, once you are well into it.
+ */
+export function stepFrom(
+  stops: readonly Stop[],
+  t: Timing,
+  sec: number,
+  stepped: number | null,
+  direction: 1 | -1,
+): number | null {
+  const at = currentStop(stops, t, sec, stepped);
+  if (direction > 0) return at + 1 < stops.length ? at + 1 : null;
+  if (at < 0) return null;
+  const into = sec - stopTargetSec(stops[at], t);
+  if (into > t.barSec / 2) return at;
+  return at > 0 ? at - 1 : null;
+}
+
+/** What Loop move repeats: the move with a bar either side. */
+export function loopRange(
+  stop: Stop,
+  t: Timing,
+): { start: number; end: number } {
+  return {
+    start: stopTargetSec(stop, t),
+    // Short of the end, where playback would stop.
+    end: Math.min(
+      secAt(stop.endBar + LEAD_BARS, t),
+      Math.max(0, t.durationSec - 0.1),
+    ),
+  };
+}
+
+/**
+ * The stop that playing from `before` to `now` has just reached, for Pause at
+ * each move. `held` is the one it last paused at, which doesn't pause again.
+ */
+export function stopReached(
+  stops: readonly Stop[],
+  t: Timing,
+  before: number,
+  now: number,
+  held: number | null,
+): number | null {
+  // Only continuous playing reaches a move; a seek jumps over.
+  if (now <= before || now - before > 0.5) return null;
+  const found = stops.findIndex((stop) => {
+    const start = secAt(stop.startBar, t);
+    return before < start && now >= start;
+  });
+  return found < 0 || found === held ? null : found;
+}

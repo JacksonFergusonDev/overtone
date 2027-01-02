@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { cssVar } from "../../lib/cssVar";
+import { moveKey } from "../../lib/deckCaptions";
 import { timelineToTrackSec } from "../../lib/quickDouble";
 import type {
   DeckSide,
@@ -54,6 +55,7 @@ export function DropLockedWaveform({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const dragging = useRef(false);
   const theme = useTheme((s) => s.theme);
+  const moves = useQuickDouble((s) => (s.deckOpen ? s.deckMoves : null));
   const [size, setSize] = useState({ width: 0, height: 0 });
 
   useEffect(() => {
@@ -315,6 +317,19 @@ export function DropLockedWaveform({
       >
         DROP
       </span>
+      {/* Where this deck's controls move, while the deck view is open. */}
+      {moves
+        ?.filter((move) => move.deck === side)
+        .map((move) => (
+          <span
+            key={moveKey(move)}
+            className={`qd-move-tick deck-${side}`}
+            aria-hidden="true"
+            style={{
+              left: `${(100 * (dropTimelineSec + move.start_bar * barDurationSec)) / (timelineDurationSec || 1)}%`,
+            }}
+          />
+        ))}
     </div>
   );
 }

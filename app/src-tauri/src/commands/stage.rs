@@ -142,6 +142,7 @@ pub async fn show_deck<R: Runtime>(
     area: StageArea,
     colors: DeckStageColors,
     reduced_motion: bool,
+    captions: bool,
     claim: Option<u64>,
 ) -> Result<(), CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -152,9 +153,15 @@ pub async fn show_deck<R: Runtime>(
             deck_a: colors.deck_a,
             deck_b: colors.deck_b,
         };
-        state
-            .stage()
-            .show_deck(&webview, &player, area, reduced_motion, colors, claim)
+        state.stage().show_deck(
+            &webview,
+            &player,
+            area,
+            reduced_motion,
+            captions,
+            colors,
+            claim,
+        )
     })
     .await
     .map_err(|err| join_error(&err))?

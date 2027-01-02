@@ -44,6 +44,7 @@ import { QuickDoubleIcon } from "./icons";
 import { CandidateList } from "./quickDouble/CandidateList";
 import { DeckAPicker } from "./quickDouble/DeckAPicker";
 import { DeckCard, DeckControls, DeckFacts } from "./quickDouble/DeckCard";
+import { DeckStepper } from "./quickDouble/DeckStepper";
 import { DeckView } from "./quickDouble/DeckView";
 import { TransitionFineTune } from "./quickDouble/TransitionFineTune";
 import { useQuickDoubleHotkeys } from "./quickDouble/useQuickDoubleHotkeys";
@@ -55,7 +56,7 @@ import { StrobeLoader } from "./StrobeLoader";
  * the transport takes more rows in a narrower window. Measured in the browser.
  */
 const SHORT_FOR_DECK =
-  "(max-height: 791px), (max-width: 1100px) and (max-height: 914px)";
+  "(max-height: 823px), (max-width: 1100px) and (max-height: 946px)";
 
 function QuickDoubleClock({
   dropTimelineSec,
@@ -608,6 +609,7 @@ export function QuickDoubleView() {
 
       {plan && !phone && controls}
 
+      {deckShown && deckFailure === null && <DeckStepper />}
       {deckShown && <DeckView active={active && modal === null} />}
 
       {/* Hidden, not removed, so its scroll and J and K keys carry on. */}

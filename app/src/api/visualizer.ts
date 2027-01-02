@@ -49,18 +49,20 @@ export const visualizerCommands = {
   hideNativeVisualizer: () =>
     invoke<void>("hide_native_visualizer", { claim: claim() }),
   /** Where the deck view's controls go in a picture of this size. */
-  deckLayout: (width: number, height: number) =>
-    invoke<DeckLayout>("deck_layout", { width, height }),
+  deckLayout: (width: number, height: number, captions: boolean) =>
+    invoke<DeckLayout>("deck_layout", { width, height, captions }),
   /** Shows the deck view behind the page, resolving once it is up. */
   showDeck: (
     area: StageArea,
     colors: DeckStageColors,
     reducedMotion: boolean,
+    captions: boolean,
   ) =>
     invoke<void>("show_deck", {
       area,
       colors,
       reducedMotion,
+      captions,
       claim: claim(),
     }),
   moveDeck: (area: StageArea) =>

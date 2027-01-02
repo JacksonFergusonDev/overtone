@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { DeckControlId } from "../../bindings/DeckControlId";
 import type { DeckLayout } from "../../bindings/DeckLayout";
 import type { DeckStageColors } from "../../bindings/DeckStageColors";
@@ -7,8 +7,15 @@ import { backend, errorMessage } from "../../lib/backend";
 import { cssVar } from "../../lib/cssVar";
 import { DeckStage } from "../../lib/visualizer/deckStage";
 import { areaOf } from "../../lib/visualizer/nativeStage";
-import { setDeckFailure, useQuickDouble } from "../../store/quickDouble";
+import {
+  doubleTiming,
+  setDeckFailure,
+  setDeckMoves,
+  useQuickDouble,
+} from "../../store/quickDouble";
 import { useTheme } from "../../store/theme";
+import { InfoButton } from "../InfoButton";
+import { DeckCaptions } from "./DeckCaptions";
 
 const deckStage = new DeckStage(backend, (shown) =>
   document.documentElement.classList.toggle("native-deck", shown),
@@ -106,6 +113,68 @@ function DeckLabels({ layout }: { layout: DeckLayout }) {
   });
 }
 
+/** Asks Rust for the moves whenever the pair or its controls change. */
+function useDeckMoves() {
+  const barSec = useQuickDouble((s) => s.plan?.bar_duration_sec);
+  const preRoll = useQuickDouble((s) => s.plan?.pre_roll_bars);
+  const postDrop = useQuickDouble((s) => s.plan?.post_drop_bars);
+  const transition = useQuickDouble((s) => s.transition);
+  const bassOwner = useQuickDouble((s) => s.bassOwner);
+  const solo = useQuickDouble((s) => s.solo);
+  useEffect(() => {
+    if (
+      barSec === undefined ||
+      preRoll === undefined ||
+      postDrop === undefined
+    ) {
+      return;
+    }
+    let stale = false;
+    void backend
+      .deckMoves(
+        {
+          transition,
+          bass_owner: bassOwner,
+          solo,
+          // Neither moves a control.
+          nudge_ms: 0,
+          bar_offset_b: 0,
+        },
+        barSec,
+        preRoll,
+        postDrop,
+      )
+      .then((moves) => {
+        if (!stale) setDeckMoves(moves);
+      })
+      .catch(() => {
+        if (!stale) setDeckMoves([]);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [barSec, preRoll, postDrop, transition, bassOwner, solo]);
+}
+
+/** Says why the crossfader never moves, at its right end. */
+function CrossfaderNote({ layout }: { layout: DeckLayout }) {
+  const fader = layout.controls.find(
+    (item) => item.id.control === "crossfader",
+  )?.rect;
+  if (!fader) return null;
+  return (
+    <span
+      className="qd-crossfader-note"
+      style={{
+        left: fader.x + fader.width + 2,
+        top: fader.y + fader.height / 2,
+      }}
+    >
+      <InfoButton topic="crossfader" />
+    </span>
+  );
+}
+
 /**
  * Two decks and a mixer, drawn by Rust behind this element, moving as the
  * transition plays. `active` is whether anyone can see it.
@@ -116,7 +185,16 @@ export function DeckView({ active }: { active: boolean }) {
   const theme = useTheme((s) => s.theme);
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [size, setSize] = useState<{ width: number; height: number }>();
-  const [layout, setLayout] = useState<DeckLayout>();
+  const captions = useQuickDouble((s) => s.captionsOn);
+  const [made, setMade] = useState<{
+    layout: DeckLayout;
+    captions: boolean;
+  }>();
+  const layout = made?.layout;
+  const plan = useQuickDouble((s) => s.plan);
+  const timing = useMemo(() => plan && doubleTiming(plan), [plan]);
+  useDeckMoves();
+  const wanted = useRef(captions);
   const show = active && failure === null;
 
   useEffect(() => {
@@ -140,7 +218,7 @@ export function DeckView({ active }: { active: boolean }) {
       } else {
         up = true;
         deckStage
-          .show(area, themeColors(), reducedMotion)
+          .show(area, themeColors(), reducedMotion, wanted.current)
           .catch((err: unknown) => {
             if (!stopped) setDeckFailure(errorMessage(err));
           });
@@ -159,18 +237,25 @@ export function DeckView({ active }: { active: boolean }) {
   }, [show, theme, reducedMotion]);
 
   useEffect(() => {
+    wanted.current = captions;
+    deckStage.recaption(captions).catch((err: unknown) => {
+      setDeckFailure(errorMessage(err));
+    });
+  }, [captions]);
+
+  useEffect(() => {
     if (size === undefined) return;
     let stale = false;
     void backend
-      .deckLayout(size.width, size.height)
-      .then((made) => {
-        if (!stale) setLayout(made);
+      .deckLayout(size.width, size.height, captions)
+      .then((layout) => {
+        if (!stale) setMade({ layout, captions });
       })
       .catch(() => undefined);
     return () => {
       stale = true;
     };
-  }, [size]);
+  }, [size, captions]);
 
   if (failure !== null) {
     return (
@@ -188,13 +273,19 @@ export function DeckView({ active }: { active: boolean }) {
   }
 
   return (
-    <div
-      ref={frame}
-      className="qd-deckview"
-      role="img"
-      aria-label="Deck view: Deck A, the mixer, and Deck B, with their knobs and faders set as the transition sets them"
-    >
-      {layout && <DeckLabels layout={layout} />}
+    <div ref={frame} className="qd-deckview">
+      {/* Apart from the captions: an image's contents aren't read out. */}
+      <div
+        className="qd-deck-picture"
+        role="img"
+        aria-label="Deck view: Deck A, the mixer, and Deck B, with their knobs and faders set as the transition sets them"
+      >
+        {layout && <DeckLabels layout={layout} />}
+      </div>
+      {layout && made.captions && captions && timing && (
+        <DeckCaptions layout={layout} timing={timing} />
+      )}
+      {layout && <CrossfaderNote layout={layout} />}
     </div>
   );
 }

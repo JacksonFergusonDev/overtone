@@ -305,6 +305,11 @@ Added with the [deck view](decisions/deck-view.md). The picture itself is covere
 - [ ] With **Reduce motion** on, controls still move and the platters only turn during a backspin or brake.
 - [ ] With the deck open and playback paused, Activity Monitor shows next to no GPU use.
 - [ ] Judge by eye whether it teaches: can a new DJ follow an EQ Blend from the knobs alone?
+- [ ] Have someone new to mixing play each preset with captions on. The words match what they see and hear, there is time to read them, and nothing important is covered. Check the explanations of EQ, filters, echo, reverb, and cuts for accuracy.
+- [ ] In the packaged app, captions, rings, and lines sit on their controls at 840 × 560, 1280 × 800, and a large window, and in each theme. Screenshots were taken in Chrome with stills behind the page, not in the app.
+- [ ] By ear: **Previous move** and **Next move** land early enough to hear the move arrive, **Loop move** repeats without an annoying seam, and **Pause at each** stops as the change is heard, including over Bluetooth.
+- [ ] With VoiceOver, playing with captions on announces nothing by itself, and the captions and the list of moves read in order.
+- [ ] The Mac menu's **Quick Double** items for captions and moves enable only with the deck open, and their checkmarks follow.
 
 ## Desktop app commands
 

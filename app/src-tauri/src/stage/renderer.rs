@@ -78,6 +78,8 @@ enum Message {
     ShowDeck {
         colors: DeckColors,
         reduced_motion: bool,
+        /// Whether the layout keeps room for captions.
+        captions: bool,
         shown: Sender<Result<(), String>>,
     },
     Hide(Owner),
@@ -394,11 +396,13 @@ impl Renderer {
         &self,
         colors: DeckColors,
         reduced_motion: bool,
+        captions: bool,
     ) -> Result<Receiver<Result<(), String>>, CommandError> {
         let (shown, answer) = mpsc::channel();
         self.send(Message::ShowDeck {
             colors,
             reduced_motion,
+            captions,
             shown,
         })?;
         Ok(answer)
@@ -848,11 +852,12 @@ impl Thread {
                 Ok(Message::ShowDeck {
                     colors,
                     reduced_motion,
+                    captions,
                     shown,
                 }) => {
                     (self.look_up)();
                     if let Tenant::Deck(deck) = &mut self.tenant {
-                        deck.ask(colors, reduced_motion, shown);
+                        deck.ask(colors, reduced_motion, captions, shown);
                     } else {
                         // The visualizer keeps its state for next time.
                         self.leave(stage.as_mut());
@@ -860,7 +865,7 @@ impl Thread {
                             let _ = page.send(Ok(()));
                         }
                         let mut deck = Box::new(Deck::new(colors, reduced_motion));
-                        deck.ask(colors, reduced_motion, shown);
+                        deck.ask(colors, reduced_motion, captions, shown);
                         self.tenant = Tenant::Deck(deck);
                     }
                     continue;
@@ -1413,6 +1418,7 @@ mod tests {
                 .send(Message::ShowDeck {
                     colors,
                     reduced_motion: false,
+                    captions: false,
                     shown,
                 })
                 .unwrap();

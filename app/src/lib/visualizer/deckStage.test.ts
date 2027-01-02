@@ -25,7 +25,7 @@ function setup() {
 describe("DeckStage", () => {
   it("clears a window once the picture is up, and hides after painting", async () => {
     const { backend, shown, stage, paint } = setup();
-    await stage.show(area, colors, false);
+    await stage.show(area, colors, false, true);
     expect(shown).toHaveBeenLastCalledWith(true);
 
     stage.hide();
@@ -37,16 +37,16 @@ describe("DeckStage", () => {
 
   it("keeps a picture that is wanted again before the page painted", async () => {
     const { backend, stage, paint } = setup();
-    await stage.show(area, colors, false);
+    await stage.show(area, colors, false, true);
     stage.hide();
-    await stage.show(area, colors, false);
+    await stage.show(area, colors, false, true);
     paint();
     expect(backend.hideDeck).not.toHaveBeenCalled();
   });
 
   it("ignores the answer to a show that a hide replaced", async () => {
     const { shown, stage } = setup();
-    const showing = stage.show(area, colors, false);
+    const showing = stage.show(area, colors, false, true);
     stage.hide();
     await showing;
     expect(shown).not.toHaveBeenCalledWith(true);
@@ -54,7 +54,7 @@ describe("DeckStage", () => {
 
   it("moves only when the place changes", async () => {
     const { backend, stage } = setup();
-    await stage.show(area, colors, false);
+    await stage.show(area, colors, false, true);
     stage.move({ ...area });
     expect(backend.moveDeck).not.toHaveBeenCalled();
     stage.move({ ...area, y: -20 });
@@ -64,7 +64,28 @@ describe("DeckStage", () => {
   it("reports a failure and takes the window back", async () => {
     const { backend, shown, stage } = setup();
     backend.showDeck.mockRejectedValueOnce(new Error("no GPU"));
-    await expect(stage.show(area, colors, false)).rejects.toThrow("no GPU");
+    await expect(stage.show(area, colors, false, true)).rejects.toThrow(
+      "no GPU",
+    );
     expect(shown).toHaveBeenLastCalledWith(false);
+  });
+
+  it("shows again for the captions, and only while shown", async () => {
+    const { backend, shown, stage } = setup();
+    await stage.recaption(false);
+    expect(backend.showDeck).not.toHaveBeenCalled();
+
+    await stage.show(area, colors, false, true);
+    await stage.recaption(true);
+    expect(backend.showDeck).toHaveBeenCalledTimes(1);
+    await stage.recaption(false);
+    expect(backend.showDeck).toHaveBeenLastCalledWith(
+      area,
+      colors,
+      false,
+      false,
+    );
+    expect(shown).toHaveBeenLastCalledWith(true);
+    expect(backend.hideDeck).not.toHaveBeenCalled();
   });
 });

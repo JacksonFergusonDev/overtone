@@ -178,6 +178,7 @@ impl Deck {
         &mut self,
         colors: DeckColors,
         reduced_motion: bool,
+        captions: bool,
         shown: Sender<Result<(), String>>,
     ) {
         let waiting = std::mem::take(&mut self.waiting);
@@ -186,6 +187,7 @@ impl Deck {
         self.painter = painter;
         self.waiting = waiting;
         self.waiting.push(shown);
+        self.set_captions(captions);
     }
 
     /// Answers every page that is waiting.
@@ -200,7 +202,6 @@ impl Deck {
     }
 
     /// Keeps room for captions, as the page's layout must then too.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no captions yet"))]
     pub fn set_captions(&mut self, captions: bool) {
         self.captions = captions;
         self.wait = Wait::Display;

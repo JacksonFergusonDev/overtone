@@ -1,0 +1,1 @@
+- **Quick Double**'s **Deck** view now explains the transition: captions with lines to the knobs and faders say what is happening and why. Step from move to move (`P` and `N`), loop one (`L`), pause as each begins (`H`), or read them all in a list.

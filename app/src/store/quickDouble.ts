@@ -1,6 +1,16 @@
 import { create } from "zustand";
+import type { DeckMove } from "../bindings/DeckMove";
 import { backend, errorMessage, isCommandError } from "../lib/backend";
 import { PlaybackClock, TransportPoller } from "../lib/playbackClock";
+import {
+  loopRange,
+  moveKey,
+  stepFrom,
+  currentStop,
+  stopsOf,
+  stopTargetSec,
+  type Timing,
+} from "../lib/deckCaptions";
 import {
   TRANSITION_PRESET_ORDER,
   defaultTransitionConfig,
@@ -62,6 +72,19 @@ export interface QuickDoubleStore {
   deckOpen: boolean;
   /** Why the deck view couldn't be drawn, which brings the list back. */
   deckFailure: string | null;
+  /** The moves the loaded pair's controls make, from Rust. */
+  deckMoves: DeckMove[];
+  /** Whether the deck view has captions, and whether they say why. */
+  captionsOn: boolean;
+  captionsWhy: boolean;
+  /** Whether playing pauses as each move begins. */
+  holdAtMoves: boolean;
+  /** The stop you stepped to, until you seek some other way. */
+  steppedStop: number | null;
+  /** The stop Loop move repeats, if it is on. */
+  loopStop: number | null;
+  /** Whether the list of moves is showing. */
+  movesOpen: boolean;
 }
 
 const NO_FILTERS: CandidateFilters = {
@@ -95,6 +118,13 @@ const initialState: QuickDoubleStore = {
   tuneOpen: false,
   deckOpen: false,
   deckFailure: null,
+  deckMoves: [],
+  captionsOn: true,
+  captionsWhy: true,
+  holdAtMoves: false,
+  steppedStop: null,
+  loopStop: null,
+  movesOpen: false,
 };
 
 export const useQuickDouble = create<QuickDoubleStore>(() => initialState);
@@ -209,7 +239,101 @@ export function toggleDeck(): void {
   useQuickDouble.setState((s) => ({
     deckOpen: !s.deckOpen,
     deckFailure: null,
+    steppedStop: null,
+    loopStop: null,
+    movesOpen: false,
   }));
+}
+
+export function toggleCaptions(): void {
+  useQuickDouble.setState((s) => ({ captionsOn: !s.captionsOn }));
+}
+
+export function toggleCaptionsWhy(): void {
+  useQuickDouble.setState((s) => ({ captionsWhy: !s.captionsWhy }));
+}
+
+export function toggleHoldAtMoves(): void {
+  useQuickDouble.setState((s) => ({ holdAtMoves: !s.holdAtMoves }));
+}
+
+export function setMovesOpen(movesOpen: boolean): void {
+  useQuickDouble.setState({ movesOpen });
+}
+
+/** New moves end a loop: it was around a move that may be gone. */
+export function setDeckMoves(deckMoves: DeckMove[]): void {
+  const key = (moves: DeckMove[]) =>
+    moves.map((m) => `${moveKey(m)}@${m.start_bar}-${m.end_bar}`).join();
+  if (key(deckMoves) === key(useQuickDouble.getState().deckMoves)) {
+    useQuickDouble.setState({ deckMoves });
+    return;
+  }
+  useQuickDouble.setState({ deckMoves, steppedStop: null, loopStop: null });
+}
+
+/** The loaded pair's timing, for captions and stepping. */
+export function doubleTiming(plan: DoublePlan): Timing {
+  return {
+    dropSec: plan.drop_timeline_sec,
+    barSec: plan.bar_duration_sec,
+    durationSec: plan.timeline_duration_sec,
+  };
+}
+
+/**
+ * What stepping works on while the deck view is open: its stops, the timing,
+ * and where playback is.
+ */
+function stepping() {
+  const s = useQuickDouble.getState();
+  if (!s.plan || !s.deckOpen) return null;
+  const stops = stopsOf(s.deckMoves);
+  if (stops.length === 0) return null;
+  const position = s.playing ? doublePlaybackClock().position : s.position;
+  return { s, stops, timing: doubleTiming(s.plan), position };
+}
+
+/** Jumps to a bar before stop `index`, keeping a loop going around it. */
+export function goToStop(index: number): void {
+  const now = stepping();
+  if (!now || index < 0 || index >= now.stops.length) return;
+  useQuickDouble.setState({
+    steppedStop: index,
+    loopStop: now.s.loopStop === null ? null : index,
+  });
+  seekWithin(stopTargetSec(now.stops[index], now.timing));
+}
+
+/** Previous (`-1`) or next (`1`) move. Does nothing at either end. */
+export function stepMove(direction: 1 | -1): void {
+  const now = stepping();
+  if (!now) return;
+  const index = stepFrom(
+    now.stops,
+    now.timing,
+    now.position,
+    now.s.steppedStop,
+    direction,
+  );
+  if (index !== null) goToStop(index);
+}
+
+/** Repeats the current move with a bar of context, or stops repeating it. */
+export function toggleLoopMove(): void {
+  const now = stepping();
+  if (!now) return;
+  if (now.s.loopStop !== null) {
+    useQuickDouble.setState({ loopStop: null });
+    return;
+  }
+  const index = Math.max(
+    0,
+    currentStop(now.stops, now.timing, now.position, now.s.steppedStop),
+  );
+  useQuickDouble.setState({ loopStop: index, steppedStop: index });
+  const { start, end } = loopRange(now.stops[index], now.timing);
+  if (now.position < start || now.position >= end) seekWithin(start);
 }
 
 export function setDeckFailure(deckFailure: string | null): void {
@@ -408,6 +532,10 @@ export async function loadDoublePair(
     barOffsetB,
     loading: true,
     error: null,
+    steppedStop: null,
+    loopStop: null,
+    // Another pair's moves say nothing about this one.
+    ...(sameA && sameB ? {} : { deckMoves: [] }),
   });
 
   try {
@@ -717,7 +845,14 @@ async function resumeLostDouble(position: number): Promise<void> {
   toggleDoublePlay();
 }
 
+/** Seeks by hand, which leaves a loop and forgets the move stepped to. */
 export function seekDouble(seconds: number): void {
+  useQuickDouble.setState({ steppedStop: null, loopStop: null });
+  seekWithin(seconds);
+}
+
+/** Seeks for stepping or looping, which stay as they are. */
+export function seekWithin(seconds: number): void {
   const s = useQuickDouble.getState();
   if (!s.plan) return;
   const target = clampTime(seconds, s.duration);

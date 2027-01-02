@@ -2,7 +2,7 @@
 //! controls the audio engine would set at each bar. Text labels are the
 //! page's, so the stills have none.
 //!
-//! `capture --deck eq_blend --bar=-4,1 [--size 1252x560] [--out FILE.png]`
+//! `capture --deck eq_blend --bar=-4,1 [--size 1252x560] [--captions] [--colors=BG,A,B] [--out FILE.png]`
 //! `capture --deck loop_roll --bench [--size 2560x1440]`
 
 use std::path::PathBuf;
@@ -26,6 +26,10 @@ struct Args {
     size: (u32, u32),
     out: PathBuf,
     bench: bool,
+    /// Keeps room for captions, as the page asks.
+    captions: bool,
+    /// The theme's background and deck colors, as `rrggbb`.
+    colors: DeckColors,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -35,6 +39,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
         size: (1252, 560),
         out: std::env::temp_dir().join("overtone-visualizer/deck.png"),
         bench: false,
+        captions: false,
+        colors: DeckColors::default(),
     };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -43,6 +49,10 @@ fn parse(args: &[String]) -> Result<Args, String> {
             .map_or((arg.as_str(), None), |(flag, value)| (flag, Some(value)));
         if flag == "--bench" {
             parsed.bench = true;
+            continue;
+        }
+        if flag == "--captions" {
+            parsed.captions = true;
             continue;
         }
         let value = inline
@@ -65,6 +75,25 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--size" => {
                 let (w, h) = value.split_once('x').ok_or_else(bad)?;
                 parsed.size = (w.parse().map_err(|_| bad())?, h.parse().map_err(|_| bad())?);
+            }
+            "--colors" => {
+                let colors: Vec<[u8; 3]> = value
+                    .split(',')
+                    .map(|hex| {
+                        let n = u32::from_str_radix(hex, 16).ok()?;
+                        let [_, r, g, b] = n.to_be_bytes();
+                        Some([r, g, b])
+                    })
+                    .collect::<Option<_>>()
+                    .ok_or_else(bad)?;
+                let [background, deck_a, deck_b] = colors[..] else {
+                    return Err(bad());
+                };
+                parsed.colors = DeckColors {
+                    background,
+                    deck_a,
+                    deck_b,
+                };
             }
             "--out" => parsed.out = PathBuf::from(value),
             _ => return Err(format!("unknown option {flag}")),
@@ -104,7 +133,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let (_adapter, device, queue) = shared::gpu(None, &instance);
     let target = Target::new(&device, args.size.0, args.size.1);
-    let painter = DeckPainter::new(&device, FORMAT);
+    let mut painter = DeckPainter::new(&device, FORMAT);
+    painter.set_captions(args.captions);
     let draw = |encoder: &mut wgpu::CommandEncoder, bar: f64| {
         painter.draw(
             &queue,
@@ -112,7 +142,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             &target.view,
             args.size,
             &pose(bar),
-            DeckColors::default(),
+            args.colors,
         );
     };
     let encoder = || device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());

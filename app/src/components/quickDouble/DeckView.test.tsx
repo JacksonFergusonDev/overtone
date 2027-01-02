@@ -75,6 +75,7 @@ describe("the deck view", () => {
       expect.objectContaining({ width: 640, height: 280 }),
       expect.objectContaining({ deck_a: [244, 114, 182] }),
       false,
+      true,
     );
     expect(await screen.findByText("Reverb")).toHaveStyle({ left: "10px" });
     expect(screen.getByText("Hi")).toBeInTheDocument();
@@ -83,7 +84,7 @@ describe("the deck view", () => {
     ).toBeInTheDocument();
     // Asked once for a size, not every frame.
     expect(backend.deckLayout).toHaveBeenCalledTimes(1);
-    expect(backend.deckLayout).toHaveBeenCalledWith(640, 280);
+    expect(backend.deckLayout).toHaveBeenCalledWith(640, 280, true);
     // Still: nothing is measured or sent again while the page is.
     expect(backend.moveDeck).not.toHaveBeenCalled();
 
