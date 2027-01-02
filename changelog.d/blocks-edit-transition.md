@@ -1,0 +1,1 @@
+- Each mix in a block has **Edit transition**, which opens Quick Double even before anything is saved, and **Back to** returns you. You can change a saved transition's kind and length in the block itself.

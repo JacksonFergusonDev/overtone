@@ -3,6 +3,7 @@ import type { Block } from "../bindings/Block";
 import type { BlockId } from "../bindings/BlockId";
 import type { BlockTrack } from "../bindings/BlockTrack";
 import type { SavedTransition } from "../bindings/SavedTransition";
+import type { SaveTarget } from "../bindings/SaveTarget";
 import type { SetPlan } from "../bindings/SetPlan";
 import type { SetPlanId } from "../bindings/SetPlanId";
 import type { TrackId } from "../bindings/TrackId";
@@ -23,12 +24,18 @@ export const blockCommands = {
   deleteBlock: (blockId: BlockId) => invoke<null>("delete_block", { blockId }),
   /** Newest first. */
   listTransitions: () => invoke<SavedTransition[]>("list_transitions"),
-  /** Updates the one saved before for the same two drops or cues, if any. */
   saveTransition: (
     trackA: TrackId,
     trackB: TrackId,
     settings: TransitionSettings,
-  ) => invoke<SavedTransition>("save_transition", { trackA, trackB, settings }),
+    target: SaveTarget,
+  ) =>
+    invoke<SavedTransition>("save_transition", {
+      trackA,
+      trackB,
+      settings,
+      target,
+    }),
   annotateTransition: (
     transitionId: TransitionId,
     notes: string,

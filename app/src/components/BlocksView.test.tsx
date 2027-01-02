@@ -10,8 +10,15 @@ import {
   useBlocks,
 } from "../store/blocks";
 import { setEnergy } from "../store/energy";
-import { loadDoublePair, useQuickDouble } from "../store/quickDouble";
+import {
+  hasUnsavedChanges,
+  loadDoublePair,
+  useQuickDouble,
+  patchTransition,
+  setDoublePostDropBars,
+} from "../store/quickDouble";
 import { addToSetPlan, newSetPlan } from "../store/setPlans";
+import { undoLatest } from "../store/toasts";
 import { setView, useUi } from "../store/ui";
 import { backend, resetBackend } from "../test/backendMock";
 import { renderApp, resetStores } from "../test/render";
@@ -128,7 +135,9 @@ describe("BlocksView", () => {
 
     act(() => setView("blocks"));
     const join = screen.getByRole("group", { name: "Mix Alpha into Bravo" });
-    expect(within(join).getByText(/Double Drop · /)).toBeInTheDocument();
+    expect(
+      within(join).getByRole("combobox", { name: /^Kind of transition/ }),
+    ).toHaveValue("double_drop");
     await user.click(within(join).getByRole("button", { name: "Practiced" }));
     await user.type(
       within(join).getByRole("textbox", { name: "Notes on Alpha into Bravo" }),
@@ -145,7 +154,7 @@ describe("BlocksView", () => {
     const settings = useBlocks.getState().transitions[0].settings!;
     backend.doublePrepare.mockClear();
     await user.click(
-      within(join).getByRole("button", { name: "Quick Double" }),
+      within(join).getByRole("button", { name: "Edit transition" }),
     );
     await waitFor(() => expect(backend.doublePrepare).toHaveBeenCalledTimes(1));
     expect(backend.doublePrepare.mock.calls[0][0]).toMatchObject({
@@ -176,7 +185,7 @@ describe("BlocksView", () => {
     act(() => setView("blocks"));
     await user.click(
       screen.getByRole("button", {
-        name: "Quick Double",
+        name: "Edit transition",
         description: /as you saved it/,
       }),
     );
@@ -382,5 +391,160 @@ describe("BlocksView", () => {
       await screen.findByRole("button", { name: "Delete block" }),
     );
     await waitFor(() => expect(useBlocks.getState().blocks).toEqual([]));
+  });
+
+  it("updates the transition being edited, or saves a second one", async () => {
+    const { user } = await renderApp();
+    await saveAlphaIntoBravo(user);
+    const ids = () => useBlocks.getState().transitions.map(({ id }) => id);
+    const [first] = ids();
+
+    // Moving a point still updates the one being edited.
+    await user.click(
+      screen.getByRole("button", { name: "Move Deck A point 1 bar later" }),
+    );
+    expect(await screen.findByText("Unsaved changes")).toBeInTheDocument();
+    await user.click(
+      await screen.findByRole("button", { name: "Update transition" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument(),
+    );
+    expect(ids()).toEqual([first]);
+    expect(
+      useBlocks.getState().transitions[0].settings?.point_a.anchor_id,
+    ).toMatch(/^at:/);
+
+    await user.click(screen.getByRole("button", { name: "Save as new" }));
+    await waitFor(() => expect(ids()).toHaveLength(2));
+  });
+
+  it("asks before loading another pair would lose changes", async () => {
+    const { user } = await renderApp();
+    await saveAlphaIntoBravo(user);
+    await user.keyboard("x");
+
+    await user.keyboard("j");
+    await user.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(useQuickDouble.getState().trackBId).toBe(2);
+    expect(useQuickDouble.getState().bassOwner).toBe("b");
+
+    await user.keyboard("j");
+    await user.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+    await waitFor(() => expect(useQuickDouble.getState().trackBId).not.toBe(2));
+  });
+
+  it("tries other tracks without asking while nothing is saved", async () => {
+    const { user } = await renderApp();
+    await act(async () => {
+      setView("double");
+      await loadDoublePair(1, 2, { autoplay: false });
+    });
+    await user.keyboard("x");
+    await user.keyboard("j");
+    await waitFor(() => expect(useQuickDouble.getState().trackBId).not.toBe(2));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("goes from a block to the editor and back with nothing saved yet", async () => {
+    const { user } = await openWith(1, 2);
+    const join = screen.getByRole("group", { name: "Mix Alpha into Bravo" });
+    await user.click(
+      within(join).getByRole("button", { name: "Edit transition" }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Save transition" }),
+    );
+    await waitFor(() =>
+      expect(useBlocks.getState().blocks[0].tracks[0].transition_id).toBe(
+        useBlocks.getState().transitions[0]?.id,
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: /^Back to / }));
+    expect(useUi.getState().view).toBe("blocks");
+  });
+
+  it("changes the kind and length of a saved transition in its row", async () => {
+    const { user } = await openWith(1, 2);
+    await saveAlphaIntoBravo(user);
+    act(() => setView("blocks"));
+    const pair = "transition from Alpha into Bravo";
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: `Length of the ${pair}` }),
+      "32",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: `Kind of ${pair}` }),
+      "filter_sweep",
+    );
+    await waitFor(() =>
+      expect(
+        useBlocks.getState().transitions[0].settings!.transition,
+      ).toMatchObject({ preset: "filter_sweep", duration_bars: 32 }),
+    );
+    expect(useBlocks.getState().transitions).toHaveLength(1);
+    // Quick Double has the same one open, with nothing left to save.
+    expect(useQuickDouble.getState().transition).toMatchObject({
+      preset: "filter_sweep",
+      duration_bars: 32,
+    });
+    expect(hasUnsavedChanges(useQuickDouble.getState())).toBe(false);
+  });
+
+  it("offers Undo for a kind changed in the row, restoring the tuned effects", async () => {
+    const { user } = await openWith(1, 2);
+    await saveAlphaIntoBravo(user);
+    act(() => patchTransition({ filter_sweep: 0.9, reverb_wet: 0.33 }));
+    await act(async () => void (await saveDouble()));
+    const before = useBlocks.getState().transitions[0].settings!;
+    act(() => setView("blocks"));
+    await user.selectOptions(
+      screen.getByRole("combobox", {
+        name: "Kind of transition from Alpha into Bravo",
+      }),
+      "echo_out_wash",
+    );
+    await waitFor(() =>
+      expect(
+        useBlocks.getState().transitions[0].settings!.transition.preset,
+      ).toBe("echo_out_wash"),
+    );
+    act(() => undoLatest());
+    await waitFor(() =>
+      expect(useBlocks.getState().transitions[0].settings).toEqual(before),
+    );
+    expect(useQuickDouble.getState().transition).toEqual(before.transition);
+  });
+
+  it("leaves unsaved changes in Quick Double alone when the row changes", async () => {
+    const { user } = await openWith(1, 2);
+    await saveAlphaIntoBravo(user);
+    act(() => patchTransition({ filter_sweep: 0.9 }));
+    const unsaved = useQuickDouble.getState().transition;
+    act(() => setView("blocks"));
+    await user.selectOptions(
+      screen.getByRole("combobox", {
+        name: "Length of the transition from Alpha into Bravo",
+      }),
+      "32",
+    );
+    await waitFor(() =>
+      expect(
+        useBlocks.getState().transitions[0].settings!.transition.duration_bars,
+      ).toBe(32),
+    );
+    expect(useQuickDouble.getState().transition).toEqual(unsaved);
+    expect(hasUnsavedChanges(useQuickDouble.getState())).toBe(true);
+  });
+
+  it("counts a changed audition window as a change to save", async () => {
+    const { user } = await openWith(1, 2);
+    await saveAlphaIntoBravo(user);
+    act(() => setDoublePostDropBars(48));
+    await waitFor(() =>
+      expect(hasUnsavedChanges(useQuickDouble.getState())).toBe(true),
+    );
   });
 });

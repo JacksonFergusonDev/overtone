@@ -9,9 +9,18 @@ import type { TransitionCurve } from "./TransitionCurve";
  */
 export type DoubleTransitionConfig = { preset: DoubleTransitionPreset, anchor: TransitionAnchor, 
 /**
- * Transition length in bars (`0.0` = instant 30 ms cut, `0.25` = 1 beat, `4.0`, `8.0`, `16.0`, `32.0`).
+ * Transition length in bars (`0.0` = instant 30 ms cut, `0.25` = 1 beat), up to `64.0`.
  */
-duration_bars: number, curve: TransitionCurve, 
+duration_bars: number, 
+/**
+ * Bars the window is moved from where `anchor` puts it.
+ */
+offset_bars: number, 
+/**
+ * Where the low band passes from Deck A to Deck B, in bars from the
+ * lined-up point. `None` leaves it to the preset and the bass owner.
+ */
+bass_swap_bar: number | null, curve: TransitionCurve, 
 /**
  * Filter sweep intensity (`0.0..=1.0`, scales preset HPF/LPF depth).
  */

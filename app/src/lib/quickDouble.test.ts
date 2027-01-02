@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, afterEach, vi } from "vitest";
 import { track as fixtureTrack, vibe } from "../test/fixtures";
 import {
   TRANSITION_PRESET_ORDER,
@@ -12,6 +12,7 @@ import {
   rankDeckBCandidates,
   timelineToTrackSec,
   transitionWindowBars,
+  setWindowLength,
 } from "./quickDouble";
 import type { MusicSummary, Track, TransitionCurve } from "./types";
 
@@ -115,6 +116,8 @@ describe("quickDouble helpers", () => {
       preset: "breakdown_blend",
       anchor: "pre_drop",
       duration_bars: 16,
+      offset_bars: 0,
+      bass_swap_bar: null,
       curve: "equal_power",
       filter_sweep: 0.35,
       filter_resonance: 0.15,
@@ -128,6 +131,8 @@ describe("quickDouble helpers", () => {
     expect(defaultTransitionConfig("drop_switchup")).toMatchObject({
       anchor: "pre_drop",
       duration_bars: 4,
+      offset_bars: 0,
+      bass_swap_bar: null,
       curve: "step_cut",
       filter_sweep: 0.25,
       echo_wet: 0.18,
@@ -135,6 +140,8 @@ describe("quickDouble helpers", () => {
     expect(defaultTransitionConfig("double_drop")).toMatchObject({
       anchor: "pre_drop",
       duration_bars: 8,
+      offset_bars: 0,
+      bass_swap_bar: null,
       curve: "linear",
       filter_sweep: 0,
       echo_wet: 0,
@@ -143,12 +150,16 @@ describe("quickDouble helpers", () => {
     expect(defaultTransitionConfig("extended_phrase")).toMatchObject({
       anchor: "straddle_drop",
       duration_bars: 16,
+      offset_bars: 0,
+      bass_swap_bar: null,
       curve: "s_curve",
       filter_sweep: 0.45,
     });
     expect(defaultTransitionConfig("filter_sweep")).toMatchObject({
       anchor: "pre_drop",
       duration_bars: 8,
+      offset_bars: 0,
+      bass_swap_bar: null,
       curve: "exponential",
       filter_sweep: 0.78,
       filter_resonance: 0.42,
@@ -156,6 +167,8 @@ describe("quickDouble helpers", () => {
     expect(defaultTransitionConfig("echo_out_wash")).toMatchObject({
       anchor: "pre_drop",
       duration_bars: 4,
+      offset_bars: 0,
+      bass_swap_bar: null,
       curve: "exponential",
       echo_division: "three_quarter",
       echo_wet: 0.65,
@@ -207,8 +220,8 @@ describe("quickDouble helpers", () => {
     ).toEqual([0, 4]);
 
     expect(formatTransitionDuration(0)).toBe("Cut");
-    expect(formatTransitionDuration(0.25)).toBe("1b");
-    expect(formatTransitionDuration(16)).toBe("16b");
+    expect(formatTransitionDuration(0.25)).toBe("1 beat");
+    expect(formatTransitionDuration(16)).toBe("16 bars");
 
     expect(echoDivisionBarFraction("quarter")).toBeCloseTo(1 / 16, 6);
     expect(echoDivisionBarFraction("dotted_eighth")).toBeCloseTo(3 / 32, 6);
@@ -398,4 +411,40 @@ it("scopes Deck B to direct shared membership or a selected subtree", () => {
   expect(
     rank({ kind: "branch", vibeId: 99, includeDescendants: true }),
   ).toEqual([]);
+});
+
+describe("on a phone", () => {
+  const userAgent = (value: string) =>
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(value);
+  afterEach(() => vi.restoreAllMocks());
+
+  it("plays half as far, and leaves the saved numbers alone", () => {
+    const config = {
+      ...defaultTransitionConfig("extended_phrase"),
+      anchor: "pre_drop" as const,
+      duration_bars: 64,
+    };
+    const saved = { ...config };
+    userAgent("Mozilla/5.0 (Linux; Android 15)");
+    expect(transitionWindowBars(config)).toEqual([-32, 0]);
+    expect(setWindowLength(config, 64).duration_bars).toBe(32);
+    expect(config).toEqual(saved);
+    vi.restoreAllMocks();
+    expect(transitionWindowBars(config)).toEqual([-64, 0]);
+  });
+});
+
+describe("a bass swap set by hand", () => {
+  it("takes Double Drop's mid dip with it", () => {
+    const config = {
+      ...defaultTransitionConfig("double_drop"),
+      bass_swap_bar: 4,
+    };
+    const before = evaluateTransition(config, 2, 2, "b", null);
+    expect(before.a.mid).toBeCloseTo(1);
+    expect(before.b.mid).toBeLessThan(0.8);
+    const after = evaluateTransition(config, 8, 2, "b", null);
+    expect(after.a.mid).toBeLessThan(0.8);
+    expect(after.b.mid).toBeCloseTo(1);
+  });
 });

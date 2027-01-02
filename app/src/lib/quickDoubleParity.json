@@ -12,7 +12,9 @@
       "echo_feedback": 0.4,
       "reverb_wet": 0.18,
       "reverb_decay": 0.55,
-      "vocal_ducking": false
+      "vocal_ducking": false,
+      "offset_bars": 0,
+      "bass_swap_bar": null
     },
     {
       "preset": "drop_switchup",
@@ -26,7 +28,9 @@
       "echo_feedback": 0.42,
       "reverb_wet": 0,
       "reverb_decay": 0.45,
-      "vocal_ducking": false
+      "vocal_ducking": false,
+      "offset_bars": 0,
+      "bass_swap_bar": null
     },
     {
       "preset": "double_drop",
@@ -40,7 +44,9 @@
       "echo_feedback": 0.45,
       "reverb_wet": 0,
       "reverb_decay": 0.5,
-      "vocal_ducking": false
+      "vocal_ducking": false,
+      "offset_bars": 0,
+      "bass_swap_bar": null
     },
     {
       "preset": "extended_phrase",
@@ -54,7 +60,9 @@
       "echo_feedback": 0.4,
       "reverb_wet": 0,
       "reverb_decay": 0.5,
-      "vocal_ducking": false
+      "vocal_ducking": false,
+      "offset_bars": 0,
+      "bass_swap_bar": null
     },
     {
       "preset": "filter_sweep",
@@ -68,7 +76,9 @@
       "echo_feedback": 0.45,
       "reverb_wet": 0,
       "reverb_decay": 0.5,
-      "vocal_ducking": false
+      "vocal_ducking": false,
+      "offset_bars": 0,
+      "bass_swap_bar": null
     },
     {
       "preset": "echo_out_wash",
@@ -82,7 +92,9 @@
       "echo_feedback": 0.58,
       "reverb_wet": 0.48,
       "reverb_decay": 0.72,
-      "vocal_ducking": false
+      "vocal_ducking": false,
+      "offset_bars": 0,
+      "bass_swap_bar": null
     }
   ],
   "transitions": [
@@ -1096,6 +1108,328 @@
       "folded_bpm": 69.0,
       "octave_factor": 0.5,
       "stretch_pct": 1.449275
+    }
+  ],
+  "custom": [
+    {
+      "a": {
+        "echo_send": 0.0,
+        "fader": 0.7071067690849304,
+        "filter": 0.0,
+        "high": 1.0,
+        "low": 0.5,
+        "mid": 1.0,
+        "reverb_send": 0.18000000715255737
+      },
+      "b": {
+        "echo_send": 0.0,
+        "fader": 0.7071067690849304,
+        "filter": 0.0,
+        "high": 1.0,
+        "low": 0.5,
+        "mid": 1.0,
+        "reverb_send": 0.09000000357627869
+      },
+      "bar_rel": -8.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "config": {
+        "anchor": "pre_drop",
+        "bass_swap_bar": null,
+        "curve": "equal_power",
+        "duration_bars": 8.0,
+        "echo_division": "half",
+        "echo_feedback": 0.4000000059604645,
+        "echo_wet": 0.0,
+        "filter_resonance": 0.15000000596046448,
+        "filter_sweep": 0.3499999940395355,
+        "offset_bars": -4.0,
+        "preset": "breakdown_blend",
+        "reverb_decay": 0.550000011920929,
+        "reverb_wet": 0.18000000715255737,
+        "vocal_ducking": false
+      },
+      "window": [-12.0, -4.0]
+    },
+    {
+      "a": {
+        "echo_send": 0.0,
+        "fader": 0.47137510776519775,
+        "filter": 0.0,
+        "high": 1.0,
+        "low": 0.9333699345588684,
+        "mid": 1.0,
+        "reverb_send": 0.1496596336364746
+      },
+      "b": {
+        "echo_send": 0.0,
+        "fader": 0.88193279504776,
+        "filter": 0.0,
+        "high": 1.0,
+        "low": 0.0666300505399704,
+        "mid": 1.0,
+        "reverb_send": 0.0748298168182373
+      },
+      "bar_rel": -19.999000549316406,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "config": {
+        "anchor": "pre_drop",
+        "bass_swap_bar": -20.0,
+        "curve": "equal_power",
+        "duration_bars": 64.0,
+        "echo_division": "half",
+        "echo_feedback": 0.4000000059604645,
+        "echo_wet": 0.0,
+        "filter_resonance": 0.15000000596046448,
+        "filter_sweep": 0.3499999940395355,
+        "offset_bars": 0.0,
+        "preset": "breakdown_blend",
+        "reverb_decay": 0.550000011920929,
+        "reverb_wet": 0.18000000715255737,
+        "vocal_ducking": false
+      },
+      "window": [-64.0, 0.0]
+    },
+    {
+      "a": {
+        "echo_send": 0.0,
+        "fader": 1.0,
+        "filter": 0.125,
+        "high": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "echo_send": 0.0,
+        "fader": 0.2750000059604645,
+        "filter": 0.0,
+        "high": 1.0,
+        "low": 0.0,
+        "mid": 1.0,
+        "reverb_send": 0.0
+      },
+      "bar_rel": 4.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "config": {
+        "anchor": "pre_drop",
+        "bass_swap_bar": null,
+        "curve": "step_cut",
+        "duration_bars": 4.0,
+        "echo_division": "half",
+        "echo_feedback": 0.41999998688697815,
+        "echo_wet": 0.18000000715255737,
+        "filter_resonance": 0.25,
+        "filter_sweep": 0.25,
+        "offset_bars": 6.0,
+        "preset": "drop_switchup",
+        "reverb_decay": 0.44999998807907104,
+        "reverb_wet": 0.0,
+        "vocal_ducking": false
+      },
+      "window": [2.0, 6.0]
+    },
+    {
+      "a": {
+        "echo_send": 0.0,
+        "fader": 1.0,
+        "filter": 0.0,
+        "high": 1.0,
+        "low": 0.0,
+        "mid": 1.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "echo_send": 0.0,
+        "fader": 0.875,
+        "filter": -0.0,
+        "high": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "reverb_send": 0.0
+      },
+      "bar_rel": -1.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "config": {
+        "anchor": "pre_drop",
+        "bass_swap_bar": -2.0,
+        "curve": "linear",
+        "duration_bars": 8.0,
+        "echo_division": "three_quarter",
+        "echo_feedback": 0.44999998807907104,
+        "echo_wet": 0.0,
+        "filter_resonance": 0.0,
+        "filter_sweep": 0.0,
+        "offset_bars": 0.0,
+        "preset": "double_drop",
+        "reverb_decay": 0.5,
+        "reverb_wet": 0.0,
+        "vocal_ducking": false
+      },
+      "window": [-8.0, 0.0]
+    },
+    {
+      "a": {
+        "echo_send": 0.0,
+        "fader": 1.0,
+        "filter": 0.0,
+        "high": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "echo_send": 0.0,
+        "fader": 0.5,
+        "filter": -0.0,
+        "high": 1.0,
+        "low": 0.0,
+        "mid": 1.0,
+        "reverb_send": 0.0
+      },
+      "bar_rel": 56.0,
+      "bar_sec": 2.0,
+      "bass_owner": "b",
+      "config": {
+        "anchor": "post_drop",
+        "bass_swap_bar": null,
+        "curve": "linear",
+        "duration_bars": 16.0,
+        "echo_division": "three_quarter",
+        "echo_feedback": 0.44999998807907104,
+        "echo_wet": 0.0,
+        "filter_resonance": 0.0,
+        "filter_sweep": 0.0,
+        "offset_bars": 60.0,
+        "preset": "double_drop",
+        "reverb_decay": 0.5,
+        "reverb_wet": 0.0,
+        "vocal_ducking": false
+      },
+      "window": [48.0, 64.0]
+    },
+    {
+      "a": {
+        "echo_send": 0.0,
+        "fader": 0.5,
+        "filter": 0.0,
+        "high": 1.0,
+        "low": 0.0,
+        "mid": 1.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "echo_send": 0.0,
+        "fader": 1.0,
+        "filter": 0.0,
+        "high": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "reverb_send": 0.0
+      },
+      "bar_rel": -2.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "config": {
+        "anchor": "straddle_drop",
+        "bass_swap_bar": null,
+        "curve": "s_curve",
+        "duration_bars": 16.0,
+        "echo_division": "half",
+        "echo_feedback": 0.4000000059604645,
+        "echo_wet": 0.0,
+        "filter_resonance": 0.20000000298023224,
+        "filter_sweep": 0.44999998807907104,
+        "offset_bars": -6.0,
+        "preset": "extended_phrase",
+        "reverb_decay": 0.5,
+        "reverb_wet": 0.0,
+        "vocal_ducking": false
+      },
+      "window": [-14.0, 2.0]
+    },
+    {
+      "a": {
+        "echo_send": 0.0,
+        "fader": 0.590399980545044,
+        "filter": 0.4991999566555023,
+        "high": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "reverb_send": 0.0
+      },
+      "b": {
+        "echo_send": 0.0,
+        "fader": 0.40959998965263367,
+        "filter": -0.2808000147342682,
+        "high": 1.0,
+        "low": 0.0,
+        "mid": 1.0,
+        "reverb_send": 0.0
+      },
+      "bar_rel": 3.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "config": {
+        "anchor": "straddle_drop",
+        "bass_swap_bar": 9.0,
+        "curve": "exponential",
+        "duration_bars": 12.5,
+        "echo_division": "three_quarter",
+        "echo_feedback": 0.44999998807907104,
+        "echo_wet": 0.0,
+        "filter_resonance": 0.41999998688697815,
+        "filter_sweep": 0.7799999713897705,
+        "offset_bars": 1.25,
+        "preset": "filter_sweep",
+        "reverb_decay": 0.5,
+        "reverb_wet": 0.0,
+        "vocal_ducking": false
+      },
+      "window": [-5.0, 7.5]
+    },
+    {
+      "a": {
+        "echo_send": 0.32499998807907104,
+        "fader": 0.862500011920929,
+        "filter": 0.15000000596046448,
+        "high": 1.0,
+        "low": 0.0,
+        "mid": 1.0,
+        "reverb_send": 0.23999999463558197
+      },
+      "b": {
+        "echo_send": 0.0,
+        "fader": 0.0,
+        "filter": 0.0,
+        "high": 1.0,
+        "low": 1.0,
+        "mid": 1.0,
+        "reverb_send": 0.0
+      },
+      "bar_rel": 6.0,
+      "bar_sec": 2.0,
+      "bass_owner": "a",
+      "config": {
+        "anchor": "pre_drop",
+        "bass_swap_bar": 2.0,
+        "curve": "exponential",
+        "duration_bars": 4.0,
+        "echo_division": "three_quarter",
+        "echo_feedback": 0.5799999833106995,
+        "echo_wet": 0.6499999761581421,
+        "filter_resonance": 0.20000000298023224,
+        "filter_sweep": 0.30000001192092896,
+        "offset_bars": 8.0,
+        "preset": "echo_out_wash",
+        "reverb_decay": 0.7200000286102295,
+        "reverb_wet": 0.47999998927116394,
+        "vocal_ducking": false
+      },
+      "window": [4.0, 8.0]
     }
   ]
 }

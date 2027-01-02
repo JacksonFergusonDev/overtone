@@ -32,8 +32,8 @@ mod vibe;
 mod visualizer;
 
 pub use block::{
-    Block, BlockId, BlockNameError, BlockTrack, MixPoint, SavedTransition, SetPlan, SetPlanId,
-    TransitionId, TransitionSettings, block_name,
+    Block, BlockId, BlockNameError, BlockTrack, MixPoint, SaveTarget, SavedTransition, SetPlan,
+    SetPlanId, TransitionId, TransitionSettings, block_name,
 };
 pub use companion::{CompanionOpKind, DeviceId, HostId, OpId, RemoteTrackId, RemoteVibeId};
 pub use conversion::{Conversion, ConversionStatus};
@@ -42,7 +42,7 @@ pub use double::{
     DeckSide, DoubleAnchor, DoubleAnchorKind, DoubleCompatibility, DoubleDeckSummary,
     DoubleLiveControls, DoublePlan, DoublePlaybackState, DoublePrepareRequest,
     DoubleSessionSnapshot, DoubleStretchMode, DoubleTransitionConfig, DoubleTransitionPreset,
-    EchoDivision, TransitionAnchor, TransitionCurve,
+    EchoDivision, MAX_TRANSITION_BARS, TransitionAnchor, TransitionCurve,
 };
 pub use energy::{EnergyLevel, EnergyLevelError, TrackEnergy, TrackSections};
 pub use error_code::ErrorCode;

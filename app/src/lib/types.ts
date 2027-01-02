@@ -52,6 +52,7 @@ export type { BlockId } from "../bindings/BlockId";
 export type { BlockTrack } from "../bindings/BlockTrack";
 export type { MixPoint } from "../bindings/MixPoint";
 export type { SavedTransition } from "../bindings/SavedTransition";
+export type { SaveTarget } from "../bindings/SaveTarget";
 export type { SetPlan } from "../bindings/SetPlan";
 export type { SetPlanId } from "../bindings/SetPlanId";
 export type { TransitionId } from "../bindings/TransitionId";

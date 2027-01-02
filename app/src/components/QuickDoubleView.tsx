@@ -5,35 +5,22 @@ import {
   ChevronUp,
   Pause,
   Play,
-  RotateCcw,
-  SlidersHorizontal,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { PHONE_LAYOUT, useMediaQuery } from "../hooks/useMediaQuery";
 import { isAndroid } from "../lib/platform";
 import { bars, formatClock, trackTitle } from "../lib/format";
 import {
-  TRANSITION_PRESET_DESCRIPTIONS,
   TRANSITION_PRESET_LABELS,
-  TRANSITION_PRESET_ORDER,
   formatStretchPct,
-  isTransitionCustomized,
+  isDropPoint,
 } from "../lib/quickDouble";
 import { useLibrary } from "../store/library";
 import {
   jumpDoublePreRoll,
-  nudgeDeckB,
-  resetDeckBBars,
-  resetDeckBNudge,
-  setDoublePostDropBars,
   setDoubleSheetOpen,
-  setDoubleStretchMode,
-  setTransitionPreset,
-  shiftDeckBBars,
   swapDoubleDecks,
   toggleDoublePlay,
-  toggleTune,
-  toggleVocalDucking,
   useQuickDouble,
 } from "../store/quickDouble";
 import { useUi } from "../store/ui";
@@ -43,6 +30,7 @@ import { CandidateList } from "./quickDouble/CandidateList";
 import { DeckAPicker } from "./quickDouble/DeckAPicker";
 import { DeckCard } from "./quickDouble/DeckCard";
 import { TransitionFineTune } from "./quickDouble/TransitionFineTune";
+import { TransitionTool } from "./quickDouble/TransitionTool";
 import { useQuickDoubleHotkeys } from "./quickDouble/useQuickDoubleHotkeys";
 import { SaveDoubleButtons } from "./quickDouble/SaveDoubleButtons";
 import { StrobeLoader } from "./StrobeLoader";
@@ -51,10 +39,13 @@ function QuickDoubleClock({
   dropTimelineSec,
   barDurationSec,
   duration,
+  onDrop,
 }: {
   dropTimelineSec: number;
   barDurationSec: number;
   duration: number;
+  /** Whether both decks are lined up on a drop. */
+  onDrop: boolean;
 }) {
   const position = useQuickDouble((s) => s.position);
   const relativeBarLabel = useMemo(() => {
@@ -63,8 +54,10 @@ function QuickDoubleClock({
     if (rel < -0.05) {
       return `${Math.floor(rel)} bars`;
     }
-    return `Bar ${Math.floor(rel) + 1}`;
-  }, [dropTimelineSec, barDurationSec, position]);
+    return onDrop
+      ? `Bar ${Math.floor(rel) + 1}`
+      : `+${Math.max(0, Math.floor(rel))} bars`;
+  }, [dropTimelineSec, barDurationSec, position, onDrop]);
 
   return (
     <span className="qd-clock num">
@@ -93,9 +86,6 @@ export function QuickDoubleView() {
   const bassOwner = useQuickDouble((s) => s.bassOwner);
   const solo = useQuickDouble((s) => s.solo);
   const stretchMode = useQuickDouble((s) => s.stretchMode);
-  const postDropBars = useQuickDouble((s) => s.postDropBars);
-  const barOffsetB = useQuickDouble((s) => s.barOffsetB);
-  const nudgeMs = useQuickDouble((s) => s.nudgeMs);
   const error = useQuickDouble((s) => s.error);
   const filters = useQuickDouble((s) => s.filters);
   const sheetOpen = useQuickDouble((s) => s.sheetOpen);
@@ -103,11 +93,6 @@ export function QuickDoubleView() {
   const phone = useMediaQuery(PHONE_LAYOUT);
 
   const tuneOpen = useQuickDouble((s) => s.tuneOpen);
-  const customized = useMemo(
-    () => isTransitionCustomized(transition),
-    [transition],
-  );
-
   useQuickDoubleHotkeys(active);
 
   const trackA = trackAId !== null ? tracks.get(trackAId) : undefined;
@@ -120,6 +105,9 @@ export function QuickDoubleView() {
       : null;
 
   const comp = plan?.compatibility;
+  const onDrop =
+    plan !== null && isDropPoint(plan.deck_a) && isDropPoint(plan.deck_b);
+  const point = onDrop ? "drop" : "lined-up point";
 
   const pairSummary = (
     <>
@@ -204,6 +192,9 @@ export function QuickDoubleView() {
 
   const controls = plan && (
     <>
+      <TransitionTool plan={plan} />
+      {tuneOpen && <TransitionFineTune transition={transition} plan={plan} />}
+
       <div className={`qd-decks${loading ? " is-loading" : ""}`}>
         <DeckCard
           side="a"
@@ -248,7 +239,7 @@ export function QuickDoubleView() {
           <button
             type="button"
             className="chip"
-            title="Jump 16 bars before the drop (Shift+R)"
+            title={`Jump 16 bars before the ${point} (Shift+R)`}
             onClick={() => jumpDoublePreRoll(16)}
           >
             -16b
@@ -256,7 +247,7 @@ export function QuickDoubleView() {
           <button
             type="button"
             className="chip"
-            title="Jump 8 bars before the drop (R)"
+            title={`Jump 8 bars before the ${point} (R)`}
             onClick={() => jumpDoublePreRoll(8)}
           >
             -8b
@@ -264,172 +255,19 @@ export function QuickDoubleView() {
           <button
             type="button"
             className="chip"
-            title="Jump straight to the aligned drop downbeat (0)"
+            title={`Jump straight to the ${point} (0)`}
             onClick={() => jumpDoublePreRoll(0)}
           >
-            Drop
+            {onDrop ? "Drop" : "Mix point"}
           </button>
           <QuickDoubleClock
             dropTimelineSec={plan.drop_timeline_sec}
             barDurationSec={plan.bar_duration_sec}
             duration={duration}
+            onDrop={onDrop}
           />
         </div>
-
-        <div
-          className="qd-transport-group qd-preset-group"
-          role="group"
-          aria-label="Transition preset"
-        >
-          {TRANSITION_PRESET_ORDER.map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              className="chip"
-              aria-pressed={transition.preset === preset}
-              title={`${TRANSITION_PRESET_DESCRIPTIONS[preset]} (E cycles)`}
-              onClick={() => setTransitionPreset(preset)}
-            >
-              {TRANSITION_PRESET_LABELS[preset]}
-            </button>
-          ))}
-          <button
-            type="button"
-            className="chip qd-vocal-duck-btn"
-            aria-pressed={transition.vocal_ducking}
-            title="Automatically duck the non-bass-owner's Mids by -3.5 dB when both decks have active vocals"
-            onClick={() => toggleVocalDucking()}
-          >
-            Vocal Duck
-          </button>
-          <button
-            type="button"
-            className="chip qd-tune-btn"
-            aria-expanded={tuneOpen}
-            aria-controls="qd-fine-tune"
-            title="Toggle Fine-Tune transition parameters (T)"
-            onClick={toggleTune}
-          >
-            <SlidersHorizontal size={12} aria-hidden="true" />
-            Tune
-            {customized && (
-              <span
-                className="qd-tune-dot"
-                aria-label="Customized from preset defaults"
-              />
-            )}
-          </button>
-        </div>
-
-        <div className="qd-transport-group">
-          <button
-            type="button"
-            className="chip"
-            aria-pressed={stretchMode === "master_tempo"}
-            title="Toggle pitch-preserving Master Tempo vs. turntable Repitch (M)"
-            onClick={() =>
-              setDoubleStretchMode(
-                stretchMode === "master_tempo" ? "repitch" : "master_tempo",
-              )
-            }
-          >
-            {stretchMode === "master_tempo" ? "Master Tempo" : "Repitch"}
-          </button>
-          <button
-            type="button"
-            className="chip"
-            aria-pressed={postDropBars === 48}
-            title="Switch post-drop audition window between 32 and 48 bars"
-            onClick={() => setDoublePostDropBars(postDropBars === 32 ? 48 : 32)}
-          >
-            {postDropBars}b window
-          </button>
-        </div>
-
-        <div
-          className="qd-transport-group num"
-          role="group"
-          aria-label="Phrase and kick alignment"
-        >
-          <span className="qd-nudge-cluster">
-            <button
-              type="button"
-              className="chip"
-              title="Shift Deck B earlier by 4 bars (Shift+[)"
-              onClick={() => shiftDeckBBars(-4)}
-            >
-              -4b
-            </button>
-            <button
-              type="button"
-              className="chip"
-              title="Shift Deck B earlier by 1 bar ([)"
-              onClick={() => shiftDeckBBars(-1)}
-            >
-              -1b
-            </button>
-            <button
-              type="button"
-              className="chip qd-readout"
-              title="Reset Deck B bar phrase offset to 0"
-              onClick={() => resetDeckBBars()}
-            >
-              {barOffsetB > 0 ? `+${barOffsetB}` : barOffsetB}b
-            </button>
-            <button
-              type="button"
-              className="chip"
-              title="Shift Deck B later by 1 bar (])"
-              onClick={() => shiftDeckBBars(1)}
-            >
-              +1b
-            </button>
-            <button
-              type="button"
-              className="chip"
-              title="Shift Deck B later by 4 bars (Shift+])"
-              onClick={() => shiftDeckBBars(4)}
-            >
-              +4b
-            </button>
-          </span>
-
-          <span className="qd-nudge-cluster">
-            <button
-              type="button"
-              className="chip"
-              title="Nudge Deck B 5 ms earlier (, · Shift+, for 1 ms)"
-              onClick={() => nudgeDeckB(-5)}
-            >
-              -5ms
-            </button>
-            <button
-              type="button"
-              className="chip qd-readout"
-              title={`Auto kick-transient offset: ${plan.auto_micro_offset_ms >= 0 ? "+" : ""}${plan.auto_micro_offset_ms.toFixed(1)} ms. Click to reset.`}
-              onClick={() => resetDeckBNudge()}
-            >
-              {nudgeMs >= 0 ? "+" : ""}
-              {nudgeMs.toFixed(1)}ms
-              {Math.abs(nudgeMs - plan.auto_micro_offset_ms) > 0.15 && (
-                <RotateCcw size={10} aria-hidden="true" />
-              )}
-            </button>
-            <button
-              type="button"
-              className="chip"
-              title="Nudge Deck B 5 ms later (. · Shift+. for 1 ms)"
-              onClick={() => nudgeDeckB(5)}
-            >
-              +5ms
-            </button>
-          </span>
-        </div>
       </div>
-
-      {tuneOpen && (
-        <TransitionFineTune transition={transition} customized={customized} />
-      )}
     </>
   );
 
@@ -463,7 +301,8 @@ export function QuickDoubleView() {
         <div className="qd-empty" role="status">
           <StrobeLoader size={28} className="qd-loading-strobe" />
           <p className="dim">
-            Aligning drops, time-stretching Deck B, and locking kick transients…
+            Lining up the decks, time-stretching Deck B, and locking kick
+            transients…
           </p>
         </div>
       )}

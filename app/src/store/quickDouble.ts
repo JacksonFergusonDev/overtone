@@ -1,14 +1,19 @@
 import { create } from "zustand";
 import { backend, errorMessage, isCommandError } from "../lib/backend";
 import { PlaybackClock, TransportPoller } from "../lib/playbackClock";
+import type { Snap } from "../lib/pointGrid";
 import {
   TRANSITION_PRESET_ORDER,
+  bassDeck,
   defaultTransitionConfig,
   rankDeckBCandidates,
+  transitionWindowBars,
+  withPreset,
   type CandidateFilters,
   type CandidateMatch,
 } from "../lib/quickDouble";
 import type {
+  BlockId,
   DeckSide,
   DoubleLiveControls,
   DoublePlan,
@@ -18,9 +23,12 @@ import type {
   DoubleStretchMode,
   DoubleTransitionConfig,
   DoubleTransitionPreset,
+  SetPlanId,
   TrackId,
+  TransitionId,
 } from "../lib/types";
 import { clampTime } from "../lib/waveform";
+import { confirmAction } from "./confirm";
 import { loadWaveform, useLibrary } from "./library";
 import { ensureMusicMap, refreshChangedMusicMaps } from "./musicMaps";
 import {
@@ -31,6 +39,33 @@ import {
 } from "./player";
 import { notify, notifyError } from "./toasts";
 import { useUi } from "./ui";
+
+/** The parts of the setup that saving keeps. */
+export interface Setup {
+  anchorAId: string | null;
+  anchorBId: string | null;
+  transition: DoubleTransitionConfig;
+  bassOwner: DeckSide;
+  stretchMode: DoubleStretchMode;
+  barOffsetB: number;
+  nudgeMs: number;
+  postDropBars: 32 | 48;
+}
+
+/** Where the editor was opened from, to go back to. */
+export type Origin =
+  | { kind: "block"; id: BlockId; index: number }
+  | { kind: "plan"; id: SetPlanId };
+
+export interface Work {
+  a: TrackId;
+  b: TrackId;
+  /** The saved transition that saving updates. */
+  editing: TransitionId | null;
+  origin: Origin | null;
+  /** The setup as it was opened or last saved. */
+  baseline: Setup;
+}
 
 export interface QuickDoubleStore {
   trackAId: TrackId | null;
@@ -58,6 +93,10 @@ export interface QuickDoubleStore {
   sheetOpen: boolean;
   /** Whether Tune, with the transition's details, is showing. */
   tuneOpen: boolean;
+  /** What a point chosen in a track's overview moves to. */
+  snap: Snap;
+  /** What is being worked on, for the pair it was made for. */
+  work: Work | null;
 }
 
 const NO_FILTERS: CandidateFilters = {
@@ -89,6 +128,8 @@ const initialState: QuickDoubleStore = {
   filters: NO_FILTERS,
   sheetOpen: false,
   tuneOpen: false,
+  snap: "bar",
+  work: null,
 };
 
 export const useQuickDouble = create<QuickDoubleStore>(() => initialState);
@@ -199,6 +240,92 @@ export function toggleTune(): void {
   useQuickDouble.setState((s) => ({ tuneOpen: !s.tuneOpen }));
 }
 
+export function currentSetup(s: QuickDoubleStore): Setup {
+  return {
+    anchorAId: s.anchorAId,
+    anchorBId: s.anchorBId,
+    transition: s.transition,
+    bassOwner: s.bassOwner,
+    stretchMode: s.stretchMode,
+    barOffsetB: s.barOffsetB,
+    nudgeMs: s.nudgeMs,
+    postDropBars: s.postDropBars,
+  };
+}
+
+/** `setup` with the tracks trading places, as Swap does it. */
+function swapped(setup: Setup): Setup {
+  return {
+    ...setup,
+    anchorAId: setup.anchorBId,
+    anchorBId: setup.anchorAId,
+    bassOwner: setup.bassOwner === "a" ? "b" : "a",
+    barOffsetB: -setup.barOffsetB || 0,
+    nudgeMs: -setup.nudgeMs || 0,
+  };
+}
+
+/** Whether `work` was made for the loaded pair, either way round. */
+function workFor(s: QuickDoubleStore): "same" | "swapped" | null {
+  const { work } = s;
+  if (work?.a === s.trackAId && work?.b === s.trackBId) return "same";
+  if (work?.a === s.trackBId && work?.b === s.trackAId) return "swapped";
+  return null;
+}
+
+const sameFields = <T extends object>(a: T, b: T) =>
+  (Object.keys(a) as (keyof T)[]).every((key) => a[key] === b[key]);
+
+/**
+ * Whether a transition opened from a block, or saved before, has changes that
+ * loading another one would lose. A pair you are only trying out never does.
+ */
+export function hasUnsavedChanges(s: QuickDoubleStore): boolean {
+  const { work } = s;
+  const way = workFor(s);
+  if (!work || !way) return false;
+  if (work.editing === null && work.origin === null) return false;
+  const current = currentSetup(s);
+  const { transition, ...rest } = way === "same" ? current : swapped(current);
+  const { transition: saved, ...before } = work.baseline;
+  return !sameFields(rest, before) || !sameFields(transition, saved);
+}
+
+/** Asks before unsaved changes are thrown away. */
+export function confirmDiscard(): Promise<boolean> {
+  if (!hasUnsavedChanges(useQuickDouble.getState())) {
+    return Promise.resolve(true);
+  }
+  return confirmAction({
+    title: "Discard your changes to this transition?",
+    body: "You haven't saved them. Choose Cancel to go back and save.",
+    confirmLabel: "Discard changes",
+    danger: true,
+  });
+}
+
+/** Notes what is loaded now as opened or saved. */
+export function keepWork(
+  editing: TransitionId | null,
+  origin: Origin | null,
+): void {
+  const s = useQuickDouble.getState();
+  if (s.trackAId === null || s.trackBId === null) return;
+  useQuickDouble.setState({
+    work: {
+      a: s.trackAId,
+      b: s.trackBId,
+      editing,
+      origin,
+      baseline: currentSetup(s),
+    },
+  });
+}
+
+export function setSnap(snap: Snap): void {
+  useQuickDouble.setState({ snap });
+}
+
 export function setCandidateFilters(patch: Partial<CandidateFilters>): void {
   useQuickDouble.setState((s) => ({
     filters: { ...s.filters, ...patch },
@@ -255,6 +382,10 @@ interface PrepareOverrides {
   barOffsetB?: number;
   nudgeMs?: number | null;
   autoplay?: boolean;
+  /** Set once you agreed to lose unsaved changes. */
+  discard?: boolean;
+  /** The loaded tracks trading places, which loses nothing. */
+  swap?: boolean;
 }
 
 /** How often to prepare again after a library track change interrupted it. */
@@ -282,13 +413,17 @@ async function prepareDouble(
  * Shows the pair in `plan` again after another one failed to load, in the
  * state the engine has it in.
  */
-async function restoreDouble(plan: DoublePlan): Promise<void> {
+async function restoreDouble(
+  plan: DoublePlan,
+  postDropBars: 32 | 48,
+): Promise<void> {
   useQuickDouble.setState({
     trackAId: plan.deck_a.track_id,
     trackBId: plan.deck_b.track_id,
     anchorAId: plan.deck_a.selected_anchor_id,
     anchorBId: plan.deck_b.selected_anchor_id,
-    postDropBars: plan.post_drop_bars === 48 ? 48 : 32,
+    // A long window decodes more than you chose to listen to.
+    postDropBars,
     stretchMode: plan.stretch_mode,
     transition: plan.transition,
     bassOwner: plan.bass_owner,
@@ -328,6 +463,20 @@ export async function loadDoublePair(
   const prev = useQuickDouble.getState();
   const sameA = prev.trackAId === trackAId;
   const sameB = prev.trackBId === trackBId;
+  if (
+    !(sameA && sameB) &&
+    !overrides.swap &&
+    !overrides.discard &&
+    hasUnsavedChanges(prev)
+  ) {
+    if (await confirmDiscard()) {
+      await loadDoublePair(trackAId, trackBId, {
+        ...overrides,
+        discard: true,
+      });
+    }
+    return;
+  }
   const anchorAId =
     overrides.anchorAId !== undefined
       ? overrides.anchorAId
@@ -342,7 +491,12 @@ export async function loadDoublePair(
         : null;
   const postDropBars = overrides.postDropBars ?? prev.postDropBars;
   const stretchMode = overrides.stretchMode ?? prev.stretchMode;
-  const transition = overrides.transition ?? prev.transition;
+  // A moved window and a bass swap belong to the pair they were set for.
+  const transition =
+    overrides.transition ??
+    ((sameA && sameB) || overrides.swap
+      ? prev.transition
+      : { ...prev.transition, offset_bars: 0, bass_swap_bar: null });
   const bassOwner = overrides.bassOwner ?? prev.bassOwner;
   const barOffsetB =
     overrides.barOffsetB !== undefined
@@ -461,6 +615,11 @@ export async function loadDoublePair(
         bar_offset_b: latest.barOffsetB,
       });
     }
+    // Another pair starts afresh. A swap keeps the work, to swap back to.
+    const loaded = useQuickDouble.getState();
+    if ((!(sameA && sameB) && !overrides.swap) || workFor(loaded) === null) {
+      keepWork(null, null);
+    }
     if (pausedDuringLoad && useQuickDouble.getState().playing) {
       toggleDoublePlay();
     }
@@ -469,7 +628,7 @@ export async function loadDoublePair(
     const msg = errorMessage(err);
     const { plan } = useQuickDouble.getState();
     if (plan) {
-      await restoreDouble(plan);
+      await restoreDouble(plan, prev.postDropBars);
       if (seq !== prepareSeq) return;
       useQuickDouble.setState({ error: msg });
     } else {
@@ -479,12 +638,20 @@ export async function loadDoublePair(
   }
 }
 
-/** Loads two tracks from the start, keeping no anchor, bar shift or nudge. */
+/**
+ * Loads two tracks from the start, keeping no anchor, bar shift or nudge. A
+ * pair that is already loaded stays as it is.
+ */
 export function loadNewPair(
   trackAId: TrackId,
   trackBId: TrackId,
   autoplay: boolean,
 ): void {
+  const s = useQuickDouble.getState();
+  if (s.plan && s.trackAId === trackAId && s.trackBId === trackBId) {
+    if (autoplay && !s.playing && !s.loading) toggleDoublePlay();
+    return;
+  }
   void loadDoublePair(trackAId, trackBId, {
     anchorAId: null,
     anchorBId: null,
@@ -494,7 +661,7 @@ export function loadNewPair(
   });
 }
 
-function pushLiveControls(next: DoubleLiveControls): void {
+function pushLiveControls(next: DoubleLiveControls, dragging = false): void {
   const seq = ++transportSeq;
   controlSeq += 1;
   useQuickDouble.setState((s) => ({
@@ -515,6 +682,7 @@ function pushLiveControls(next: DoubleLiveControls): void {
   }));
   const current = useQuickDouble.getState();
   if (!current.plan || current.loading) return;
+  if (!dragging) void fitAudition();
   void backend
     .doubleSetControls(next)
     .then((state) => {
@@ -525,6 +693,53 @@ function pushLiveControls(next: DoubleLiveControls): void {
         useQuickDouble.setState({ error: errorMessage(err) });
       }
     });
+}
+
+/** The one load that is bringing in more audio, if any. */
+let fitting: Promise<void> | null = null;
+
+/** Whether the decoded audio reaches as far as the window does. */
+function windowFits({ plan, transition }: QuickDoubleStore): boolean {
+  if (!plan) return true;
+  const [start, end] = transitionWindowBars(transition);
+  return start >= -plan.pre_roll_bars && end <= plan.post_drop_bars;
+}
+
+/**
+ * Prepares the pair again when the window reaches past the decoded audio, and
+ * carries on from the same place.
+ */
+export function fitAudition(): Promise<void> {
+  const s = useQuickDouble.getState();
+  if (!fitting && !s.loading && !windowFits(s)) {
+    fitting = growAudition().finally(() => {
+      fitting = null;
+    });
+  }
+  return fitting ?? Promise.resolve();
+}
+
+async function growAudition(): Promise<void> {
+  const first = useQuickDouble.getState();
+  const { plan, trackAId, trackBId, playing } = first;
+  if (!plan || trackAId === null || trackBId === null) return;
+  // Taken once: changes made while loading find the decks stopped.
+  const fromPoint = doublePlaybackClock().position - plan.drop_timeline_sec;
+  const since = performance.now();
+  let s = first;
+  do {
+    const asked = s.transition;
+    await loadDoublePair(trackAId, trackBId, { autoplay: false });
+    s = useQuickDouble.getState();
+    if (!s.plan || s.loading || s.error !== null) return;
+    if (s.trackAId !== trackAId || s.trackBId !== trackBId) return;
+    // Stops if the same window still doesn't fit.
+    if (s.transition === asked) break;
+  } while (!windowFits(s));
+  if (engineLost) return;
+  const passed = playing ? (performance.now() - since) / 1000 : 0;
+  seekDouble(s.plan.drop_timeline_sec + fromPoint + passed);
+  if (playing && !pausedDuringLoad && !s.playing) toggleDoublePlay();
 }
 
 function currentControls(): DoubleLiveControls {
@@ -539,10 +754,17 @@ function currentControls(): DoubleLiveControls {
 }
 
 export function flipBassOwner(): void {
+  const { transition, bass_owner } = currentControls();
+  setBassOwner(bassDeck(transition, bass_owner) === "a" ? "b" : "a");
+}
+
+/** Gives a deck the bass, dropping a swap set by hand. */
+export function setBassOwner(side: DeckSide): void {
   const cur = currentControls();
   pushLiveControls({
     ...cur,
-    bass_owner: cur.bass_owner === "a" ? "b" : "a",
+    bass_owner: side,
+    transition: { ...cur.transition, bass_swap_bar: null },
   });
 }
 
@@ -558,10 +780,7 @@ export function setTransitionPreset(preset: DoubleTransitionPreset): void {
   const cur = currentControls();
   pushLiveControls({
     ...cur,
-    transition: {
-      ...defaultTransitionConfig(preset),
-      vocal_ducking: cur.transition.vocal_ducking,
-    },
+    transition: withPreset(cur.transition, preset),
   });
 }
 
@@ -573,15 +792,19 @@ export function cycleTransitionPreset(): void {
   setTransitionPreset(next);
 }
 
-export function patchTransition(patch: Partial<DoubleTransitionConfig>): void {
+/**
+ * Changes the transition while it plays. During a drag (`dragging`), a window
+ * outside what is decoded waits for the release.
+ */
+export function patchTransition(
+  patch: Partial<DoubleTransitionConfig>,
+  dragging = false,
+): void {
   const cur = currentControls();
-  pushLiveControls({
-    ...cur,
-    transition: {
-      ...cur.transition,
-      ...patch,
-    },
-  });
+  pushLiveControls(
+    { ...cur, transition: { ...cur.transition, ...patch } },
+    dragging,
+  );
 }
 
 export function toggleVocalDucking(): void {
@@ -778,16 +1001,23 @@ export function setDoublePostDropBars(bars: 32 | 48): void {
   }
 }
 
+/**
+ * The tracks trade places. The window and the bass swap describe the handover
+ * from the outgoing track to the incoming one, so they stay as they are, and
+ * the alignment turns round. Swapping again restores everything.
+ */
 export function swapDoubleDecks(): void {
   const s = useQuickDouble.getState();
   if (s.trackAId === null || s.trackBId === null) return;
+  const next = swapped(currentSetup(s));
   void loadDoublePair(s.trackBId, s.trackAId, {
-    anchorAId: s.anchorBId,
-    anchorBId: s.anchorAId,
-    bassOwner: s.bassOwner === "a" ? "b" : "a",
-    barOffsetB: -s.barOffsetB,
-    nudgeMs: null,
+    anchorAId: next.anchorAId,
+    anchorBId: next.anchorBId,
+    bassOwner: next.bassOwner,
+    barOffsetB: next.barOffsetB,
+    nudgeMs: next.nudgeMs,
     autoplay: s.playing,
+    swap: true,
   });
 }
 

@@ -39,6 +39,7 @@ import type {
   CommandError,
   CommentChange,
   DjApp,
+  DoubleAnchor,
   DoublePlaybackState,
   ErrorCode,
   LibraryRoot,
@@ -1966,8 +1967,24 @@ export function createMockBackend(): Backend {
       const stretchPct = (bpmA / foldedB - 1) * 100;
       const barA = (4 * 60) / bpmA;
       const barB = (4 * 60) / foldedB;
-      const preBars = req.pre_roll_bars || 16;
-      const postBars = req.post_drop_bars || 32;
+      // As the app does, decode far enough to hold a long window.
+      const transition = req.transition;
+      const preBars = Math.max(
+        req.pre_roll_bars || 16,
+        transition &&
+          transition.duration_bars - transition.offset_bars >
+            (req.pre_roll_bars || 16)
+          ? 68
+          : 0,
+      );
+      const postBars = Math.max(
+        req.post_drop_bars || 32,
+        req.transition &&
+          req.transition.duration_bars + req.transition.offset_bars >
+            (req.post_drop_bars || 32)
+          ? 72
+          : 0,
+      );
       const dropTimelineSec = preBars * barA;
       const timelineDurationSec = (preBars + postBars) * barA;
       const anchorsA = [
@@ -2014,10 +2031,30 @@ export function createMockBackend(): Backend {
           color: "#f472b6",
         },
       ];
-      const selA =
-        anchorsA.find((a) => a.id === req.anchor_a_id) ?? anchorsA[0];
-      const selB =
-        anchorsB.find((a) => a.id === req.anchor_b_id) ?? anchorsB[0];
+      // A free point (`at:<ms>`) joins the list, as the app does.
+      const select = (
+        anchors: DoubleAnchor[],
+        id: string | null,
+        barSec: number,
+      ) => {
+        const ms = /^at:(\d+)$/.exec(id ?? "")?.[1];
+        if (ms !== undefined) {
+          const sec = Number(ms) / 1000;
+          anchors.push({
+            id: id as string,
+            label: `Bar ${Math.round(sec / barSec) + 1}`,
+            kind: "free",
+            position_sec: sec,
+            snapped_sec: sec,
+            color: null,
+          });
+        }
+        return anchors.find((a) => a.id === id) ?? anchors[0];
+      };
+      const selA = select(anchorsA, req.anchor_a_id, barA);
+      const selB = select(anchorsB, req.anchor_b_id, barB);
+      const downbeats = (barSec: number) =>
+        Array.from({ length: 128 }, (_, bar) => bar * barSec);
       const autoMicro = -3.5;
       const nudge = req.nudge_ms ?? autoMicro;
       const startSec = Math.max(
@@ -2049,6 +2086,7 @@ export function createMockBackend(): Backend {
             duration_sec: (trackA.properties.duration_ms ?? 210_000) / 1000,
             anchors: anchorsA,
             selected_anchor_id: selA.id,
+            downbeats: downbeats(barA),
             anchor_sec: selA.snapped_sec,
             window_start_sec: selA.snapped_sec - preBars * barA,
             window_end_sec: selA.snapped_sec + postBars * barA,
@@ -2080,6 +2118,7 @@ export function createMockBackend(): Backend {
             duration_sec: (trackB.properties.duration_ms ?? 210_000) / 1000,
             anchors: anchorsB,
             selected_anchor_id: selB.id,
+            downbeats: downbeats(barB),
             anchor_sec: selB.snapped_sec,
             window_start_sec: selB.snapped_sec - preBars * barB,
             window_end_sec: selB.snapped_sec + postBars * barB,

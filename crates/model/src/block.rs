@@ -47,6 +47,20 @@ pub struct TransitionSettings {
     pub post_drop_bars: u32,
 }
 
+/// Which saved transition a save writes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum SaveTarget {
+    /// The one saved for the same two places, or else the pair's notes.
+    #[default]
+    SamePlaces,
+    /// The one being edited, wherever its places have moved to.
+    Transition(TransitionId),
+    /// A second one beside any saved before.
+    New,
+}
+
 /// A transition from one track into another: a setup worked out in Quick
 /// Double, the DJ's notes, or both.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

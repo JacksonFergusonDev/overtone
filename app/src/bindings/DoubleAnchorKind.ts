@@ -3,4 +3,4 @@
 /**
  * Where a deck's drop or jump anchor came from.
  */
-export type DoubleAnchorKind = "drop" | "section" | "serato_cue" | "downbeat";
+export type DoubleAnchorKind = "drop" | "section" | "serato_cue" | "downbeat" | "free";

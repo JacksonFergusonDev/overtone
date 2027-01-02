@@ -135,7 +135,13 @@ export function SetPlanDetail({ plan }: { plan: SetPlan }) {
                   {formatHours(seconds * 1000)}
                 </span>
               </OrderedRow>
-              {from && into && <Join a={from} b={into} />}
+              {from && into && (
+                <Join
+                  a={from}
+                  b={into}
+                  origin={{ kind: "plan", id: plan.id }}
+                />
+              )}
             </li>
           );
         })}

@@ -1,0 +1,2 @@
+- **Quick Double** now loads enough audio before the drop to hear a whole 32-bar blend, instead of starting halfway through it.
+- A transition in **Quick Double** can be up to 64 bars long (32 on Android).

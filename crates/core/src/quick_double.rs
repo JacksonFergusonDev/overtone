@@ -11,7 +11,8 @@ use std::sync::Arc;
 use overtone_audio::double::{
     CANONICAL_SAMPLE_RATE, DecodedWindow, DoubleDeckAudio, DoubleSession, TARGET_DROP_LUFS,
     VOCAL_ACTIVE_THRESHOLD, db_to_linear, decode_deck_window, evaluate_transition,
-    measure_window_lufs, micro_align_offset_ms, stretch_window, trim_db_for_lufs,
+    measure_window_lufs, micro_align_offset_ms, stretch_window, transition_window_bars,
+    trim_db_for_lufs,
 };
 use overtone_model::{
     BeatStructure, DeckSide, DoubleAnchor, DoubleAnchorKind, DoubleCompatibility,
@@ -26,6 +27,11 @@ use crate::CoreError;
 pub const DEFAULT_PRE_ROLL_BARS: u32 = 16;
 /// Default audition length after the drop (`32` bars).
 pub const DEFAULT_POST_DROP_BARS: u32 = 32;
+/// Bars heard before a window that reaches further back than the pre-roll.
+const AUDITION_LEAD_BARS: u32 = 4;
+/// Bars after a window that reaches past the post-drop length, for echo and
+/// reverb tails.
+const AUDITION_TAIL_BARS: u32 = 8;
 /// Extra bars decoded on each side of Deck B so live `±1` / `±4` / `±8` bar
 /// phrase shifts play real audio from memory without re-decoding.
 pub const DECK_B_MARGIN_BARS: u32 = 8;
@@ -270,20 +276,68 @@ fn serato_cue_anchors(path: &Path, structure: &BeatStructure, bar_sec: f32) -> V
     anchors
 }
 
-/// Picks the requested anchor by `id`, falling back to the first `Drop` or first anchor.
-pub fn select_anchor<'a>(
-    anchors: &'a [DoubleAnchor],
+/// Picks the requested anchor by `id`, which can be a free point, falling back
+/// to the first `Drop` or first anchor.
+pub fn select_anchor(
+    anchors: &[DoubleAnchor],
     requested_id: Option<&str>,
-) -> Option<&'a DoubleAnchor> {
-    if let Some(id) = requested_id
-        && let Some(found) = anchors.iter().find(|a| a.id == id)
-    {
-        return Some(found);
+    downbeats: &[f32],
+    duration_sec: f32,
+    bpm: f32,
+) -> Option<DoubleAnchor> {
+    if let Some(id) = requested_id {
+        if let Some(found) = anchors.iter().find(|a| a.id == id) {
+            return Some(found.clone());
+        }
+        if let Some(point) = free_point(id, downbeats, duration_sec, bpm) {
+            return Some(point);
+        }
     }
     anchors
         .iter()
         .find(|a| a.kind == DoubleAnchorKind::Drop)
         .or_else(|| anchors.first())
+        .cloned()
+}
+
+/// The anchor an `at:<ms>` id names, kept inside the track and left off the
+/// grid exactly as chosen.
+fn free_point(id: &str, downbeats: &[f32], duration_sec: f32, bpm: f32) -> Option<DoubleAnchor> {
+    let ms: u64 = id.strip_prefix("at:")?.parse().ok()?;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let ms = ms.min((f64::from(duration_sec.max(0.0)) * 1000.0) as u64);
+    #[allow(clippy::cast_precision_loss)]
+    let sec = ms as f32 / 1000.0;
+    Some(DoubleAnchor {
+        id: format!("at:{ms}"),
+        label: point_label(sec, downbeats, 4.0 * 60.0 / bpm.max(40.0)),
+        kind: DoubleAnchorKind::Free,
+        position_sec: sec,
+        snapped_sec: sec,
+        color: None,
+    })
+}
+
+/// "Bar 33", "Bar 33.3" on the third beat, or a time where there is no grid.
+fn point_label(sec: f32, downbeats: &[f32], bar_sec: f32) -> String {
+    let after = downbeats.partition_point(|&downbeat| downbeat <= sec + bar_sec / 8.0);
+    let Some(index) = after.checked_sub(1) else {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let whole = sec.max(0.0) as u32;
+        return format!("{}:{:02}", whole / 60, whole % 60);
+    };
+    let length = downbeats
+        .get(index + 1)
+        .map_or(bar_sec, |next| next - downbeats[index]);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let beats = ((sec - downbeats[index]) * 4.0 / length.max(0.1))
+        .round()
+        .max(0.0) as usize;
+    let bar = index + 1 + beats / 4;
+    match beats % 4 {
+        0 => format!("Bar {bar}"),
+        beat => format!("Bar {bar}.{}", beat + 1),
+    }
 }
 
 /// Estimates a deck's drop loudness (in LUFS), preferring `MusicMap.loudness` over the
@@ -326,6 +380,54 @@ pub fn resolve_drop_lufs(
     fallback_integrated_lufs
         .filter(|l| l.is_finite() && *l > -55.0)
         .unwrap_or(TARGET_DROP_LUFS)
+}
+
+/// The loudness a deck is leveled by. A free point can sit in a quiet
+/// breakdown, which would boost the whole deck, so it is leveled by the drop
+/// instead of by what follows the point. Without a loudness curve the drop's
+/// first bars are decoded and measured, as they are when the drop is the point.
+fn deck_lufs(
+    input: &DeckInput,
+    anchor: &DoubleAnchor,
+    bar_sec: f32,
+    following: &[f32],
+) -> Result<f32, CoreError> {
+    let drop = (anchor.kind == DoubleAnchorKind::Free)
+        .then(|| {
+            input
+                .anchors
+                .iter()
+                .find(|known| known.kind == DoubleAnchorKind::Drop)
+        })
+        .flatten();
+    let at = drop.unwrap_or(anchor).snapped_sec;
+    let mapped = input
+        .music_map
+        .as_ref()
+        .is_some_and(|map| !map.loudness.is_empty());
+    let measured;
+    let following = if anchor.kind != DoubleAnchorKind::Free {
+        following
+    } else if drop.is_some() && !mapped {
+        measured = decode_deck_window(
+            &input.path,
+            f64::from(at),
+            0.0,
+            8.0 * f64::from(bar_sec),
+            CANONICAL_SAMPLE_RATE,
+        )?;
+        &measured.samples[measured.anchor_frame * 2..]
+    } else {
+        &[]
+    };
+    Ok(resolve_drop_lufs(
+        input.music_map.as_ref(),
+        at,
+        bar_sec,
+        following,
+        CANONICAL_SAMPLE_RATE,
+        input.integrated_lufs,
+    ))
 }
 
 /// Samples a `MusicMap`'s `Instrument::Vocal` curve at `step_frames` steps aligned
@@ -539,7 +641,7 @@ pub fn evaluate_compatibility(
     }
 }
 
-struct TimelinePlan<'a> {
+struct TimelinePlan {
     pre_roll_bars: u32,
     post_drop_bars: u32,
     bpm_a: f32,
@@ -548,8 +650,8 @@ struct TimelinePlan<'a> {
     octave_factor: f32,
     stretch_pct: f32,
     tempo_ratio: f64,
-    anchor_a: &'a DoubleAnchor,
-    anchor_b: &'a DoubleAnchor,
+    anchor_a: DoubleAnchor,
+    anchor_b: DoubleAnchor,
     bar_a_sec: f32,
     bar_b_sec: f32,
     bar_frames: usize,
@@ -574,13 +676,40 @@ struct ScoredDouble {
     compatibility: DoubleCompatibility,
 }
 
-fn plan_double_timeline<'a>(
-    input_a: &'a DeckInput,
-    input_b: &'a DeckInput,
+/// Bars to decode before and after the lined-up point: what was asked for, or
+/// more when the transition window reaches further.
+fn audition_bars(pre_roll: u32, post_drop: u32, transition: DoubleTransitionConfig) -> (u32, u32) {
+    let transition = transition.sanitized();
+    let (start, end) = transition_window_bars(
+        transition.anchor,
+        transition.duration_bars,
+        transition.offset_bars,
+    );
+    let longer = |asked: u32, reach: f32, spare: u32| {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let needed = reach.max(0.0).ceil() as u32;
+        if needed > asked {
+            needed + spare
+        } else {
+            asked
+        }
+    };
+    (
+        longer(pre_roll.clamp(4, 32), -start, AUDITION_LEAD_BARS),
+        longer(post_drop.clamp(8, 64), end, AUDITION_TAIL_BARS),
+    )
+}
+
+fn plan_double_timeline(
+    input_a: &DeckInput,
+    input_b: &DeckInput,
     request: &DoublePrepareRequest,
-) -> Result<TimelinePlan<'a>, CoreError> {
-    let pre_roll_bars = request.pre_roll_bars.clamp(4, 32);
-    let post_drop_bars = request.post_drop_bars.clamp(8, 64);
+) -> Result<TimelinePlan, CoreError> {
+    let (pre_roll_bars, post_drop_bars) = audition_bars(
+        request.pre_roll_bars,
+        request.post_drop_bars,
+        request.transition,
+    );
 
     let bpm_a = effective_deck_bpm(&input_a.key_bpm, &input_a.structure);
     let bpm_b_raw = effective_deck_bpm(&input_b.key_bpm, &input_b.structure);
@@ -590,26 +719,38 @@ fn plan_double_timeline<'a>(
         overtone_audio::double::stretch::MAX_TEMPO_RATIO,
     );
 
-    let anchor_a =
-        select_anchor(&input_a.anchors, request.anchor_a_id.as_deref()).ok_or_else(|| {
-            CoreError::Audio(overtone_audio::AudioError::Io {
-                path: input_a.path.clone(),
-                source: std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "Deck A has no drop or beat anchors",
-                ),
-            })
-        })?;
-    let anchor_b =
-        select_anchor(&input_b.anchors, request.anchor_b_id.as_deref()).ok_or_else(|| {
-            CoreError::Audio(overtone_audio::AudioError::Io {
-                path: input_b.path.clone(),
-                source: std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "Deck B has no drop or beat anchors",
-                ),
-            })
-        })?;
+    let anchor_a = select_anchor(
+        &input_a.anchors,
+        request.anchor_a_id.as_deref(),
+        &input_a.structure.downbeats,
+        input_a.duration_sec,
+        bpm_a,
+    )
+    .ok_or_else(|| {
+        CoreError::Audio(overtone_audio::AudioError::Io {
+            path: input_a.path.clone(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Deck A has no drop or beat anchors",
+            ),
+        })
+    })?;
+    let anchor_b = select_anchor(
+        &input_b.anchors,
+        request.anchor_b_id.as_deref(),
+        &input_b.structure.downbeats,
+        input_b.duration_sec,
+        bpm_b_raw,
+    )
+    .ok_or_else(|| {
+        CoreError::Audio(overtone_audio::AudioError::Io {
+            path: input_b.path.clone(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Deck B has no drop or beat anchors",
+            ),
+        })
+    })?;
 
     let bar_a_sec = 4.0 * 60.0 / bpm_a;
     let bar_b_sec = 4.0 * 60.0 / folded_bpm_b;
@@ -636,7 +777,7 @@ fn plan_double_timeline<'a>(
 fn prepare_deck_audio(
     input_a: &DeckInput,
     input_b: &DeckInput,
-    timeline: &TimelinePlan<'_>,
+    timeline: &TimelinePlan,
     request: &DoublePrepareRequest,
     cached_a: Option<&CachedDeckWindow>,
 ) -> Result<PreparedDeckAudio, CoreError> {
@@ -730,22 +871,18 @@ fn prepare_deck_audio(
     let nudge_ms = sanitized_controls.nudge_ms;
     let bar_offset_b = sanitized_controls.bar_offset_b.clamp(-16, 16);
 
-    let drop_lufs_a = resolve_drop_lufs(
-        input_a.music_map.as_ref(),
-        anchor_a_sec,
+    let drop_lufs_a = deck_lufs(
+        input_a,
+        &timeline.anchor_a,
         timeline.bar_a_sec,
         drop_slice_a,
-        CANONICAL_SAMPLE_RATE,
-        input_a.integrated_lufs,
-    );
-    let drop_lufs_b = resolve_drop_lufs(
-        input_b.music_map.as_ref(),
-        anchor_b_sec,
+    )?;
+    let drop_lufs_b = deck_lufs(
+        input_b,
+        &timeline.anchor_b,
         timeline.bar_b_sec,
         drop_slice_b,
-        CANONICAL_SAMPLE_RATE,
-        input_b.integrated_lufs,
-    );
+    )?;
     let trim_db_a = trim_db_for_lufs(drop_lufs_a);
     let trim_db_b = trim_db_for_lufs(drop_lufs_b);
 
@@ -766,7 +903,7 @@ fn prepare_deck_audio(
 fn score_double_session(
     input_a: &DeckInput,
     input_b: &DeckInput,
-    timeline: &TimelinePlan<'_>,
+    timeline: &TimelinePlan,
     audio: &PreparedDeckAudio,
     transition: DoubleTransitionConfig,
 ) -> ScoredDouble {
@@ -853,6 +990,10 @@ fn build_deck_summary(
     trim_db: f32,
 ) -> DoubleDeckSummary {
     let anchor_sec = anchor.snapped_sec;
+    let mut anchors = input.anchors.clone();
+    if !anchors.iter().any(|known| known.id == anchor.id) {
+        anchors.push(anchor.clone());
+    }
     #[allow(clippy::cast_precision_loss)]
     let window_start_sec = anchor_sec - pre_roll_bars as f32 * bar_sec;
     #[allow(clippy::cast_precision_loss)]
@@ -861,7 +1002,7 @@ fn build_deck_summary(
         track_id: input.track_id,
         bpm,
         duration_sec: input.duration_sec,
-        anchors: input.anchors.clone(),
+        anchors,
         selected_anchor_id: anchor.id.clone(),
         anchor_sec,
         window_start_sec,
@@ -872,6 +1013,7 @@ fn build_deck_summary(
         has_music_map: input.music_map.is_some(),
         beats_estimated: input.beats_estimated,
         sections: input.structure.sections.clone(),
+        downbeats: input.structure.downbeats.clone(),
     }
 }
 
@@ -898,7 +1040,7 @@ pub fn build_double_session(
         deck_a: build_deck_summary(
             input_a,
             timeline.bpm_a,
-            timeline.anchor_a,
+            &timeline.anchor_a,
             timeline.bar_a_sec,
             timeline.pre_roll_bars,
             timeline.post_drop_bars,
@@ -908,7 +1050,7 @@ pub fn build_double_session(
         deck_b: build_deck_summary(
             input_b,
             timeline.bpm_b_raw,
-            timeline.anchor_b,
+            &timeline.anchor_b,
             timeline.bar_b_sec,
             timeline.pre_roll_bars,
             timeline.post_drop_bars,
@@ -936,7 +1078,7 @@ pub fn build_double_session(
         bar_frames: timeline.bar_frames,
         curve_step_frames: CURVE_STEP_FRAMES,
         deck_a: DoubleDeckAudio {
-            samples: Arc::new(win_a.samples.clone()),
+            samples: Arc::clone(&win_a.samples),
             anchor_frame: win_a.anchor_frame,
             trim_gain: db_to_linear(audio.trim_db_a),
             vocal_curve: Arc::new(scored.vocal_a),
@@ -964,7 +1106,7 @@ mod tests {
     use overtone_model::{
         DeckSide, DoubleStretchMode, InstrumentLane, KeyDisplay, TrackSection, activity_byte,
     };
-    use overtone_testkit::{Fixture, Signal, write_fixture};
+    use overtone_testkit::{Fixture, Signal, write_fixture, write_samples};
     use tempfile::TempDir;
 
     use super::*;
@@ -1175,10 +1317,87 @@ mod tests {
         assert_eq!(plan.deck_a.selected_anchor_id, "drop-1");
         assert_eq!(session.drop_frame, cache_a.window.anchor_frame);
 
+        // Free points at the very start and end of a track prepare too.
+        for (a, b) in [("at:0", "at:2000"), ("at:2000", "at:0")] {
+            let free = DoublePrepareRequest {
+                anchor_a_id: Some(a.to_owned()),
+                anchor_b_id: Some(b.to_owned()),
+                transition: DoubleTransitionConfig {
+                    duration_bars: 16.0,
+                    ..DoubleTransitionConfig::default()
+                },
+                ..req.clone()
+            };
+            let (plan, session, _) =
+                build_double_session(&in_a, &in_b, &free, None).expect("free points");
+            assert_eq!(plan.deck_a.selected_anchor_id, a);
+            assert!(plan.deck_a.anchors.iter().any(|anchor| anchor.id == a));
+            assert_eq!(
+                plan.pre_roll_bars, 20,
+                "room for a window longer than asked"
+            );
+            assert!(session.deck_a.samples.iter().all(|s| s.is_finite()));
+            assert!(session.deck_b.samples.iter().all(|s| s.is_finite()));
+        }
+
         // Second call with cached_a succeeds without re-decoding Deck A.
         let (plan2, _, _) =
             build_double_session(&in_a, &in_b, &req, Some(&cache_a)).expect("cached session");
         assert_eq!(plan2.drop_timeline_sec, plan.drop_timeline_sec);
+    }
+
+    #[test]
+    fn a_free_point_carries_its_time_and_is_named_by_its_bar() {
+        let downbeats: Vec<f32> = (0..40).map(|bar| 0.5 + bar as f32 * 2.0).collect();
+        let drop = DoubleAnchor {
+            id: "drop-1".to_owned(),
+            label: "Drop 1".to_owned(),
+            kind: DoubleAnchorKind::Drop,
+            position_sec: 8.5,
+            snapped_sec: 8.5,
+            color: None,
+        };
+        let anchors = [drop];
+        let pick =
+            |id: &str| select_anchor(&anchors, Some(id), &downbeats, 80.0, 120.0).expect("anchor");
+        let point = pick("at:64500");
+        assert_eq!(
+            (point.id.as_str(), point.label.as_str(), point.snapped_sec),
+            ("at:64500", "Bar 33", 64.5)
+        );
+        assert_eq!(pick("at:65500").label, "Bar 33.3");
+        // Left where it was chosen, not moved onto the grid.
+        assert_eq!(pick("at:64613").snapped_sec, 64.613);
+        assert_eq!(pick("at:0").label, "0:00");
+        assert_eq!(pick("at:999999999").id, "at:80000");
+        for nonsense in [
+            "at:",
+            "at:-1",
+            "at:1.5",
+            "at:soon",
+            "at:99999999999999999999",
+        ] {
+            assert_eq!(pick(nonsense).id, "drop-1", "{nonsense}");
+        }
+        let gridless = select_anchor(&anchors, Some("at:61234"), &[], 80.0, 120.0).expect("anchor");
+        assert_eq!(gridless.label, "1:01");
+    }
+
+    #[test]
+    fn the_audition_grows_to_hold_the_window() {
+        let config = |preset| DoubleTransitionConfig::for_preset(preset);
+        let usual = config(overtone_model::DoubleTransitionPreset::BreakdownBlend);
+        assert_eq!(audition_bars(16, 32, usual), (16, 32));
+        let long = DoubleTransitionConfig {
+            duration_bars: 64.0,
+            ..usual
+        };
+        assert_eq!(audition_bars(16, 32, long), (68, 32));
+        let late = DoubleTransitionConfig {
+            offset_bars: 100.0,
+            ..long
+        };
+        assert_eq!(audition_bars(16, 32, late), (16, 72));
     }
 
     #[test]
@@ -1224,7 +1443,19 @@ mod tests {
         }
 
         #[derive(serde::Deserialize)]
+        struct CustomVector {
+            config: DoubleTransitionConfig,
+            window: (f32, f32),
+            bar_rel: f32,
+            bar_sec: f32,
+            bass_owner: DeckSide,
+            a: DeckVector,
+            b: DeckVector,
+        }
+
+        #[derive(serde::Deserialize)]
         struct ParityFixture {
+            custom: Vec<CustomVector>,
             presets: Vec<DoubleTransitionConfig>,
             transitions: Vec<TransitionVector>,
             camelot: Vec<CamelotVector>,
@@ -1325,6 +1556,38 @@ mod tests {
             );
         }
 
+        for (index, vec) in fixture.custom.iter().enumerate() {
+            let config = vec.config;
+            let (start, end) =
+                transition_window_bars(config.anchor, config.duration_bars, config.offset_bars);
+            assert_close(start, vec.window.0, &format!("custom {index} start"));
+            assert_close(end, vec.window.1, &format!("custom {index} end"));
+            let actual = overtone_audio::double::transition::evaluate_transition(
+                config,
+                vec.bar_rel,
+                vec.bar_sec,
+                vec.bass_owner,
+                None,
+                0.0,
+                0.0,
+            );
+            for (side, deck, expected) in
+                [("a", actual.deck_a, &vec.a), ("b", actual.deck_b, &vec.b)]
+            {
+                for (name, value, wanted) in [
+                    ("fader", deck.fader, expected.fader),
+                    ("low", deck.low, expected.low),
+                    ("mid", deck.mid, expected.mid),
+                    ("high", deck.high, expected.high),
+                    ("filter", deck.filter, expected.filter),
+                    ("echo_send", deck.echo_send, expected.echo_send),
+                    ("reverb_send", deck.reverb_send, expected.reverb_send),
+                ] {
+                    assert_close(value, wanted, &format!("custom {index} {side}.{name}"));
+                }
+            }
+        }
+
         for vec in &fixture.camelot {
             let key_a = overtone_model::MusicalKey::parse(&vec.a).expect("parse key a");
             let key_b = overtone_model::MusicalKey::parse(&vec.b).expect("parse key b");
@@ -1351,5 +1614,73 @@ mod tests {
             assert_close(octave, vec.octave_factor, &format!("{tag}.octave_factor"));
             assert_close(stretch, vec.stretch_pct, &format!("{tag}.stretch_pct"));
         }
+    }
+
+    #[test]
+    fn a_free_point_without_a_music_map_is_leveled_by_the_measured_drop() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("quiet-then-loud.wav");
+        // 20 s of a quiet breakdown, then a drop 20 dB louder.
+        let signal = Signal {
+            seconds: 40.0,
+            ..Signal::cd(12_000.0)
+        };
+        let mut samples = signal.samples();
+        let half = samples.len() / 2;
+        for sample in &mut samples[..half] {
+            *sample *= 0.1;
+        }
+        write_samples(&path, &samples, &signal, Fixture::Wav { bits: 16 }).expect("wav");
+        let bpm = 120.0;
+        let structure = BeatStructure {
+            bpm,
+            beats: (0..80).map(|i| i as f32 * 0.5).collect(),
+            downbeats: (0..20).map(|i| i as f32 * 2.0).collect(),
+            phrase_boundaries: Vec::new(),
+            sections: vec![TrackSection {
+                start_sec: 20.0,
+                end_sec: 40.0,
+                kind: SectionKind::Drop,
+                energy: 0.9,
+            }],
+            duration_sec: 40.0,
+            model_used: "test".to_owned(),
+            grid_review: None,
+        };
+        let input = |id| DeckInput {
+            track_id: TrackId(id),
+            path: path.clone(),
+            duration_sec: 40.0,
+            key_bpm: key_bpm(f64::from(bpm), "8A"),
+            anchors: resolve_anchors(&path, &structure, bpm),
+            structure: structure.clone(),
+            music_map: None,
+            beats_estimated: false,
+            integrated_lufs: Some(-30.0),
+        };
+        let prepare = |anchor: &str| {
+            let request = DoublePrepareRequest {
+                track_a: TrackId(1),
+                track_b: TrackId(2),
+                anchor_a_id: Some(anchor.to_owned()),
+                anchor_b_id: Some(anchor.to_owned()),
+                pre_roll_bars: 4,
+                post_drop_bars: 8,
+                transition: DoubleTransitionConfig::default(),
+                bass_owner: DeckSide::A,
+                stretch_mode: DoubleStretchMode::MasterTempo,
+                bar_offset_b: 0,
+                nudge_ms: None,
+                autoplay: false,
+            };
+            let (plan, ..) =
+                build_double_session(&input(1), &input(2), &request, None).expect("session");
+            (plan.deck_a.drop_lufs, plan.deck_b.drop_lufs)
+        };
+
+        let (drop_a, drop_b) = prepare("drop-1");
+        let (free_a, free_b) = prepare("at:4000");
+        assert!((free_a - drop_a).abs() < 0.5, "{free_a} vs {drop_a}");
+        assert!((free_b - drop_b).abs() < 0.5, "{free_b} vs {drop_b}");
     }
 }

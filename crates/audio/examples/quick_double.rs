@@ -210,7 +210,7 @@ fn main() -> anyhow::Result<()> {
         bar_frames,
         curve_step_frames: 4_800,
         deck_a: DoubleDeckAudio {
-            samples: Arc::new(win_a.samples),
+            samples: win_a.samples,
             anchor_frame: win_a.anchor_frame,
             trim_gain: db_to_linear(trim_a),
             vocal_curve: Arc::new(Vec::new()),

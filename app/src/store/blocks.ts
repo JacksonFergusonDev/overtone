@@ -8,8 +8,10 @@ import type {
   BlockId,
   BlockTrack,
   DoubleAnchor,
+  DoubleTransitionConfig,
   MixPoint,
   SavedTransition,
+  SaveTarget,
   SetPlan,
   SetPlanId,
   Track,
@@ -20,7 +22,17 @@ import type {
 import { confirmAction } from "./confirm";
 import { openContextMenu } from "./contextMenu";
 import { useLibrary } from "./library";
-import { loadDoublePair, useQuickDouble } from "./quickDouble";
+import {
+  confirmDiscard,
+  currentSetup,
+  hasUnsavedChanges,
+  keepWork,
+  loadDoublePair,
+  patchTransition,
+  useQuickDouble,
+  type Origin,
+  type Work,
+} from "./quickDouble";
 import { notify, notifyError } from "./toasts";
 import { setView, useUi } from "./ui";
 
@@ -39,6 +51,8 @@ interface BlocksState {
   plans: readonly SetPlan[];
   selectedPlan: SetPlanId | null;
   namingPlan: SetPlanId | null;
+  /** Whether Quick Double's transition is being saved. */
+  saving: boolean;
 }
 
 const initialState: BlocksState = {
@@ -51,6 +65,7 @@ const initialState: BlocksState = {
   plans: [],
   selectedPlan: null,
   namingPlan: null,
+  saving: false,
 };
 
 export const useBlocks = create<BlocksState>(() => initialState);
@@ -376,7 +391,7 @@ const point = (anchor: DoubleAnchor): MixPoint => ({
 });
 
 /** What Quick Double is set to now, or null while nothing is loaded. */
-function currentSetup(): {
+function loadedSetup(): {
   a: TrackId;
   b: TrackId;
   settings: TransitionSettings;
@@ -403,20 +418,132 @@ function currentSetup(): {
   };
 }
 
-/** Saves the transition in Quick Double, or updates it for the same drops. */
-export async function saveDouble(): Promise<SavedTransition | null> {
-  const setup = currentSetup();
-  if (!setup) return null;
+/** The saved transition the loaded pair is an edit of, if it still exists. */
+export function editedTransition(
+  transitions: readonly SavedTransition[],
+  work: Work | null,
+  a: TrackId,
+  b: TrackId,
+): TransitionId | null {
+  if (work?.a !== a || work.b !== b) return null;
+  return transitions.some(({ id }) => id === work.editing)
+    ? work.editing
+    : null;
+}
+
+/** Makes a transition saved from a block that block's choice. */
+function chooseForOrigin(saved: SavedTransition, origin: Origin | null): void {
+  if (origin?.kind !== "block") return;
+  const tracks = blockOf(origin.id)?.tracks ?? [];
+  const leads = (index: number) =>
+    tracks[index]?.track_id === saved.track_a &&
+    tracks[index + 1]?.track_id === saved.track_b;
+  // The block may have been reordered since you left it.
+  const index = leads(origin.index)
+    ? origin.index
+    : tracks.findIndex((_, at) => leads(at));
+  if (index >= 0 && tracks[index].transition_id !== saved.id) {
+    chooseTransition(origin.id, index, saved.id);
+  }
+}
+
+/**
+ * Saves the transition in Quick Double: over the one being edited, or the one
+ * for the same places, or beside them `asNew`.
+ */
+export async function saveDouble(
+  asNew = false,
+): Promise<SavedTransition | null> {
+  const setup = loadedSetup();
+  if (!setup || useBlocks.getState().saving) return null;
+  const s = useQuickDouble.getState();
+  const editing = editedTransition(
+    useBlocks.getState().transitions,
+    s.work,
+    setup.a,
+    setup.b,
+  );
+  const target: SaveTarget = asNew
+    ? "new"
+    : editing === null
+      ? "same_places"
+      : { transition: editing };
+  const origin = s.work?.origin ?? null;
+  const baseline = currentSetup(s);
+  useBlocks.setState({ saving: true });
   try {
     const saved = await edit(() =>
-      backend.saveTransition(setup.a, setup.b, setup.settings),
+      backend.saveTransition(setup.a, setup.b, setup.settings, target),
     );
     putTransition(saved);
+    const now = useQuickDouble.getState();
+    if (now.trackAId === setup.a && now.trackBId === setup.b) {
+      useQuickDouble.setState({
+        work: {
+          a: setup.a,
+          b: setup.b,
+          editing: saved.id,
+          origin,
+          baseline,
+        },
+      });
+    }
+    chooseForOrigin(saved, origin);
     return saved;
   } catch (error) {
     notifyError(`Couldn't save the transition: ${errorMessage(error)}`);
     return null;
+  } finally {
+    useBlocks.setState({ saving: false });
   }
+}
+
+/**
+ * Changes the kind or length of a saved transition where it is listed. Quick
+ * Double follows if it has that one open with nothing changed; changes you
+ * haven't saved there are left alone. Returns what puts the old settings back.
+ */
+export async function reshapeTransition(
+  id: TransitionId,
+  change: (config: DoubleTransitionConfig) => DoubleTransitionConfig,
+): Promise<(() => void) | null> {
+  try {
+    return await edit(async () => {
+      // Read here, so that two changes in a row don't undo each other.
+      const saved = useBlocks
+        .getState()
+        .transitions.find((other) => other.id === id);
+      if (!saved?.settings) return null;
+      const old = saved.settings.transition;
+      await storeShape(saved, change(old));
+      return () => void reshapeTransition(id, () => old);
+    });
+  } catch (error) {
+    notifyError(`Couldn't save the transition: ${errorMessage(error)}`);
+    return null;
+  }
+}
+
+async function storeShape(
+  { id, track_a, track_b, settings }: SavedTransition,
+  transition: DoubleTransitionConfig,
+): Promise<void> {
+  if (!settings) return;
+  const updated = await backend.saveTransition(
+    track_a,
+    track_b,
+    { ...settings, transition },
+    { transition: id },
+  );
+  putTransition(updated);
+  const s = useQuickDouble.getState();
+  const { work } = s;
+  if (work?.editing !== id || hasUnsavedChanges(s)) return;
+  if (s.trackAId !== track_a || s.trackBId !== track_b) return;
+  useQuickDouble.setState({
+    work: { ...work, baseline: { ...work.baseline, transition } },
+  });
+  patchTransition(transition);
 }
 
 /**
@@ -541,10 +668,31 @@ function anchorAt(
   );
 }
 
+/** Whether Quick Double has this pair loaded. */
+function isLoaded(a: TrackId, b: TrackId): boolean {
+  const { plan, trackAId, trackBId } = useQuickDouble.getState();
+  return plan !== null && trackAId === a && trackBId === b;
+}
+
 /** Opens a saved transition in Quick Double as it was saved. */
-export async function openTransition(saved: SavedTransition): Promise<void> {
+export async function openTransition(
+  saved: SavedTransition,
+  origin: Origin | null = null,
+): Promise<void> {
   const { settings } = saved;
   if (!settings) return;
+  const state = useQuickDouble.getState();
+  // Changes you haven't saved to this very one are still there.
+  if (
+    isLoaded(saved.track_a, saved.track_b) &&
+    state.work?.editing === saved.id &&
+    hasUnsavedChanges(state)
+  ) {
+    useQuickDouble.setState({ work: { ...state.work, origin } });
+    setView("double");
+    return;
+  }
+  if (!(await confirmDiscard())) return;
   const load = (anchorAId: string, anchorBId: string) =>
     loadDoublePair(saved.track_a, saved.track_b, {
       anchorAId,
@@ -556,6 +704,7 @@ export async function openTransition(saved: SavedTransition): Promise<void> {
       nudgeMs: settings.nudge_ms,
       postDropBars: settings.post_drop_bars === 48 ? 48 : 32,
       autoplay: false,
+      discard: true,
     });
   const shown = () => {
     const { plan, loading, error } = useQuickDouble.getState();
@@ -573,6 +722,7 @@ export async function openTransition(saved: SavedTransition): Promise<void> {
   const a = anchorAt(plan.deck_a.anchors, settings.point_a);
   const b = anchorAt(plan.deck_b.anchors, settings.point_b);
   if (!a || !b) {
+    keepWork(saved.id, origin);
     const moved = a ? settings.point_b : settings.point_a;
     notifyError(
       `“${moved.label}” isn't where it was when you saved this transition. Choose the drop or cue again, then save.`,
@@ -584,4 +734,44 @@ export async function openTransition(saved: SavedTransition): Promise<void> {
     b.id !== plan.deck_b.selected_anchor_id
   )
     await load(a.id, b.id);
+  if (shown()) keepWork(saved.id, origin);
+}
+
+/**
+ * Opens the editor on the mix between two tracks: its saved transition, or a
+ * fresh start when there is none.
+ */
+export async function editTransition(
+  a: TrackId,
+  b: TrackId,
+  saved: SavedTransition | undefined,
+  origin: Origin,
+): Promise<void> {
+  if (saved?.settings) {
+    await openTransition(saved, origin);
+    return;
+  }
+  const { work } = useQuickDouble.getState();
+  // A pair already being tried out carries on as it is, and what was opened or
+  // saved stays what its changes are measured from.
+  if (isLoaded(a, b)) {
+    setView("double");
+    if (work?.a === a && work.b === b) {
+      useQuickDouble.setState({ work: { ...work, origin } });
+    } else {
+      keepWork(null, origin);
+    }
+    return;
+  }
+  if (!(await confirmDiscard())) return;
+  setView("double");
+  await loadDoublePair(a, b, {
+    anchorAId: null,
+    anchorBId: null,
+    barOffsetB: 0,
+    nudgeMs: null,
+    autoplay: false,
+    discard: true,
+  });
+  if (isLoaded(a, b)) keepWork(null, origin);
 }

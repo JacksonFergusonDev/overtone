@@ -103,14 +103,25 @@ impl EchoDivision {
     }
 }
 
+/// The longest transition, and how far from the lined-up point a window or a
+/// bass swap can reach on either side.
+pub const MAX_TRANSITION_BARS: f32 = 64.0;
+
 /// Composable, zero-allocation transition configuration evaluated over the Quick Double timeline.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct DoubleTransitionConfig {
     pub preset: DoubleTransitionPreset,
     pub anchor: TransitionAnchor,
-    /// Transition length in bars (`0.0` = instant 30 ms cut, `0.25` = 1 beat, `4.0`, `8.0`, `16.0`, `32.0`).
+    /// Transition length in bars (`0.0` = instant 30 ms cut, `0.25` = 1 beat), up to `64.0`.
     pub duration_bars: f32,
+    /// Bars the window is moved from where `anchor` puts it.
+    #[serde(default)]
+    pub offset_bars: f32,
+    /// Where the low band passes from Deck A to Deck B, in bars from the
+    /// lined-up point. `None` leaves it to the preset and the bass owner.
+    #[serde(default)]
+    pub bass_swap_bar: Option<f32>,
     pub curve: TransitionCurve,
     /// Filter sweep intensity (`0.0..=1.0`, scales preset HPF/LPF depth).
     pub filter_sweep: f32,
@@ -138,6 +149,8 @@ impl DoubleTransitionConfig {
                 preset,
                 anchor: TransitionAnchor::PreDrop,
                 duration_bars: 16.0,
+                offset_bars: 0.0,
+                bass_swap_bar: None,
                 curve: TransitionCurve::EqualPower,
                 filter_sweep: 0.35,
                 filter_resonance: 0.15,
@@ -152,6 +165,8 @@ impl DoubleTransitionConfig {
                 preset,
                 anchor: TransitionAnchor::PreDrop,
                 duration_bars: 4.0,
+                offset_bars: 0.0,
+                bass_swap_bar: None,
                 curve: TransitionCurve::StepCut,
                 filter_sweep: 0.25,
                 filter_resonance: 0.25,
@@ -166,6 +181,8 @@ impl DoubleTransitionConfig {
                 preset,
                 anchor: TransitionAnchor::PreDrop,
                 duration_bars: 8.0,
+                offset_bars: 0.0,
+                bass_swap_bar: None,
                 curve: TransitionCurve::Linear,
                 filter_sweep: 0.0,
                 filter_resonance: 0.0,
@@ -180,6 +197,8 @@ impl DoubleTransitionConfig {
                 preset,
                 anchor: TransitionAnchor::StraddleDrop,
                 duration_bars: 16.0,
+                offset_bars: 0.0,
+                bass_swap_bar: None,
                 curve: TransitionCurve::SCurve,
                 filter_sweep: 0.45,
                 filter_resonance: 0.2,
@@ -194,6 +213,8 @@ impl DoubleTransitionConfig {
                 preset,
                 anchor: TransitionAnchor::PreDrop,
                 duration_bars: 8.0,
+                offset_bars: 0.0,
+                bass_swap_bar: None,
                 curve: TransitionCurve::Exponential,
                 filter_sweep: 0.78,
                 filter_resonance: 0.42,
@@ -208,6 +229,8 @@ impl DoubleTransitionConfig {
                 preset,
                 anchor: TransitionAnchor::PreDrop,
                 duration_bars: 4.0,
+                offset_bars: 0.0,
+                bass_swap_bar: None,
                 curve: TransitionCurve::Exponential,
                 filter_sweep: 0.3,
                 filter_resonance: 0.2,
@@ -224,7 +247,24 @@ impl DoubleTransitionConfig {
     /// Returns a clamped copy with every numeric parameter finite and inside safe DSP bounds.
     pub const fn sanitized(mut self) -> Self {
         let defaults = Self::for_preset(self.preset);
-        self.duration_bars = clamp_finite(self.duration_bars, 0.0, 32.0, defaults.duration_bars);
+        self.duration_bars = clamp_finite(
+            self.duration_bars,
+            0.0,
+            MAX_TRANSITION_BARS,
+            defaults.duration_bars,
+        );
+        self.offset_bars = clamp_finite(
+            self.offset_bars,
+            -2.0 * MAX_TRANSITION_BARS,
+            2.0 * MAX_TRANSITION_BARS,
+            0.0,
+        );
+        self.bass_swap_bar = match self.bass_swap_bar {
+            Some(bar) if bar.is_finite() => {
+                Some(bar.clamp(-MAX_TRANSITION_BARS, MAX_TRANSITION_BARS))
+            }
+            _ => None,
+        };
         self.filter_sweep = clamp_finite(self.filter_sweep, 0.0, 1.0, defaults.filter_sweep);
         self.filter_resonance =
             clamp_finite(self.filter_resonance, 0.0, 1.0, defaults.filter_resonance);
@@ -276,6 +316,8 @@ pub enum DoubleAnchorKind {
     SeratoCue,
     /// First downbeat or fallback grid anchor.
     Downbeat,
+    /// A place the DJ chose, whose id carries its time (`at:61234`, in ms).
+    Free,
 }
 
 /// A selectable drop or hot-cue anchor on one deck.
@@ -351,6 +393,8 @@ pub struct DoubleDeckSummary {
     /// downloaded), so beats and sections come from a simple estimator.
     pub beats_estimated: bool,
     pub sections: Vec<TrackSection>,
+    /// The grid that free points snap to, in original track seconds.
+    pub downbeats: Vec<f32>,
 }
 
 /// Complete alignment, EQ, and loudness plan for a loaded Quick Double pair.

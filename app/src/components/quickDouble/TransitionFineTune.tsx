@@ -1,22 +1,18 @@
-import { RotateCcw } from "lucide-react";
-import {
-  ANCHOR_OPTIONS,
-  CURVE_OPTIONS,
-  DURATION_OPTIONS,
-  ECHO_DIVISION_OPTIONS,
-} from "../../lib/quickDouble";
-import type { DoubleTransitionConfig, EchoDivision } from "../../lib/types";
-import {
-  patchTransition,
-  resetTransitionToPreset,
-} from "../../store/quickDouble";
+import { AlignmentTune } from "./AlignmentTune";
+import { CURVE_OPTIONS, ECHO_DIVISION_OPTIONS } from "../../lib/quickDouble";
+import type {
+  DoublePlan,
+  DoubleTransitionConfig,
+  EchoDivision,
+} from "../../lib/types";
+import { patchTransition, toggleVocalDucking } from "../../store/quickDouble";
 
 export function TransitionFineTune({
   transition,
-  customized,
+  plan,
 }: {
   transition: DoubleTransitionConfig;
-  customized: boolean;
+  plan: DoublePlan;
 }) {
   return (
     <div
@@ -25,36 +21,6 @@ export function TransitionFineTune({
       role="region"
       aria-label="Transition fine-tune"
     >
-      <div className="qd-tune-group" role="group" aria-label="Anchor">
-        <span className="qd-tune-label">Anchor</span>
-        {ANCHOR_OPTIONS.map((opt) => (
-          <button
-            key={opt.value}
-            type="button"
-            className="chip qd-tune-chip"
-            aria-pressed={transition.anchor === opt.value}
-            onClick={() => patchTransition({ anchor: opt.value })}
-          >
-            {opt.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="qd-tune-group" role="group" aria-label="Duration">
-        <span className="qd-tune-label">Duration</span>
-        {DURATION_OPTIONS.map((opt) => (
-          <button
-            key={opt.label}
-            type="button"
-            className="chip qd-tune-chip num"
-            aria-pressed={Math.abs(transition.duration_bars - opt.value) < 0.01}
-            onClick={() => patchTransition({ duration_bars: opt.value })}
-          >
-            {opt.label}
-          </button>
-        ))}
-      </div>
-
       <div className="qd-tune-group" role="group" aria-label="Curve">
         <span className="qd-tune-label">Curve</span>
         {CURVE_OPTIONS.map((opt) => (
@@ -204,13 +170,14 @@ export function TransitionFineTune({
 
       <button
         type="button"
-        className="btn btn-small qd-tune-reset"
-        title="Restore active preset defaults"
-        disabled={!customized}
-        onClick={() => resetTransitionToPreset()}
+        className="chip qd-vocal-duck-btn"
+        aria-pressed={transition.vocal_ducking}
+        title="Duck the other deck's mids by 3.5 dB when only one deck has vocals"
+        onClick={() => toggleVocalDucking()}
       >
-        <RotateCcw size={12} aria-hidden="true" /> Reset
+        Vocal Duck
       </button>
+      <AlignmentTune plan={plan} />
     </div>
   );
 }

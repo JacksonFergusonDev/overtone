@@ -1,7 +1,8 @@
 //! Blocks and the saved transitions between their tracks.
 
 use overtone_core::model::{
-    Block, BlockId, BlockTrack, SavedTransition, TrackId, TransitionId, TransitionSettings,
+    Block, BlockId, BlockTrack, SaveTarget, SavedTransition, TrackId, TransitionId,
+    TransitionSettings,
 };
 use tauri::State;
 
@@ -65,8 +66,9 @@ pub fn save_transition(
     track_a: TrackId,
     track_b: TrackId,
     settings: TransitionSettings,
+    target: SaveTarget,
 ) -> Result<SavedTransition, CommandError> {
-    state.with_library(|library| Ok(library.save_transition(track_a, track_b, &settings)?))
+    state.with_library(|library| Ok(library.save_transition(track_a, track_b, &settings, target)?))
 }
 
 #[tauri::command(async)]

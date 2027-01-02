@@ -327,10 +327,30 @@ function createBackend(): Mocked<Backend> {
         autoplay: boolean;
       }) => {
         const barSec = (4 * 60) / 174;
-        const dropSec = request.pre_roll_bars * barSec;
-        const totalSec =
-          (request.pre_roll_bars + request.post_drop_bars) * barSec;
+        // As the app does, decode far enough to hold a long window.
+        const preBars = Math.max(
+          request.pre_roll_bars,
+          Math.ceil(request.transition.duration_bars),
+        );
+        const dropSec = preBars * barSec;
+        const totalSec = (preBars + request.post_drop_bars) * barSec;
         const nudge = request.nudge_ms ?? -3.5;
+        const downbeats = Array.from({ length: 170 }, (_, bar) => bar * barSec);
+        const free = (id: string | null) => {
+          const ms = /^at:(\d+)$/.exec(id ?? "")?.[1];
+          if (ms === undefined) return [];
+          const sec = Number(ms) / 1000;
+          return [
+            {
+              id: id as string,
+              label: `Bar ${Math.floor(sec / barSec + 0.01) + 1}`,
+              kind: "free" as const,
+              position_sec: sec,
+              snapped_sec: sec,
+              color: null,
+            },
+          ];
+        };
         const loaded = {
           active: true,
           playing: request.autoplay,
@@ -370,7 +390,9 @@ function createBackend(): Mocked<Backend> {
                   snapped_sec: 22.05,
                   color: "#38bdf8",
                 },
+                ...free(request.anchor_a_id),
               ],
+              downbeats,
               selected_anchor_id: request.anchor_a_id ?? "drop-1",
               anchor_sec: 44.1,
               window_start_sec: 44.1 - dropSec,
@@ -402,7 +424,9 @@ function createBackend(): Mocked<Backend> {
                   snapped_sec: 44.6,
                   color: null,
                 },
+                ...free(request.anchor_b_id),
               ],
+              downbeats,
               selected_anchor_id: request.anchor_b_id ?? "drop-1",
               anchor_sec: 44.6,
               window_start_sec: 44.6 - dropSec,
@@ -440,7 +464,7 @@ function createBackend(): Mocked<Backend> {
               variable_tempo_b: false,
               score: 91,
             },
-            pre_roll_bars: request.pre_roll_bars,
+            pre_roll_bars: preBars,
             post_drop_bars: request.post_drop_bars,
             bar_duration_sec: barSec,
             drop_timeline_sec: dropSec,

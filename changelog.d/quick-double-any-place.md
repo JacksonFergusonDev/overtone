@@ -1,0 +1,1 @@
+- **Quick Double** can line two tracks up anywhere, not only at a drop or cue: click or drag a deck's whole-track view, or step the place by a beat, a bar, or 8 bars, snapping to bars, beats, or nothing.
