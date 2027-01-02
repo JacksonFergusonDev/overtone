@@ -21,9 +21,8 @@ use overtone_visualizer::{Visualizer, VisualizerKind};
 use tauri::{Runtime, Webview};
 
 use crate::error::CommandError;
-use crate::ipc::StageArea;
-use crate::stage::deck::Deck;
-use crate::stage::owner::Owner;
+use crate::stage::deck::{self, Deck};
+use crate::stage::owner::{Owner, Places};
 use crate::stage::shelf::Shelf;
 use crate::stage::{Headroom, look_up_display};
 
@@ -82,6 +81,8 @@ enum Message {
         shown: Sender<Result<(), String>>,
     },
     Hide(Owner),
+    /// Something the deck view shows may have changed.
+    Changed,
     NextLook,
     Beats(Option<Box<BeatStructure>>),
     /// The playing track changed, or is being loaded again.
@@ -294,6 +295,10 @@ impl Renderer {
             });
         });
         look_up();
+        let changed = messages.clone();
+        player.on_deck_change(move || {
+            let _ = changed.send(Message::Changed);
+        });
         let stopped = Arc::new(AtomicBool::new(false));
         let thread = Thread {
             inbox,
@@ -416,19 +421,28 @@ impl Renderer {
         let _ = self.messages.send(Message::Prepare(visualizer.to_owned()));
     }
 
-    /// The size of `area` in the window's pixels. Off the main thread this
-    /// waits for it. On Android the window always claims a scale of 1, and
-    /// the surface events carry the real size, so there is none.
+    /// Pixels per unit of the page. Off the main thread this waits for it.
+    /// On Android the window always claims a scale of 1, and the surface
+    /// events carry the real size, so there is none.
     #[cfg_attr(not(target_os = "android"), allow(clippy::unnecessary_wraps))]
-    pub fn pixels(&self, area: StageArea) -> Option<(u32, u32)> {
+    pub fn scale(&self) -> Option<f64> {
         #[cfg(target_os = "android")]
         {
-            let _ = area;
             None
         }
         #[cfg(not(target_os = "android"))]
         {
-            let scale = (self.scale)();
+            Some((self.scale)())
+        }
+    }
+
+    /// Puts the native view at `owner`'s newest place. Never waits.
+    pub fn place(&self, places: &Arc<Mutex<Places>>, owner: Owner, scale: Option<f64>) {
+        let Some(area) = newest(places, owner) else {
+            return;
+        };
+        #[cfg(not(target_os = "android"))]
+        if let Some(scale) = scale {
             let pixels = |length: f64| {
                 // A display side is far below 2^32 pixels, and `max` rules out
                 // negative and missing sizes.
@@ -436,20 +450,20 @@ impl Renderer {
                 let pixels = (length * scale).round().max(1.0) as u32;
                 pixels
             };
-            Some((pixels(area.width), pixels(area.height)))
-        }
-    }
-
-    /// Puts the native view at `area`, which is `pixels` big. Never waits.
-    pub fn place(&self, area: StageArea, pixels: Option<(u32, u32)>) {
-        #[cfg(not(target_os = "android"))]
-        if let Some((width, height)) = pixels {
-            let _ = self.messages.send(Message::Resize(width, height));
+            let _ = self
+                .messages
+                .send(Message::Resize(pixels(area.width), pixels(area.height)));
         }
         #[cfg(target_os = "android")]
-        let _ = pixels;
+        let _ = (scale, area);
         let underlay = Arc::clone(&self.underlay);
+        let places = Arc::clone(places);
+        // The main thread runs its own requests at once and the others' in
+        // turn, so it reads the place when it gets there, not before.
         (self.on_main)(Box::new(move || {
+            let Some(area) = newest(&places, owner) else {
+                return;
+            };
             underlay.set_area(Area {
                 x: area.x,
                 y: area.y,
@@ -520,6 +534,10 @@ impl Renderer {
         let underlay = Arc::clone(&self.underlay);
         (self.on_main)(Box::new(move || underlay.set_visible(visible)));
     }
+}
+
+fn newest(places: &Mutex<Places>, owner: Owner) -> Option<crate::ipc::StageArea> {
+    places.lock().ok()?.newest(owner)
 }
 
 fn gone() -> CommandError {
@@ -628,6 +646,19 @@ impl Thread {
         matches!(self.tenant, Tenant::Visualizer)
     }
 
+    /// Waits for the next message, or until the shelf is due to close.
+    fn receive(&self) -> Result<Message, RecvTimeoutError> {
+        match self.shelf.closes_at() {
+            Some(at) => self
+                .inbox
+                .recv_timeout(at.saturating_duration_since(Instant::now())),
+            None => self
+                .inbox
+                .recv()
+                .map_err(|_| RecvTimeoutError::Disconnected),
+        }
+    }
+
     /// Stops drawing, and frees the memory that only drawing needs.
     fn leave(&mut self, stage: Option<&mut Stage>) {
         self.tenant = Tenant::Nobody;
@@ -725,22 +756,17 @@ impl Thread {
             };
             let message = if let Some(wait) = deck_wait {
                 match wait {
-                    Some(wait) => self.inbox.recv_timeout(wait),
-                    None => self.inbox.try_recv().map_err(|err| match err {
+                    deck::Wait::Display => self.inbox.try_recv().map_err(|err| match err {
                         TryRecvError::Empty => RecvTimeoutError::Timeout,
                         TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
                     }),
+                    deck::Wait::For(wait) => self.inbox.recv_timeout(wait),
+                    // Nothing moves until a message, but the shelf still
+                    // closes in its time.
+                    deck::Wait::Message => self.receive(),
                 }
             } else if !self.visualizing() || !has_surface || !(self.on || switch) {
-                match self.shelf.closes_at() {
-                    Some(at) => self
-                        .inbox
-                        .recv_timeout(at.saturating_duration_since(Instant::now())),
-                    None => self
-                        .inbox
-                        .recv()
-                        .map_err(|_| RecvTimeoutError::Disconnected),
-                }
+                self.receive()
             } else if covered {
                 self.inbox.recv_timeout(COVERED_WAIT)
             } else {
@@ -856,6 +882,8 @@ impl Thread {
                     }
                     continue;
                 }
+                // Draw below, as when the time is up.
+                Ok(Message::Changed) => {}
                 Ok(Message::NextLook) => {
                     if let Some(ready) = self.shelf.ready.last_mut().filter(|_| self.on) {
                         ready.look = (ready.look + 1) % ready.visualizer.looks();
@@ -1323,9 +1351,7 @@ mod tests {
         }
     }
 
-    /// `cargo test -p overtone-app --lib deck_takes -- --ignored`
     #[test]
-    #[ignore = "builds every visualizer, which is slow without a real GPU"]
     fn the_deck_takes_the_stage_and_gives_it_back() {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let seen = Seen::default();

@@ -9,11 +9,22 @@ use overtone_core::model::{DeckControl, DeckPose};
 use overtone_visualizer::deck::{DeckColors, DeckPainter};
 use overtone_visualizer::stage::{Drawn, Stage};
 
-/// How long to wait before looking again when nothing moved: a frame while
-/// playing, and a couple while paused, where only a seek or a new setting can
-/// change anything.
+/// How long to wait before looking again while playing without a frame to
+/// draw.
 const PLAYING_WAIT: Duration = Duration::from_millis(8);
-const PAUSED_WAIT: Duration = Duration::from_millis(33);
+/// How long to wait before drawing again while the window is covered.
+const COVERED_WAIT: Duration = Duration::from_millis(100);
+
+/// What the drawing thread waits for before the next frame of the deck.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+    /// Nothing: the display paces each frame.
+    Display,
+    For(Duration),
+    /// Paused, so nothing moves until a seek or a new setting says so.
+    Message,
+}
+
 /// How fast a knob follows the sound. Short enough that a cut still snaps.
 const VALUE_SECONDS: f32 = 0.015;
 /// How fast a control's light comes and goes.
@@ -23,32 +34,66 @@ const LIGHT_SECONDS: f32 = 0.12;
 /// per output buffer.
 #[derive(Debug, Default)]
 struct Clock {
-    /// A position, when it was true, and the report it came from.
-    base: Option<(f64, Instant, f64)>,
+    base: Option<Base>,
+}
+
+/// What the clock counts from: the newest report.
+#[derive(Debug, Clone, Copy)]
+struct Base {
+    position: f64,
+    when: Instant,
+    report: f64,
+    /// The latest time given out, which time never goes behind.
+    shown: f64,
 }
 
 impl Clock {
-    /// A jump further than this is a seek, not drift.
+    /// A report further ahead of the prediction than this is a seek.
     const SEEK_SECONDS: f64 = 0.05;
+    /// How long to run on without a new report. Longer than any output
+    /// buffer, and then the stream has stalled.
+    const HOLD_SECONDS: f64 = 0.15;
 
     fn at(&mut self, reported: f64, playing: bool, now: Instant) -> f64 {
         if !playing {
             self.base = None;
             return reported;
         }
-        if let Some((position, when, last)) = self.base {
-            let predicted = position + now.duration_since(when).as_secs_f64();
-            if (reported - predicted).abs() < Self::SEEK_SECONDS {
-                if reported.to_bits() == last.to_bits() {
-                    return predicted;
-                }
-                // Lean toward each new report, so the motion stays even.
-                let corrected = predicted + 0.1 * (reported - predicted);
-                self.base = Some((corrected, now, reported));
-                return corrected;
-            }
+        let Some(base) = &mut self.base else {
+            return self.restart(reported, now);
+        };
+        let elapsed = now.duration_since(base.when).as_secs_f64();
+        let predicted = base.position + elapsed.min(Self::HOLD_SECONDS);
+        // Only a new report says anything: between two, the same one stands
+        // while time passes.
+        if reported.to_bits() == base.report.to_bits() {
+            base.shown = base.shown.max(predicted);
+            return base.shown;
         }
-        self.base = Some((reported, now, reported));
+        // Only a seek takes the reports back, or far ahead.
+        if reported < base.report || reported > predicted + Self::SEEK_SECONDS {
+            return self.restart(reported, now);
+        }
+        base.position = if predicted - reported > Self::SEEK_SECONDS {
+            // The stream stalled: count from where it is again.
+            reported
+        } else {
+            // Lean toward each report, so the motion stays even.
+            predicted + 0.1 * (reported - predicted)
+        };
+        base.when = now;
+        base.report = reported;
+        base.shown = base.shown.max(base.position);
+        base.shown
+    }
+
+    fn restart(&mut self, reported: f64, now: Instant) -> f64 {
+        self.base = Some(Base {
+            position: reported,
+            when: now,
+            report: reported,
+            shown: reported,
+        });
         reported
     }
 }
@@ -93,8 +138,7 @@ pub struct Deck {
     /// The pose on screen, and when it was worked out.
     shown: Option<(DeckPose, Instant)>,
     drawn: Option<Picture>,
-    /// How long the thread may sleep before the next look.
-    wait: Option<Duration>,
+    wait: Wait,
     /// Pages waiting for the first frame.
     waiting: Vec<Sender<Result<(), String>>>,
 }
@@ -112,7 +156,7 @@ impl Deck {
             clock: Clock::default(),
             shown: None,
             drawn: None,
-            wait: None,
+            wait: Wait::Display,
             waiting: Vec::new(),
         }
     }
@@ -139,9 +183,7 @@ impl Deck {
         }
     }
 
-    /// How long the thread may wait for a message before the next frame;
-    /// nothing while each frame is paced by the display.
-    pub fn wait(&self) -> Option<Duration> {
+    pub fn wait(&self) -> Wait {
         self.wait
     }
 
@@ -175,7 +217,11 @@ impl Deck {
             size: stage.size(),
             format: stage.format(),
         };
-        let rest = Some(if playing { PLAYING_WAIT } else { PAUSED_WAIT });
+        let rest = if playing {
+            Wait::For(PLAYING_WAIT)
+        } else {
+            Wait::Message
+        };
         if self.drawn.as_ref() == Some(&picture) && self.waiting.is_empty() {
             self.wait = rest;
             return None;
@@ -196,14 +242,18 @@ impl Deck {
             Drawn::Presented => {
                 self.drawn = Some(picture);
                 // The display paces a moving picture; a still one is done.
-                self.wait = (!playing).then_some(PAUSED_WAIT);
+                self.wait = if playing {
+                    Wait::Display
+                } else {
+                    Wait::Message
+                };
                 self.answer(&Ok(()));
             }
             Drawn::Occluded => {
-                self.wait = Some(Duration::from_millis(100));
+                self.wait = Wait::For(COVERED_WAIT);
                 self.answer(&Ok(()));
             }
-            Drawn::Retry => self.wait = Some(PLAYING_WAIT),
+            Drawn::Retry => self.wait = Wait::For(PLAYING_WAIT),
             Drawn::Lost => {}
         }
         Some(drawn)
@@ -220,21 +270,102 @@ impl Deck {
 mod tests {
     use super::*;
 
-    const STEP: Duration = Duration::from_millis(5);
+    const FRAME: f64 = 1.0 / 120.0;
+
+    /// A clock fed by a stream that reports once per `buffer` frames at
+    /// 48 kHz, drawn at 120 Hz. `audio` says where the stream is at a time.
+    fn run(
+        clock: &mut Clock,
+        start: Instant,
+        frames: std::ops::Range<u32>,
+        buffer: u32,
+        audio: impl Fn(f64) -> f64,
+        mut check: impl FnMut(f64, f64),
+    ) {
+        let period = f64::from(buffer) / 48_000.0;
+        for frame in frames {
+            let t = f64::from(frame) * FRAME;
+            let reported = audio((t / period).floor() * period);
+            let now = start + Duration::from_secs_f64(t);
+            check(t, clock.at(reported, true, now));
+        }
+    }
 
     #[test]
-    fn the_clock_moves_between_reports_and_snaps_on_a_seek() {
-        let mut clock = Clock::default();
-        let start = Instant::now();
-        assert!((clock.at(10.0, true, start) - 10.0).abs() < 1e-9);
-        // The same report again: time goes on.
-        assert!((clock.at(10.0, true, start + STEP) - 10.005).abs() < 1e-9);
-        // A report a little ahead is leaned toward.
-        let leaned = clock.at(10.02, true, start + 2 * STEP);
-        assert!(leaned > 10.01 && leaned < 10.02, "{leaned}");
-        assert!((clock.at(42.0, true, start + 3 * STEP) - 42.0).abs() < 1e-9);
-        // Paused, the report is the truth.
-        assert!((clock.at(41.0, false, start + 4 * STEP) - 41.0).abs() < 1e-9);
+    fn the_clock_never_goes_back_whatever_the_buffer() {
+        for buffer in [512, 2048, 4096] {
+            let mut clock = Clock::default();
+            let mut last = 0.0;
+            let late = f64::from(buffer) / 48_000.0;
+            run(
+                &mut clock,
+                Instant::now(),
+                0..1200,
+                buffer,
+                |t| 10.0 + t,
+                |t, shown| {
+                    assert!(shown >= last, "{buffer}: {shown} after {last}");
+                    assert!(
+                        (shown - 10.0 - t).abs() <= late + FRAME,
+                        "{buffer}: {shown} at {t}"
+                    );
+                    last = shown;
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn a_stalled_stream_holds_and_carries_on() {
+        for buffer in [512, 2048, 4096] {
+            let mut clock = Clock::default();
+            let mut last = 0.0;
+            // A second of audio, a second of nothing, then on from there.
+            let audio = |t: f64| {
+                if t < 1.0 {
+                    t
+                } else if t < 2.0 {
+                    1.0
+                } else {
+                    t - 1.0
+                }
+            };
+            run(
+                &mut clock,
+                Instant::now(),
+                0..480,
+                buffer,
+                audio,
+                |t, shown| {
+                    assert!(shown >= last, "{buffer}: {shown} after {last}");
+                    assert!(
+                        shown <= audio(t) + Clock::HOLD_SECONDS + 0.1,
+                        "{shown} at {t}"
+                    );
+                    if t > 3.0 {
+                        assert!((shown - audio(t)).abs() < 0.11, "{shown} at {t}");
+                    }
+                    last = shown;
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn a_seek_or_a_pause_moves_the_clock_at_once() {
+        for buffer in [512, 2048, 4096] {
+            let mut clock = Clock::default();
+            let start = Instant::now();
+            run(&mut clock, start, 0..120, buffer, |t| 20.0 + t, |_, _| {});
+            let at = |seconds: f64| start + Duration::from_secs_f64(seconds);
+            // Forward, backward, and a short hop back.
+            assert!((clock.at(42.0, true, at(1.01)) - 42.0).abs() < 1e-9);
+            assert!((clock.at(5.0, true, at(1.02)) - 5.0).abs() < 1e-9);
+            assert!((clock.at(4.9, true, at(1.03)) - 4.9).abs() < 1e-9);
+            // Paused, the report is the truth.
+            assert!((clock.at(4.0, false, at(1.04)) - 4.0).abs() < 1e-9);
+            assert!((clock.at(4.0, true, at(1.05)) - 4.0).abs() < 1e-9);
+        }
     }
 
     #[test]

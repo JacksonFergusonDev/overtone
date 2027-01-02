@@ -101,8 +101,9 @@ pub async fn prepare_native_visualizer<R: Runtime>(
 pub fn move_native_visualizer(
     state: State<'_, AppState>,
     area: StageArea,
+    claim: Option<u64>,
 ) -> Result<(), CommandError> {
-    state.stage().set_area(Owner::Visualizer, area)
+    state.stage().set_area(Owner::Visualizer, area, claim)
 }
 
 /// Takes the visualizer down. `claim` orders this against requests to show
@@ -126,10 +127,11 @@ async fn hide<R: Runtime>(
 }
 
 /// Where each control of the deck view goes in a picture of this size, for the
-/// page to label. The page asks again only when the size changes.
+/// page to label. The page asks again only when the size changes. `captions`
+/// keeps room for text about the controls.
 #[tauri::command]
-pub fn deck_layout(width: f32, height: f32) -> DeckLayout {
-    overtone_visualizer::deck::layout(width, height)
+pub fn deck_layout(width: f32, height: f32, captions: Option<bool>) -> DeckLayout {
+    overtone_visualizer::deck::layout(width, height, captions.unwrap_or(false))
 }
 
 /// Shows the deck view behind the page at `area`, returning once it is up.
@@ -160,8 +162,12 @@ pub async fn show_deck<R: Runtime>(
 
 /// Follows the page when the deck view's place in it changes.
 #[tauri::command]
-pub fn move_deck(state: State<'_, AppState>, area: StageArea) -> Result<(), CommandError> {
-    state.stage().set_area(Owner::Deck, area)
+pub fn move_deck(
+    state: State<'_, AppState>,
+    area: StageArea,
+    claim: Option<u64>,
+) -> Result<(), CommandError> {
+    state.stage().set_area(Owner::Deck, area, claim)
 }
 
 /// Takes the deck view down.

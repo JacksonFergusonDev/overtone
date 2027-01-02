@@ -11,6 +11,12 @@ use overtone_model::{
 
 const WIDTH: f32 = 1000.0;
 const HEIGHT: f32 = 450.0;
+/// With captions, a picture at least this wide for its height has them beside
+/// the hardware, in margins of at least this many design units each. A
+/// narrower one gives them a strip below. Both are in proportion, so that the
+/// layout still scales evenly.
+const CAPTION_MARGIN: f32 = 260.0;
+const CAPTION_STRIP: f32 = 0.18;
 
 /// A rectangle in design units.
 type Area = [f32; 4];
@@ -24,7 +30,8 @@ const EQ_RADIUS: f32 = 30.0;
 const EQ_PITCH: f32 = 96.0;
 const EQ_TOP: f32 = 50.0;
 const SEND_RADIUS: f32 = 27.0;
-const LABEL_HEIGHT: f32 = 18.0;
+/// Tall enough for 11 px text in the smallest deck view.
+const LABEL_HEIGHT: f32 = 19.0;
 /// Gap between a knob and its label, clear of the tick ring.
 const LABEL_GAP: f32 = 9.0;
 
@@ -52,7 +59,7 @@ fn deck_items(
         side,
         Tempo,
         [panel_x + 274.0, 160.0, 28.0, 210.0],
-        Some([panel_x + 248.0, 126.0, 58.0, LABEL_HEIGHT]),
+        Some([panel_x + 238.0, 126.0, 68.0, LABEL_HEIGHT]),
     ));
 }
 
@@ -68,7 +75,7 @@ fn channel_items(
     let knob = |x: f32, y: f32, r: f32| {
         (
             [x - r, y - r, 2.0 * r, 2.0 * r],
-            [x - 36.0, y + r + LABEL_GAP, 72.0, LABEL_HEIGHT],
+            [x - 40.0, y + r + LABEL_GAP, 80.0, LABEL_HEIGHT],
         )
     };
     let mut y = EQ_TOP;
@@ -86,13 +93,45 @@ fn channel_items(
     items.push((side, Fader, [outer - 19.0, 204.0, 38.0, 184.0], None));
 }
 
-/// The layout of a picture of `width` × `height`.
-pub fn layout(width: f32, height: f32) -> DeckLayout {
+/// Where the hardware goes in a picture: its scale, its top left corner, and
+/// the room left for captions.
+fn fit(width: f32, height: f32, captions: bool) -> (f32, f32, f32, Vec<LayoutRect>) {
     let width = width.max(0.0);
     let height = height.max(0.0);
-    let scale = (width / WIDTH).min(height / HEIGHT);
+    let beside = width * HEIGHT >= (WIDTH + 2.0 * CAPTION_MARGIN) * height;
+    let strip = if captions && !beside {
+        height * CAPTION_STRIP
+    } else {
+        0.0
+    };
+    let room = height - strip;
+    let scale = (width / WIDTH).min(room / HEIGHT);
     let left = (width - WIDTH * scale) * 0.5;
-    let top = (height - HEIGHT * scale) * 0.5;
+    let top = (room - HEIGHT * scale) * 0.5;
+    let margins = if strip > 0.0 {
+        vec![LayoutRect {
+            x: 0.0,
+            y: room,
+            width,
+            height: strip,
+        }]
+    } else {
+        [0.0, width - left]
+            .map(|x| LayoutRect {
+                x,
+                y: 0.0,
+                width: left,
+                height,
+            })
+            .to_vec()
+    };
+    (scale, left, top, margins)
+}
+
+/// The layout of a picture of `width` × `height`. With `captions`, it keeps
+/// room for text about the controls, which [`DeckLayout::margins`] reports.
+pub fn layout(width: f32, height: f32, captions: bool) -> DeckLayout {
+    let (scale, left, top, margins) = fit(width, height, captions);
     let place = |[x, y, w, h]: Area| LayoutRect {
         x: left + x * scale,
         y: top + y * scale,
@@ -129,26 +168,13 @@ pub fn layout(width: f32, height: f32) -> DeckLayout {
     DeckLayout {
         panels: [PANEL_A, MIXER, PANEL_B].map(place).to_vec(),
         controls,
-        margins: vec![
-            LayoutRect {
-                x: 0.0,
-                y: 0.0,
-                width: left,
-                height,
-            },
-            LayoutRect {
-                x: width - left,
-                y: 0.0,
-                width: left,
-                height,
-            },
-        ],
+        margins,
     }
 }
 
-/// Design units to picture pixels for a picture of this size.
-pub fn scale(width: f32, height: f32) -> f32 {
-    (width / WIDTH).min(height / HEIGHT).max(0.0)
+/// Design units to picture pixels in the [`layout`] of this picture.
+pub fn scale(width: f32, height: f32, captions: bool) -> f32 {
+    fit(width, height, captions).0.max(0.0)
 }
 
 #[cfg(test)]
@@ -180,7 +206,7 @@ mod tests {
 
     #[test]
     fn every_control_of_each_deck_is_there_once() {
-        let layout = layout(1000.0, 450.0);
+        let layout = layout(1000.0, 450.0, false);
         for control in DeckControl::ALL {
             let decks: Vec<_> = layout
                 .controls
@@ -199,8 +225,8 @@ mod tests {
 
     #[test]
     fn nothing_overlaps_and_everything_is_in_bounds() {
-        for (width, height) in SIZES {
-            let layout = layout(width, height);
+        for ((width, height), captions) in SIZES.into_iter().flat_map(|s| [(s, false), (s, true)]) {
+            let layout = layout(width, height, captions);
             let picture = LayoutRect {
                 x: 0.0,
                 y: 0.0,
@@ -233,14 +259,17 @@ mod tests {
 
     #[test]
     fn a_wide_picture_has_side_margins_for_captions() {
-        let wide = layout(2200.0, 600.0);
+        let wide = layout(2200.0, 600.0, false);
         assert!(wide.margins.iter().all(|margin| margin.width > 400.0));
     }
 
     #[test]
     fn scaling_the_picture_scales_the_layout() {
         // The page asks in CSS pixels and the renderer in device pixels.
-        let (css, device) = (layout(626.0, 280.0), layout(626.0 * 2.0, 280.0 * 2.0));
+        let (css, device) = (
+            layout(626.0, 280.0, false),
+            layout(626.0 * 2.0, 280.0 * 2.0, false),
+        );
         for (a, b) in css.controls.iter().zip(&device.controls) {
             for (a, b) in [
                 (a.rect, b.rect),
@@ -254,7 +283,7 @@ mod tests {
 
     #[test]
     fn knobs_stay_readable_in_the_smallest_window() {
-        let layout = layout(626.0, 280.0);
+        let layout = layout(626.0, 280.0, false);
         for item in &layout.controls {
             if matches!(
                 item.id.control,
@@ -262,6 +291,28 @@ mod tests {
             ) {
                 assert!(item.rect.width >= 36.0, "{}", item.rect.width);
             }
+        }
+    }
+
+    #[test]
+    fn captions_get_a_strip_below_only_where_the_sides_are_narrow() {
+        let narrow = layout(626.0, 280.0, true);
+        assert_eq!(narrow.margins.len(), 1);
+        let strip = narrow.margins[0];
+        assert!(strip.height > 40.0 && (strip.y + strip.height - 280.0).abs() < 1e-3);
+        assert!(narrow.panels.iter().all(|panel| !overlap(strip, *panel)));
+
+        let wide = layout(1600.0, 400.0, true);
+        assert_eq!(wide, layout(1600.0, 400.0, false));
+        assert_eq!(wide.margins.len(), 2);
+        assert!(wide.margins[0].width > 200.0);
+    }
+
+    #[test]
+    fn labels_have_room_for_readable_text_in_the_smallest_window() {
+        let labels = layout(618.0, 280.0, false).controls.into_iter();
+        for label in labels.filter_map(|item| item.label) {
+            assert!(label.height >= 11.0, "{}", label.height);
         }
     }
 }

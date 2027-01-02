@@ -45,7 +45,7 @@ export const visualizerCommands = {
   prepareNativeVisualizer: (visualizer: string) =>
     invoke<void>("prepare_native_visualizer", { visualizer }),
   moveNativeVisualizer: (area: StageArea) =>
-    invoke<void>("move_native_visualizer", { area }),
+    invoke<void>("move_native_visualizer", { area, claim: claim() }),
   hideNativeVisualizer: () =>
     invoke<void>("hide_native_visualizer", { claim: claim() }),
   /** Where the deck view's controls go in a picture of this size. */
@@ -63,7 +63,8 @@ export const visualizerCommands = {
       reducedMotion,
       claim: claim(),
     }),
-  moveDeck: (area: StageArea) => invoke<void>("move_deck", { area }),
+  moveDeck: (area: StageArea) =>
+    invoke<void>("move_deck", { area, claim: claim() }),
   hideDeck: () => invoke<void>("hide_deck", { claim: claim() }),
   /** Morphs the native visualizer to its next look. */
   nextNativeLook: () => invoke<void>("next_native_look"),

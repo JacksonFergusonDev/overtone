@@ -111,15 +111,15 @@ pub struct Stage {
         target_os = "linux"
     ))]
     renderer: slot::Slot<renderer::Renderer>,
-    /// The last place each view asked for, which a renderer that was still
-    /// starting hasn't heard.
+    /// Where each view last asked to be, shared with the main thread's moves.
+    /// Locked after `owners` where both are, and only briefly.
     #[cfg(any(
         target_os = "macos",
         target_os = "android",
         target_os = "windows",
         target_os = "linux"
     ))]
-    moved: Mutex<[Option<StageArea>; 2]>,
+    places: std::sync::Arc<Mutex<owner::Places>>,
     /// Which view has the stage. Locked before `renderer` where both are, and
     /// never while waiting for the main thread.
     #[cfg(any(
@@ -309,17 +309,17 @@ impl Stage {
         let Some(claim) = self.owners()?.show(owner, claim) else {
             return Ok(());
         };
-        self.move_to(owner, None)?;
+        self.note(owner, Some(claim), area)?;
         let renderer = self.renderer(webview, player)?;
-        let area = self.move_to(owner, None)?.unwrap_or(area);
-        // May ask the main thread, so before the lock.
-        let pixels = renderer.pixels(area);
+        // Asks the main thread, so before the lock.
+        let scale = renderer.scale();
         let answer = {
             let owners = self.owners()?;
             if !owners.holds(owner, claim) {
                 return Ok(());
             }
-            renderer.place(area, pixels);
+            // The newest place, which may not be the one this show came with.
+            renderer.place(&self.places, owner, scale);
             // Visible first, so that Linux's drawing area takes the first
             // frames.
             renderer.set_visible(true);
@@ -410,26 +410,33 @@ impl Stage {
             .map_err(|_| CommandError::internal("cover tint lock poisoned"))
     }
 
-    /// Follows `owner`'s place in the page.
-    pub fn set_area(&self, owner: Owner, area: StageArea) -> Result<(), CommandError> {
-        self.move_to(owner, Some(area))?;
-        if !self.owners()?.may_move(owner) {
-            return Ok(());
-        }
-        self.with(|renderer| renderer.place(area, renderer.pixels(area)))
-    }
-
-    /// Notes the last place asked for, and returns the one before.
-    fn move_to(
+    /// Follows `owner`'s place in the page. `number` orders it among the
+    /// page's requests.
+    pub fn set_area(
         &self,
         owner: Owner,
-        area: Option<StageArea>,
-    ) -> Result<Option<StageArea>, CommandError> {
-        let mut moved = self
-            .moved
+        area: StageArea,
+        number: Option<u64>,
+    ) -> Result<(), CommandError> {
+        self.note(owner, number, area)?;
+        let Some(renderer) = self.lock()?.clone() else {
+            return Ok(());
+        };
+        let scale = renderer.scale();
+        // Under the lock, so the sizes reach the renderer in order.
+        let owners = self.owners()?;
+        if owners.may_move(owner) {
+            renderer.place(&self.places, owner, scale);
+        }
+        Ok(())
+    }
+
+    fn note(&self, owner: Owner, number: Option<u64>, area: StageArea) -> Result<(), CommandError> {
+        self.places
             .lock()
-            .map_err(|_| CommandError::internal("visualizer area lock poisoned"))?;
-        Ok(std::mem::replace(&mut moved[owner as usize], area))
+            .map_err(|_| CommandError::internal("visualizer area lock poisoned"))?
+            .note(owner, number, area);
+        Ok(())
     }
 
     /// Takes `owner`'s picture down, if it is the one up.
@@ -538,7 +545,12 @@ impl Stage {
         Ok(())
     }
 
-    pub fn set_area(&self, _owner: Owner, _area: StageArea) -> Result<(), CommandError> {
+    pub fn set_area(
+        &self,
+        _owner: Owner,
+        _area: StageArea,
+        _number: Option<u64>,
+    ) -> Result<(), CommandError> {
         Ok(())
     }
 

@@ -143,6 +143,8 @@ pub struct DeckPainter {
     uniform: wgpu::Buffer,
     items: wgpu::Buffer,
     bindings: wgpu::BindGroup,
+    /// Whether the layout keeps room for captions.
+    captions: bool,
 }
 
 impl DeckPainter {
@@ -200,7 +202,14 @@ impl DeckPainter {
             uniform,
             items,
             bindings,
+            captions: false,
         }
+    }
+
+    /// Keeps room for captions, as the page's layout must then too. Off at
+    /// first.
+    pub fn set_captions(&mut self, captions: bool) {
+        self.captions = captions;
     }
 
     /// The format of the targets it draws to.
@@ -220,12 +229,12 @@ impl DeckPainter {
     ) {
         #[allow(clippy::cast_precision_loss)]
         let (width, height) = (size.0 as f32, size.1 as f32);
-        let items = items(&layout(width, height), pose, colors);
+        let items = items(&layout(width, height, self.captions), pose, colors);
         queue.write_buffer(&self.items, 0, bytemuck::cast_slice(&items));
         queue.write_buffer(
             &self.uniform,
             0,
-            bytemuck::cast_slice(&[width, height, scale(width, height), 0.0]),
+            bytemuck::cast_slice(&[width, height, scale(width, height, self.captions), 0.0]),
         );
         let [r, g, b, _] = linear(colors.background).map(f64::from);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -272,7 +281,7 @@ mod tests {
 
     #[test]
     fn every_control_gets_its_value() {
-        let layout = layout(1000.0, 450.0);
+        let layout = layout(1000.0, 450.0, false);
         let mut pose = DeckPose::default();
         pose.b.value[DeckControl::Low as usize] = -150.0;
         pose.b.lit[DeckControl::Low as usize] = 1.0;

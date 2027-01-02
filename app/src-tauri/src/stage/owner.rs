@@ -5,11 +5,33 @@
 //! of its own. So every request carries a claim, a number that only grows in
 //! the page, and an older request never undoes a newer one.
 
+use crate::ipc::StageArea;
+
 /// A view that draws on the native stage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Owner {
     Visualizer,
     Deck,
+}
+
+/// The newest place in the page each view has asked for. Requests are numbered
+/// like claims, so one that is handled late doesn't move the picture back.
+#[derive(Debug, Default)]
+pub struct Places([Option<(u64, StageArea)>; 2]);
+
+impl Places {
+    /// A request without a number is the newest.
+    pub fn note(&mut self, owner: Owner, number: Option<u64>, area: StageArea) {
+        let held = &mut self.0[owner as usize];
+        let number = number.unwrap_or_else(|| held.map_or(0, |(number, _)| number));
+        if held.is_none_or(|(newest, _)| number >= newest) {
+            *held = Some((number, area));
+        }
+    }
+
+    pub fn newest(&self, owner: Owner) -> Option<StageArea> {
+        self.0[owner as usize].map(|(_, area)| area)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -119,6 +141,25 @@ mod tests {
         stage.show(Deck, Some(5));
         assert_eq!(stage.show(Visualizer, Some(4)), None);
         assert!(stage.holds(Deck, 5));
+    }
+
+    #[test]
+    fn a_show_handled_after_a_later_move_keeps_the_moves_place() {
+        let area = |y| StageArea {
+            x: 0.0,
+            y,
+            width: 600.0,
+            height: 280.0,
+            page_height: 560.0,
+        };
+        let mut places = Places::default();
+        // The move, asked for second, gets there first.
+        places.note(Deck, Some(2), area(-40.0));
+        places.note(Deck, Some(1), area(0.0));
+        assert_eq!(places.newest(Deck), Some(area(-40.0)));
+        assert_eq!(places.newest(Visualizer), None);
+        places.note(Deck, None, area(5.0));
+        assert_eq!(places.newest(Deck), Some(area(5.0)));
     }
 
     #[test]
