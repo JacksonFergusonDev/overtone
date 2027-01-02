@@ -16,15 +16,31 @@ import { vibeWithDescendants } from "./vibes";
 
 export const STRETCH_WARNING_PCT = 6.0;
 
-export const TRANSITION_PRESET_ORDER: readonly DoubleTransitionPreset[] = [
-  "breakdown_blend",
-  "drop_switchup",
-  "double_drop",
-  "extended_phrase",
-  "filter_sweep",
-  "echo_out_wash",
-  "eq_blend",
+/** The presets as the controls group them. `E` cycles them in this order. */
+export const TRANSITION_PRESET_GROUPS: readonly {
+  label: string;
+  presets: readonly DoubleTransitionPreset[];
+}[] = [
+  {
+    label: "Blend",
+    presets: ["breakdown_blend", "extended_phrase", "eq_blend", "filter_sweep"],
+  },
+  { label: "Cut", presets: ["drop_switchup", "double_drop"] },
+  {
+    label: "Effects",
+    presets: [
+      "echo_out_wash",
+      "echo_out",
+      "reverb_out",
+      "backspin",
+      "brake",
+      "loop_roll",
+    ],
+  },
 ];
+
+export const TRANSITION_PRESET_ORDER: readonly DoubleTransitionPreset[] =
+  TRANSITION_PRESET_GROUPS.flatMap((group) => group.presets);
 
 export const TRANSITION_PRESET_LABELS: Record<DoubleTransitionPreset, string> =
   {
@@ -35,6 +51,11 @@ export const TRANSITION_PRESET_LABELS: Record<DoubleTransitionPreset, string> =
     filter_sweep: "Filter Sweep",
     echo_out_wash: "Echo Wash",
     eq_blend: "EQ Blend",
+    backspin: "Backspin",
+    brake: "Brake",
+    echo_out: "Echo Out",
+    reverb_out: "Reverb Out",
+    loop_roll: "Loop Roll",
   };
 
 export const TRANSITION_PRESET_DESCRIPTIONS: Record<
@@ -55,6 +76,16 @@ export const TRANSITION_PRESET_DESCRIPTIONS: Record<
     "4-bar dotted 3/4 beat-synced stereo echo and plate reverb wash on Deck A whose wet tail rings over Deck B's drop",
   eq_blend:
     "EQ only: Deck B fades in over 8 bars with Low off and Mid and High turned down, the two decks swap EQ on the drop, then Deck A fades out over 8 bars",
+  backspin:
+    "Deck A's platter is thrown backwards over the last 2 beats and slows with friction, then Deck B lands on Drop 0",
+  brake:
+    "Deck A brakes to a stop over the last bar, its pitch falling, then Deck B lands on Drop 0",
+  echo_out:
+    "Echo only: the echo rises on Deck A over the last bar, its fader cuts on Drop 0, and the repeats ring over Deck B",
+  reverb_out:
+    "Reverb only: Deck A loses its lows and fades into a long tail over 4 bars that Deck B comes in over",
+  loop_roll:
+    "Deck A loops a beat over the last bar, halving it down to 1/8 of a beat, then Deck B lands on Drop 0",
 };
 
 /** Degrees an EQ knob travels each side of noon. */
@@ -82,6 +113,13 @@ const EQ_BLEND_MAX_FADE_BARS = 16;
 const EQ_LOW_OFF_DEG = -150;
 const EQ_TURNED_DOWN_DEG = -30;
 
+/** Fastest reverse speed a backspin reaches, matching `platter.rs`. */
+const BACKSPIN_PEAK_SPEED = 4;
+const BACKSPIN_THROW = 0.15;
+const ROLL_LOOP_BARS = [0.25, 0.125, 0.0625, 0.03125] as const;
+const ROLL_LOOP_STARTS = [0, 0.5, 0.75, 0.875] as const;
+const SOURCE_RELEASE_SEC = 0.15;
+
 export const DURATION_OPTIONS: readonly { value: number; label: string }[] = [
   { value: 0, label: "Cut" },
   { value: 0.25, label: "1b" },
@@ -95,6 +133,35 @@ export const DURATION_OPTIONS: readonly { value: number; label: string }[] = [
 export const EQ_BLEND_DURATION_OPTIONS = DURATION_OPTIONS.filter(
   (option) => option.value >= 4 && option.value <= EQ_BLEND_MAX_FADE_BARS,
 );
+
+const BEAT = { value: 0.25, label: "1 beat" };
+const TWO_BEATS = { value: 0.5, label: "2 beats" };
+const ONE_BAR = { value: 1, label: "1 bar" };
+const TWO_BARS = { value: 2, label: "2 bars" };
+const FOUR_BARS = { value: 4, label: "4 bars" };
+const EIGHT_BARS = { value: 8, label: "8 bars" };
+
+/** The window lengths **Tune** offers for `preset`. */
+export function durationOptions(
+  preset: DoubleTransitionPreset,
+): readonly { value: number; label: string }[] {
+  switch (preset) {
+    case "eq_blend":
+      return EQ_BLEND_DURATION_OPTIONS;
+    case "backspin":
+      return [BEAT, TWO_BEATS, ONE_BAR];
+    case "brake":
+      return [BEAT, TWO_BEATS, ONE_BAR, TWO_BARS];
+    case "echo_out":
+      return [BEAT, ONE_BAR, TWO_BARS, FOUR_BARS];
+    case "reverb_out":
+      return [TWO_BARS, FOUR_BARS, EIGHT_BARS];
+    case "loop_roll":
+      return [ONE_BAR, TWO_BARS, FOUR_BARS];
+    default:
+      return DURATION_OPTIONS;
+  }
+}
 
 export const EQ_SWAP_OPTIONS: readonly { value: number; label: string }[] = [
   { value: 0, label: "Instant" },
@@ -271,6 +338,86 @@ export function defaultTransitionConfig(
         vocal_ducking: false,
         eq_swap_bars: 0,
       };
+    case "backspin":
+      return {
+        preset,
+        anchor: "pre_drop",
+        duration_bars: 0.5,
+        curve: "linear",
+        filter_sweep: 0,
+        filter_resonance: 0,
+        echo_division: "half",
+        echo_wet: 0,
+        echo_feedback: 0.4,
+        reverb_wet: 0,
+        reverb_decay: 0.5,
+        vocal_ducking: false,
+        eq_swap_bars: 0,
+      };
+    case "brake":
+      return {
+        preset,
+        anchor: "pre_drop",
+        duration_bars: 1,
+        curve: "linear",
+        filter_sweep: 0,
+        filter_resonance: 0,
+        echo_division: "half",
+        echo_wet: 0,
+        echo_feedback: 0.4,
+        reverb_wet: 0,
+        reverb_decay: 0.5,
+        vocal_ducking: false,
+        eq_swap_bars: 0,
+      };
+    case "echo_out":
+      return {
+        preset,
+        anchor: "pre_drop",
+        duration_bars: 1,
+        curve: "linear",
+        filter_sweep: 0,
+        filter_resonance: 0,
+        echo_division: "three_quarter",
+        echo_wet: 0.9,
+        echo_feedback: 0.65,
+        reverb_wet: 0,
+        reverb_decay: 0.5,
+        vocal_ducking: false,
+        eq_swap_bars: 0,
+      };
+    case "reverb_out":
+      return {
+        preset,
+        anchor: "pre_drop",
+        duration_bars: 4,
+        curve: "linear",
+        filter_sweep: 0,
+        filter_resonance: 0,
+        echo_division: "half",
+        echo_wet: 0,
+        echo_feedback: 0.4,
+        reverb_wet: 0.9,
+        reverb_decay: 0.88,
+        vocal_ducking: false,
+        eq_swap_bars: 0,
+      };
+    case "loop_roll":
+      return {
+        preset,
+        anchor: "pre_drop",
+        duration_bars: 1,
+        curve: "linear",
+        filter_sweep: 0,
+        filter_resonance: 0,
+        echo_division: "half",
+        echo_wet: 0,
+        echo_feedback: 0.4,
+        reverb_wet: 0,
+        reverb_decay: 0.5,
+        vocal_ducking: false,
+        eq_swap_bars: 0,
+      };
   }
 }
 
@@ -298,7 +445,9 @@ export function isTransitionCustomized(
 /** Compact duration label for waveform pills, e.g. `"8b"`, `"1b"`, or `"Cut"`. */
 export function formatTransitionDuration(durationBars: number): string {
   if (durationBars <= 0.001) return "Cut";
-  if (Math.abs(durationBars - 0.25) < 0.01) return "1b";
+  if (Math.abs(durationBars - 0.25) < 0.01) return "1 beat";
+  if (Math.abs(durationBars - 0.5) < 0.01) return "2 beats";
+  if (Math.abs(durationBars - 1) < 0.01) return "1 bar";
   return `${Math.round(durationBars)}b`;
 }
 
@@ -392,11 +541,78 @@ export interface DeckTransitionState {
   filter: number;
   echoSend: number;
   reverbSend: number;
+  /**
+   * Bars between where the deck reads its track and where it would playing
+   * normally (negative is earlier).
+   */
+  sourceOffsetBars: number;
+  /** `1` normal, `0` stopped, negative in reverse. A loop roll leaves it at `1`. */
+  platterSpeed: number;
+  /** Length of the loop the deck is repeating, in bars; `0` when not looping. */
+  loopBars: number;
 }
 
 export interface TransitionEvaluation {
   a: DeckTransitionState;
   b: DeckTransitionState;
+}
+
+type DeckSource = Pick<
+  DeckTransitionState,
+  "sourceOffsetBars" | "platterSpeed" | "loopBars"
+>;
+
+const NORMAL_SOURCE: DeckSource = {
+  sourceOffsetBars: 0,
+  platterSpeed: 1,
+  loopBars: 0,
+};
+
+/** A platter thrown backwards, matching `platter::backspin`. */
+function backspinSource(elapsed: number, span: number): DeckSource {
+  const u = clamp01(elapsed / span);
+  const peak = BACKSPIN_PEAK_SPEED;
+  const throwEnd = BACKSPIN_THROW;
+  let speed: number;
+  let travel: number;
+  if (u < throwEnd) {
+    speed = 1 - ((peak + 1) * u) / throwEnd;
+    travel = u - ((peak + 1) * u * u) / (2 * throwEnd);
+  } else {
+    const v = (u - throwEnd) / (1 - throwEnd);
+    speed = -peak * (1 - v);
+    travel =
+      0.5 * throwEnd * (1 - peak) - peak * (1 - throwEnd) * (v - 0.5 * v * v);
+  }
+  return {
+    sourceOffsetBars: span * travel - elapsed,
+    platterSpeed: speed,
+    loopBars: 0,
+  };
+}
+
+/** A platter braked to a stop, matching `platter::brake`. */
+function brakeSource(elapsed: number, span: number): DeckSource {
+  const u = clamp01(elapsed / span);
+  return {
+    sourceOffsetBars: span * (u - 0.5 * u * u) - elapsed,
+    platterSpeed: 1 - u,
+    loopBars: 0,
+  };
+}
+
+/** A halving loop that engaged `elapsedBars` ago, matching `platter::loop_roll`. */
+function loopRollSource(elapsedBars: number, span: number): DeckSource {
+  const elapsed = Math.max(0, elapsedBars);
+  let stage = 0;
+  ROLL_LOOP_STARTS.forEach((start, i) => {
+    if (elapsed >= start * span) stage = i;
+  });
+  const stageStart = ROLL_LOOP_STARTS[stage] * span;
+  const length = ROLL_LOOP_BARS[stage];
+  const passStart =
+    stageStart + Math.floor((elapsed - stageStart) / length) * length;
+  return { sourceOffsetBars: 0 - passStart, platterSpeed: 1, loopBars: length };
 }
 
 const FULL_DECK: DeckTransitionState = {
@@ -407,6 +623,7 @@ const FULL_DECK: DeckTransitionState = {
   filter: 0,
   echoSend: 0,
   reverbSend: 0,
+  ...NORMAL_SOURCE,
 };
 
 const SILENT_DECK: DeckTransitionState = {
@@ -417,6 +634,7 @@ const SILENT_DECK: DeckTransitionState = {
   filter: 0,
   echoSend: 0,
   reverbSend: 0,
+  ...NORMAL_SOURCE,
 };
 
 function clamp01(value: number): number {
@@ -543,6 +761,7 @@ export function evaluateTransition(
           filter: config.filter_sweep * hpfT,
           echoSend: barRel < endBar ? config.echo_wet * hpfT : 0,
           reverbSend: config.reverb_wet * revEnv,
+          ...NORMAL_SOURCE,
         },
         b: {
           fader: faderB,
@@ -552,6 +771,7 @@ export function evaluateTransition(
           filter: 0,
           echoSend: 0,
           reverbSend: 0.5 * config.reverb_wet * revEnv,
+          ...NORMAL_SOURCE,
         },
       };
     }
@@ -572,6 +792,7 @@ export function evaluateTransition(
             filter: config.filter_sweep * u,
             echoSend: config.echo_wet * kiss,
             reverbSend: config.reverb_wet * kiss,
+            ...NORMAL_SOURCE,
           },
           b: {
             fader: 0.55 * u,
@@ -581,6 +802,7 @@ export function evaluateTransition(
             filter: 0,
             echoSend: 0,
             reverbSend: 0,
+            ...NORMAL_SOURCE,
           },
         };
       }
@@ -595,6 +817,7 @@ export function evaluateTransition(
           filter: span <= 1e-4 ? 0 : config.filter_sweep * (1 - cut),
           echoSend: 0,
           reverbSend: 0,
+          ...NORMAL_SOURCE,
         },
         b: {
           fader: bPre + (1 - bPre) * cut,
@@ -604,6 +827,7 @@ export function evaluateTransition(
           filter: 0,
           echoSend: 0,
           reverbSend: 0,
+          ...NORMAL_SOURCE,
         },
       };
     }
@@ -625,6 +849,7 @@ export function evaluateTransition(
             filter: -config.filter_sweep * (1 - u),
             echoSend: 0,
             reverbSend: 0,
+            ...NORMAL_SOURCE,
           },
         };
       }
@@ -643,6 +868,7 @@ export function evaluateTransition(
             filter: 0,
             echoSend: 0,
             reverbSend: 0,
+            ...NORMAL_SOURCE,
           },
         };
       }
@@ -655,6 +881,7 @@ export function evaluateTransition(
           filter: 0,
           echoSend: 0,
           reverbSend: 0,
+          ...NORMAL_SOURCE,
         },
         b: {
           fader: cut,
@@ -664,6 +891,7 @@ export function evaluateTransition(
           filter: 0,
           echoSend: 0,
           reverbSend: 0,
+          ...NORMAL_SOURCE,
         },
       };
     }
@@ -700,6 +928,7 @@ export function evaluateTransition(
             filter: -config.filter_sweep * (1 - u1),
             echoSend: 0,
             reverbSend: 0,
+            ...NORMAL_SOURCE,
           },
         };
       }
@@ -716,6 +945,7 @@ export function evaluateTransition(
           filter: 0,
           echoSend: 0,
           reverbSend: 0,
+          ...NORMAL_SOURCE,
         },
         b: {
           fader: midCut,
@@ -725,6 +955,7 @@ export function evaluateTransition(
           filter: 0,
           echoSend: 0,
           reverbSend: 0,
+          ...NORMAL_SOURCE,
         },
       };
     }
@@ -764,6 +995,7 @@ export function evaluateTransition(
           filter: config.filter_sweep * u,
           echoSend: 0,
           reverbSend: 0,
+          ...NORMAL_SOURCE,
         },
         b: {
           fader: faderB,
@@ -773,6 +1005,7 @@ export function evaluateTransition(
           filter: -config.filter_sweep * (1 - u),
           echoSend: 0,
           reverbSend: 0,
+          ...NORMAL_SOURCE,
         },
       };
     }
@@ -793,6 +1026,7 @@ export function evaluateTransition(
             filter: span <= 1e-4 ? 0 : config.filter_sweep,
             echoSend: 0,
             reverbSend: 0,
+            ...NORMAL_SOURCE,
           },
           b: {
             fader: cut,
@@ -802,6 +1036,7 @@ export function evaluateTransition(
             filter: 0,
             echoSend: 0,
             reverbSend: 0,
+            ...NORMAL_SOURCE,
           },
         };
       }
@@ -819,9 +1054,47 @@ export function evaluateTransition(
           filter: config.filter_sweep * u,
           echoSend: config.echo_wet * u,
           reverbSend: config.reverb_wet * u,
+          ...NORMAL_SOURCE,
         },
         b: { ...SILENT_DECK },
       };
+    }
+
+    case "backspin":
+    case "brake":
+    case "echo_out":
+    case "reverb_out":
+    case "loop_roll": {
+      const cut = cutRamp(barRel, endBar, barSec);
+      const a = { ...FULL_DECK, fader: 1 - cut, low: 1 - cut };
+      const b = { ...FULL_DECK, fader: cut, low: cut };
+      if (span > 1e-4 && barRel > startBar) {
+        const elapsed = barRel - startBar;
+        const u = clamp01(elapsed / span);
+        const released =
+          barRel >= endBar + SOURCE_RELEASE_SEC / Math.max(barSec, 0.1);
+        const sending = barRel < endBar;
+        if (config.preset === "backspin" && !released) {
+          Object.assign(a, backspinSource(elapsed, span));
+        } else if (config.preset === "brake" && !released) {
+          Object.assign(a, brakeSource(elapsed, span));
+        } else if (config.preset === "loop_roll" && !released) {
+          // Halves round up, as in the Rust engine.
+          const engaged = Math.floor(startBar * 4 + 0.5) / 4;
+          Object.assign(a, loopRollSource(barRel - engaged, span));
+        } else if (config.preset === "echo_out" && sending) {
+          a.echoSend = config.echo_wet * Math.sin(u * Math.PI * 0.5);
+        } else if (config.preset === "reverb_out") {
+          a.low = eqGainFromAngle(EQ_LOW_OFF_DEG * Math.min(1, u / 0.25));
+          a.fader = 1 - clamp01((u - 0.5) / 0.5);
+          if (sending) {
+            a.reverbSend =
+              config.reverb_wet *
+              Math.sin(Math.min(1, u / 0.5) * Math.PI * 0.5);
+          }
+        }
+      }
+      return { a, b };
     }
 
     case "eq_blend": {

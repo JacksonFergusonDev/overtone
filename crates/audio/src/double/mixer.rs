@@ -8,8 +8,13 @@ use overtone_model::DoubleLiveControls;
 
 use super::dsp::{DeckGains, SoftLimiter, ThreeBandIsolator};
 use super::fx::{BeatSyncedEcho, DattorroPlate, StereoTptSvf, echo_delay_sec};
+use super::platter::DeckSource;
 pub use super::transition::VOCAL_ACTIVE_THRESHOLD;
-use super::transition::{TransitionFrameTarget, evaluate_transition};
+use super::transition::{TransitionFrameTarget, deck_a_source, duck_vocals, evaluate_moves};
+use super::varispeed;
+
+/// Platter speed below which a deck's output fades out, as a stopped record makes no sound.
+const PLATTER_MUTE_SPEED: f32 = 0.08;
 
 /// Canonical internal sample rate for Quick Double deck buffers (`48 kHz`).
 pub const CANONICAL_SAMPLE_RATE: u32 = 48_000;
@@ -62,6 +67,42 @@ impl DoubleDeckAudio {
         }
         let (l1, r1) = self.sample_at(idx + 1);
         (l0 + frac * (l1 - l0), r0 + frac * (r1 - r0))
+    }
+
+    /// Reads the deck where its platter or loop has it. `normal_pos` is where it would read
+    /// playing normally, and `rate` is source frames per output frame at normal speed.
+    fn sample_moved(
+        &self,
+        normal_pos: f64,
+        source: DeckSource,
+        bar_frames: f64,
+        rate: f64,
+    ) -> (f32, f32) {
+        let pos = normal_pos + source.offset_bars * bar_frames;
+        if source.speed.to_bits() != 1.0_f32.to_bits() {
+            // Eased, because a corner here ticks each time a backspin reverses.
+            let level = (source.speed.abs() / PLATTER_MUTE_SPEED).min(1.0);
+            let gain = level * level * (3.0 - 2.0 * level);
+            let (l, r) = varispeed::read(&self.samples, pos, f64::from(source.speed) * rate);
+            return (l * gain, r * gain);
+        }
+        // A loop plays at normal speed, so whole frames stay untouched as they do elsewhere.
+        let read = |pos: f64| {
+            if rate.to_bits() == 1.0_f64.to_bits() {
+                #[allow(clippy::cast_possible_truncation)]
+                let idx = pos.round() as isize;
+                self.sample_at(idx)
+            } else {
+                self.sample_lerp(pos)
+            }
+        };
+        let (mut l, mut r) = read(pos);
+        if source.splice_gain > 0.0 {
+            let (pl, pr) = read(normal_pos + source.splice_offset_bars * bar_frames);
+            l += source.splice_gain * (pl - l);
+            r += source.splice_gain * (pr - r);
+        }
+        (l, r)
     }
 
     #[inline]
@@ -128,6 +169,12 @@ pub struct DoubleMixer {
     prev_shift_b: isize,
     xfade_remaining: usize,
     xfade_total: usize,
+    /// The controls that place Deck A's platter or loop, and the ones it is crossfading
+    /// away from. They trail [`Self::controls`] while an earlier crossfade finishes.
+    source_a: DoubleLiveControls,
+    prev_source_a: DoubleLiveControls,
+    /// Frames left of the [`Self::xfade_total`] crossfade after Deck A's position jumped.
+    xfade_a_remaining: usize,
 }
 
 impl DoubleMixer {
@@ -144,6 +191,8 @@ impl DoubleMixer {
         let smooth_alpha = (1.0 - (-1.0 / (0.006 * f64::from(out_sr))).exp()) as f32;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let xfade_total = ((0.008 * f64::from(out_sr)).round() as usize).max(32);
+
+        varispeed::prepare();
 
         let mut mixer = Self {
             session,
@@ -169,6 +218,9 @@ impl DoubleMixer {
             prev_shift_b: shift,
             xfade_remaining: 0,
             xfade_total,
+            source_a: controls,
+            prev_source_a: controls,
+            xfade_a_remaining: 0,
         };
         mixer.reset_dsp_at_cursor();
         mixer
@@ -231,6 +283,8 @@ impl DoubleMixer {
         self.out_cursor = out_frame.min(self.out_total_frames);
         self.xfade_remaining = 0;
         self.prev_shift_b = self.active_shift_b;
+        self.source_a = self.controls;
+        self.xfade_a_remaining = 0;
         self.reset_dsp_at_cursor();
     }
 
@@ -244,11 +298,38 @@ impl DoubleMixer {
             self.xfade_remaining = self.xfade_total;
         }
         self.controls = next;
+        if self.xfade_a_remaining == 0 {
+            self.follow_source_controls();
+        }
+    }
+
+    /// Where `controls` have Deck A's platter or loop at `src_pos`.
+    #[inline]
+    fn source_at(&self, controls: DoubleLiveControls, src_pos: f64) -> DeckSource {
+        let bar_frames = self.session.bar_frames.max(1) as f64;
+        #[allow(clippy::cast_possible_truncation)]
+        let bar_sec = self.bar_sec_f64() as f32;
+        deck_a_source(
+            controls.transition,
+            (src_pos - self.session.drop_frame as f64) / bar_frames,
+            bar_sec,
+            controls.solo,
+        )
+    }
+
+    /// Moves Deck A over to the current controls, crossfading if that makes it jump.
+    fn follow_source_controls(&mut self) {
+        let src_pos = self.out_to_src_frame(self.out_cursor);
+        if self.source_at(self.source_a, src_pos) != self.source_at(self.controls, src_pos) {
+            self.prev_source_a = self.source_a;
+            self.xfade_a_remaining = self.xfade_total;
+        }
+        self.source_a = self.controls;
     }
 
     fn reset_dsp_at_cursor(&mut self) {
         let src_pos = self.out_to_src_frame(self.out_cursor);
-        let target = self.evaluate_at(src_pos, 0.0, 0.0);
+        let target = self.evaluate_at(src_pos);
         self.iso_a.reset(DeckGains {
             low: target.deck_a.low,
             mid: target.deck_a.mid,
@@ -285,20 +366,18 @@ impl DoubleMixer {
     }
 
     #[inline]
-    fn evaluate_at(&self, src_pos: f64, vocal_a: f32, vocal_b: f32) -> TransitionFrameTarget {
+    fn evaluate_at(&self, src_pos: f64) -> TransitionFrameTarget {
         let bar_frames = self.session.bar_frames.max(1) as f64;
         #[allow(clippy::cast_possible_truncation)]
         let bar_rel = ((src_pos - self.session.drop_frame as f64) / bar_frames) as f32;
         #[allow(clippy::cast_possible_truncation)]
         let bar_sec = self.bar_sec_f64() as f32;
-        evaluate_transition(
+        evaluate_moves(
             self.controls.transition,
             bar_rel,
             bar_sec,
             self.controls.bass_owner,
             self.controls.solo,
-            vocal_a,
-            vocal_b,
         )
     }
 
@@ -323,6 +402,8 @@ impl DoubleMixer {
         let cfg = self.controls.transition;
         let delay_sec = echo_delay_sec(self.bar_sec_f64(), cfg.echo_division);
         let alpha = self.smooth_alpha;
+        let bar_frames = self.session.bar_frames.max(1) as f64;
+        let rate = f64::from(self.session.sample_rate) / f64::from(self.out_sr);
 
         for _ in 0..count {
             let src_pos = self.out_to_src_frame(self.out_cursor);
@@ -330,13 +411,37 @@ impl DoubleMixer {
             let src_idx = src_pos.round() as isize;
             let rel_from_drop = src_idx - drop_isize;
 
-            let idx_a = anchor_a.saturating_add(rel_from_drop);
             let idx_b = anchor_b
                 .saturating_add(rel_from_drop)
                 .saturating_sub(self.active_shift_b);
 
+            let mut target = self.evaluate_at(src_pos);
+            // Only Deck A's platter and loop ever move. Playing normally, this reads the
+            // same frames as Deck B does below.
+            let normal_a = anchor_a as f64 + src_pos - self.session.drop_frame as f64;
+            let source = self.source_at(self.source_a, src_pos);
+            let (mut al, mut ar) = self
+                .session
+                .deck_a
+                .sample_moved(normal_a, source, bar_frames, rate);
+            #[allow(clippy::cast_possible_truncation)]
+            let read_idx_a = (normal_a + source.offset_bars * bar_frames).round() as isize;
+            if self.xfade_a_remaining > 0 {
+                let prev = self.source_at(self.prev_source_a, src_pos);
+                let (pl, pr) = self
+                    .session
+                    .deck_a
+                    .sample_moved(normal_a, prev, bar_frames, rate);
+                let w_prev = self.xfade_a_remaining as f32 / self.xfade_total as f32;
+                al += w_prev * (pl - al);
+                ar += w_prev * (pr - ar);
+                self.xfade_a_remaining -= 1;
+                if self.xfade_a_remaining == 0 {
+                    self.follow_source_controls();
+                }
+            }
+
             let (raw_al, raw_ar, raw_bl, raw_br) = if same_rate {
-                let (al, ar) = self.session.deck_a.sample_at(idx_a);
                 let (mut bl, mut br) = self.session.deck_b.sample_at(idx_b);
                 if self.xfade_remaining > 0 {
                     let prev_idx_b = anchor_b
@@ -352,7 +457,6 @@ impl DoubleMixer {
                 (al, ar, bl, br)
             } else {
                 let rel_f64 = src_pos - self.session.drop_frame as f64;
-                let (al, ar) = self.session.deck_a.sample_lerp(anchor_a as f64 + rel_f64);
                 let pos_b = anchor_b as f64 + rel_f64 - self.active_shift_b as f64;
                 let (mut bl, mut br) = self.session.deck_b.sample_lerp(pos_b);
                 if self.xfade_remaining > 0 {
@@ -369,14 +473,14 @@ impl DoubleMixer {
 
             let (va, vb) = if cfg.vocal_ducking {
                 (
-                    self.session.deck_a.vocal_at(idx_a, step_frames),
+                    self.session.deck_a.vocal_at(read_idx_a, step_frames),
                     self.session.deck_b.vocal_at(idx_b, step_frames),
                 )
             } else {
                 (0.0, 0.0)
             };
 
-            let target = self.evaluate_at(src_pos, va, vb);
+            duck_vocals(&mut target, cfg, va, vb);
 
             // Per-deck chain: raw * trim_gain -> ThreeBandIsolator -> StereoTptSvf.
             let (iso_al, iso_ar) = self.iso_a.process_frame(
@@ -629,5 +733,263 @@ mod tests {
             seek_peak < 1e-5,
             "seek failed to clear FX tails, got peak {seek_peak}"
         );
+    }
+
+    /// A session with 1 s bars, the drop after 4 of them, and Deck B silent.
+    fn effect_session(preset: DoubleTransitionPreset, deck_a: Vec<f32>) -> DoubleSession {
+        let silent = vec![0.0_f32; deck_a.len()];
+        let mut session = make_session(deck_a, silent, 4 * 48_000);
+        session.initial_controls.transition = DoubleTransitionConfig::for_preset(preset);
+        session
+    }
+
+    fn render_all(session: DoubleSession) -> Vec<f32> {
+        let frames = session.timeline_frames;
+        let mut mixer = DoubleMixer::new(session, 48_000);
+        let mut out = Vec::new();
+        mixer.render_frames(frames, &mut out);
+        out
+    }
+
+    /// A stereo signal of `bars` one-second bars, from its value at each frame.
+    fn signal(bars: usize, value: impl Fn(usize) -> f64) -> Vec<f32> {
+        (0..bars * 48_000)
+            .flat_map(|n| {
+                #[allow(clippy::cast_possible_truncation)]
+                let s = value(n) as f32;
+                [s, s]
+            })
+            .collect()
+    }
+
+    /// Left channel of the output between two bar positions relative to the drop.
+    fn between(out: &[f32], from_bar: f64, to_bar: f64) -> Vec<f32> {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let frame = |bar: f64| ((4.0 + bar) * 48_000.0).round() as usize;
+        (frame(from_bar)..frame(to_bar))
+            .map(|n| out[n * 2])
+            .collect()
+    }
+
+    fn rms(samples: &[f32]) -> f32 {
+        (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt()
+    }
+
+    fn crossings(samples: &[f32]) -> usize {
+        samples
+            .windows(2)
+            .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
+            .count()
+    }
+
+    fn noise(n: usize) -> f64 {
+        let hashed = (n as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40;
+        hashed as f64 / f64::from(1_u32 << 24) * 0.4 - 0.2
+    }
+
+    #[test]
+    fn a_reversed_platter_reads_the_recording_backwards() {
+        let bar_frames = 48_000.0;
+        let deck = DoubleDeckAudio {
+            samples: Arc::new(signal(1, noise)),
+            anchor_frame: 0,
+            trim_gain: 1.0,
+            vocal_curve: Arc::new(Vec::new()),
+        };
+        for i in 0..200_u16 {
+            // Normal playback would be at 500 + i; at speed -1 the deck is at 500 - i.
+            let source = DeckSource {
+                offset_bars: -2.0 * f64::from(i) / 48_000.0,
+                speed: -1.0,
+                ..DeckSource::NORMAL
+            };
+            let (left, _) = deck.sample_moved(500.0 + f64::from(i), source, bar_frames, 1.0);
+            let expected = deck.samples[(500 - usize::from(i)) * 2];
+            assert!((left - expected).abs() < 2e-3, "{i}: {left} != {expected}");
+        }
+    }
+
+    #[test]
+    fn backspin_plays_earlier_audio_in_reverse() {
+        // A tone that only gets louder: heard backwards, it gets quieter.
+        let rising = |n: usize| {
+            0.5 * n as f64 / (6.0 * 48_000.0) * (TAU * 500.0 * n as f64 / 48_000.0).sin()
+        };
+        let session = effect_session(DoubleTransitionPreset::Backspin, signal(6, rising));
+        let out = render_all(session);
+        // The 2-beat window: the throw ends at -0.425 bars.
+        let early = between(&out, -0.40, -0.30);
+        let late = between(&out, -0.22, -0.12);
+        assert!(
+            rms(&early) > rms(&late) * 1.03,
+            "{} {}",
+            rms(&early),
+            rms(&late)
+        );
+        // Several times the recorded 50 crossings per 0.1 s.
+        assert!(crossings(&early) > 120, "{}", crossings(&early));
+        assert!(crossings(&late) < crossings(&early));
+    }
+
+    #[test]
+    fn brake_lowers_the_pitch_to_silence_before_the_drop() {
+        let tone = |n: usize| 0.4 * (TAU * 1_000.0 * n as f64 / 48_000.0).sin();
+        let session = effect_session(DoubleTransitionPreset::Brake, signal(6, tone));
+        let out = render_all(session);
+        let counts: Vec<usize> = [(-1.2, -1.1), (-0.75, -0.65), (-0.35, -0.25)]
+            .iter()
+            .map(|&(from, to)| crossings(&between(&out, from, to)))
+            .collect();
+        assert!((99..=101).contains(&counts[0]), "{counts:?}");
+        assert!((55..=75).contains(&counts[1]), "{counts:?}");
+        assert!((20..=40).contains(&counts[2]), "{counts:?}");
+        let stopped = rms(&between(&out, -0.005, 0.0));
+        assert!(stopped < 0.03, "{stopped}");
+    }
+
+    #[test]
+    fn loop_roll_repeats_the_beat_it_engaged_on() {
+        let session = effect_session(DoubleTransitionPreset::LoopRoll, signal(6, noise));
+        let out = render_all(session);
+        // Past the splice and the filters' memory, each pass matches the one it repeats.
+        for (first, again, length) in [
+            (-1.0, -0.75, 0.25),
+            (-0.5, -0.375, 0.125),
+            (-0.25, -0.1875, 0.0625),
+            (-0.125, -0.09375, 0.031_25),
+        ] {
+            let skip = 0.01;
+            let a = between(&out, first + skip, first + length);
+            let b = between(&out, again + skip, again + length);
+            let worst = a
+                .iter()
+                .zip(&b)
+                .map(|(x, y)| (x - y).abs())
+                .fold(0.0_f32, f32::max);
+            assert!(rms(&a) > 0.05, "silent at {first}");
+            assert!(worst < 2e-3, "pass at {again} differs by {worst}");
+        }
+    }
+
+    #[test]
+    fn a_platter_or_loop_preset_leaves_the_audio_before_its_window_alone() {
+        let solo = {
+            let mut session = effect_session(DoubleTransitionPreset::Brake, signal(6, noise));
+            session.initial_controls.solo = Some(DeckSide::A);
+            render_all(session)
+        };
+        for preset in [
+            DoubleTransitionPreset::Backspin,
+            DoubleTransitionPreset::Brake,
+            DoubleTransitionPreset::LoopRoll,
+        ] {
+            let out = render_all(effect_session(preset, signal(6, noise)));
+            let before = 2 * 48_000 * 2;
+            assert_eq!(out[..before], solo[..before], "{preset:?}");
+        }
+    }
+
+    #[test]
+    fn effect_tails_ring_past_the_drop_and_match_after_a_seek() {
+        for (preset, window_start) in [
+            (DoubleTransitionPreset::EchoOut, 3 * 48_000),
+            (DoubleTransitionPreset::ReverbOut, 0),
+        ] {
+            // Four bars of pre-roll are the whole reverb window, so add four more ahead of it.
+            let mut session = effect_session(preset, signal(11, noise));
+            session.drop_frame += 4 * 48_000;
+            session.deck_a.anchor_frame = session.drop_frame;
+            session.deck_b.anchor_frame = session.drop_frame;
+            let drop = session.drop_frame;
+            let seek_to = window_start + 4 * 48_000 - 24_000;
+            let frames = session.timeline_frames;
+
+            let mut mixer = DoubleMixer::new(session, 48_000);
+            let mut played = Vec::new();
+            mixer.render_frames(frames, &mut played);
+            mixer.seek_output_frame(seek_to as u64);
+            let mut sought = Vec::new();
+            mixer.render_frames(frames, &mut sought);
+
+            let tail = &played[(drop + 2_400) * 2..(drop + 48_000) * 2];
+            assert!(rms(tail) > 0.01, "{preset:?} tail rms {}", rms(tail));
+            let worst = played[drop * 2..]
+                .iter()
+                .zip(&sought[(drop - seek_to) * 2..])
+                .map(|(x, y)| (x - y).abs())
+                .fold(0.0_f32, f32::max);
+            assert!(worst < 2e-3, "{preset:?} differs by {worst}");
+        }
+    }
+
+    #[test]
+    fn changing_controls_mid_move_never_clicks() {
+        const HZ: f64 = 110.0;
+        let tone = |n: usize| 0.4 * (TAU * HZ * n as f64 / 48_000.0).sin();
+        let audio = signal(6, tone);
+        for preset in [
+            DoubleTransitionPreset::Backspin,
+            DoubleTransitionPreset::Brake,
+            DoubleTransitionPreset::LoopRoll,
+        ] {
+            let moving = DoubleLiveControls {
+                transition: DoubleTransitionConfig::for_preset(preset),
+                ..DoubleLiveControls::default()
+            };
+            let solo = DoubleLiveControls {
+                solo: Some(DeckSide::A),
+                ..moving
+            };
+            let other = DoubleLiveControls {
+                transition: DoubleTransitionConfig::for_preset(DoubleTransitionPreset::DoubleDrop),
+                ..moving
+            };
+            let longer = DoubleLiveControls {
+                transition: DoubleTransitionConfig {
+                    duration_bars: 2.0,
+                    ..moving.transition
+                },
+                ..moving
+            };
+            for (rate, at_bar) in [(48_000_u32, -0.3), (44_100, -0.22), (48_000, -0.17)] {
+                // One change, one undone at once, and a burst that outruns the crossfade.
+                for (changes, gap_sec) in [
+                    (vec![solo, moving], 0.05),
+                    (vec![other, moving], 0.05),
+                    (vec![longer, moving], 0.05),
+                    (vec![solo, moving, other, longer, solo, moving], 0.002),
+                ] {
+                    let mut session = effect_session(preset, audio.clone());
+                    session.initial_controls = moving;
+                    let mut mixer = DoubleMixer::new(session, rate);
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    let frames = |sec: f64| (sec * f64::from(rate)).round() as usize;
+                    let mut out = Vec::new();
+                    mixer.render_frames(frames(4.0 + at_bar), &mut out);
+                    let from = out.len() / 2 - 100;
+                    for controls in changes {
+                        mixer.set_controls(controls);
+                        mixer.render_frames(frames(gap_sec), &mut out);
+                    }
+                    let worst = out[from * 2..]
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|frame| frame[0])
+                        .collect::<Vec<_>>()
+                        .windows(2)
+                        .map(|w| (w[1] - w[0]).abs())
+                        .fold(0.0_f32, f32::max);
+                    // The tone at up to 4x speed, plus a crossfade between two of it.
+                    #[allow(clippy::cast_possible_truncation)]
+                    let limit = (0.4 * TAU * HZ * 4.0 / f64::from(rate)
+                        + 0.8 / (0.008 * f64::from(rate))) as f32;
+                    assert!(
+                        worst < limit,
+                        "{preset:?} at {rate}, bar {at_bar}: step {worst} over {limit}"
+                    );
+                }
+            }
+        }
     }
 }

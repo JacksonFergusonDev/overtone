@@ -19,6 +19,16 @@ DJ mixers use different EQ tapers, so no one curve matches them all. This one is
 
 The **EQ Blend** preset moves its knobs at a steady rate in angle, not in gain. A slow swap therefore thins the bass: halfway through, both Low knobs are at 75 degrees left, a gain of 0.25 each, so the summed bass is about 6 dB down if the two kicks add in phase and about 9 dB down if they do not. We keep the law and check by ear whether the dip is acceptable ([manual verification](../manual-verification.md)). Its three moves (Deck B's fader up, the EQ swap, Deck A's fader down) are placed so the swap starts on the drop with the default anchor. **Straddle** centers the swap on the drop and **Post-drop** starts Deck B's fader there. Settings that would not fit the 16 bars before the drop and the 32 after it move the swap toward the drop instead of cutting a move short, and the fader length is capped at 16 bars.
 
+## Platter, loop and effect transitions
+
+**Backspin**, **Brake** and **Loop Roll** make Deck A read somewhere other than the timeline. `DeckAutomation::source` (`crates/audio/src/double/platter.rs`) says where: an offset in bars, the platter speed (negative in reverse, `0` stopped) and, for a loop, its length. It is a pure function of the bar position, with the offset integrated from the speed analytically, so seeking, pausing and drawing a deck agree with playback. A loop roll is a jump, so its speed stays `1`. The offset returns to `0` 150 ms after the cut, once the smoothed fader is fully shut.
+
+The move shapes are fixed. A backspin spends the first 15% of its window throwing the platter to 4x in reverse, then constant friction stops it at the drop. Its default window is 2 beats: 1 beat (under half a second at 128 BPM) is too short to hear the spin slow, and a bar is long enough to drain the energy before the drop. A brake decelerates at a constant rate over 1 bar. Output eases out below 0.08x, since a stopped record makes no sound and a held sample would be a DC step; the fade is curved so a backspin does not tick as it reverses. A live change that moves Deck A's read position (solo, preset, duration or anchor mid-move) crossfades over 8 ms, and a change arriving during that crossfade waits for it to finish. A loop roll engages on the beat where its window starts, and each jump back crossfades over 5 ms.
+
+At speed `1` the mixer reads as before, so audio outside a move is untouched and loop passes are exact copies. At any other speed `double/varispeed.rs` reads through a Hann-windowed sinc with four zero crossings per side, which widens with speed to filter out what would alias (8 taps at normal speed, 32 at 4x, never more than 64) from a table built before playback starts.
+
+**Echo Out** and **Reverb Out** each use one send, so their tails are easy to tell apart from **Echo Wash**, which mixes both with a high-pass sweep.
+
 ## Why Signalsmith Stretch
 
 Quick Double stretches a 48-to-64-bar stereo window every time you audition a new candidate Track B while Deck A stays cached in memory. The stretcher has to keep kicks sharp and stereo sub-bass phase-coherent for double drops, preserve sustained vocal and pad pitch without WSOLA grain flutter, produce an exact output frame count so bars never drift, and finish in well under a second on Apple Silicon.

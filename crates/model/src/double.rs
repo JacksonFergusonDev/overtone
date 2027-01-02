@@ -46,6 +46,18 @@ pub enum DoubleTransitionPreset {
     /// EQ-only blend: Deck B fades in with its Low off and Mid/High turned down, the EQ
     /// positions swap between the decks, then Deck A fades out.
     EqBlend,
+    /// Deck A's platter is thrown backwards and slows with friction; Deck B lands as it ends.
+    Backspin,
+    /// Deck A's platter brakes to a stop, its pitch falling; Deck B lands as it stops.
+    Brake,
+    /// A beat-synced echo alone: Deck A's send rises, its fader cuts, and the repeats ring
+    /// over Deck B.
+    EchoOut,
+    /// Reverb alone: Deck A loses its lows and dissolves into a long tail that Deck B comes
+    /// in over.
+    ReverbOut,
+    /// Deck A repeats one beat in a loop that halves to 1/8 beat, then Deck B lands.
+    LoopRoll,
 }
 
 /// Degrees an EQ knob travels each side of noon.
@@ -262,6 +274,66 @@ impl DoubleTransitionConfig {
                 echo_feedback: 0.4,
                 reverb_wet: 0.0,
                 reverb_decay: 0.5,
+                vocal_ducking: false,
+                eq_swap_bars: 0.0,
+            },
+            DoubleTransitionPreset::Backspin => Self {
+                preset,
+                anchor: TransitionAnchor::PreDrop,
+                duration_bars: 0.5,
+                curve: TransitionCurve::Linear,
+                filter_sweep: 0.0,
+                filter_resonance: 0.0,
+                echo_division: EchoDivision::Half,
+                echo_wet: 0.0,
+                echo_feedback: 0.4,
+                reverb_wet: 0.0,
+                reverb_decay: 0.5,
+                vocal_ducking: false,
+                eq_swap_bars: 0.0,
+            },
+            DoubleTransitionPreset::Brake | DoubleTransitionPreset::LoopRoll => Self {
+                preset,
+                anchor: TransitionAnchor::PreDrop,
+                duration_bars: 1.0,
+                curve: TransitionCurve::Linear,
+                filter_sweep: 0.0,
+                filter_resonance: 0.0,
+                echo_division: EchoDivision::Half,
+                echo_wet: 0.0,
+                echo_feedback: 0.4,
+                reverb_wet: 0.0,
+                reverb_decay: 0.5,
+                vocal_ducking: false,
+                eq_swap_bars: 0.0,
+            },
+            DoubleTransitionPreset::EchoOut => Self {
+                preset,
+                anchor: TransitionAnchor::PreDrop,
+                duration_bars: 1.0,
+                curve: TransitionCurve::Linear,
+                filter_sweep: 0.0,
+                filter_resonance: 0.0,
+                echo_division: EchoDivision::ThreeQuarter,
+                echo_wet: 0.9,
+                echo_feedback: 0.65,
+                reverb_wet: 0.0,
+                reverb_decay: 0.5,
+                vocal_ducking: false,
+                eq_swap_bars: 0.0,
+            },
+            DoubleTransitionPreset::ReverbOut => Self {
+                preset,
+                anchor: TransitionAnchor::PreDrop,
+                duration_bars: 4.0,
+                curve: TransitionCurve::Linear,
+                filter_sweep: 0.0,
+                filter_resonance: 0.0,
+                echo_division: EchoDivision::Half,
+                echo_wet: 0.0,
+                echo_feedback: 0.4,
+                reverb_wet: 0.9,
+                reverb_decay: 0.88,
                 vocal_ducking: false,
                 eq_swap_bars: 0.0,
             },

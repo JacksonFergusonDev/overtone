@@ -285,6 +285,32 @@
   gap: 4px;
 }
 
+/* The presets take their own row, one labeled family after another. */
+.qd-preset-group {
+  flex-basis: 100%;
+  column-gap: 14px;
+}
+
+.qd-preset-family {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* The presets take their own row, one labeled family after another. */
+.qd-preset-group {
+  flex-basis: 100%;
+  column-gap: 14px;
+}
+
+.qd-preset-family {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 .qd-play-btn {
   min-width: 78px;
 }

@@ -175,6 +175,44 @@ export function drawDeckLayer(
   ctx.globalAlpha = 1;
 }
 
+/**
+ * Marks where a platter or loop move pulls the deck off the timeline: an amber
+ * band, with the platter speed drawn across it (full height is normal speed,
+ * the bottom is 4x in reverse) or a tick at each jump back in a loop.
+ */
+function drawDeckMoves(
+  ctx: CanvasRenderingContext2D,
+  xs: readonly number[],
+  speeds: readonly number[],
+  loops: readonly number[],
+  offsets: readonly number[],
+  top: number,
+  waveH: number,
+): void {
+  const moving = (i: number) => speeds[i] !== 1 || loops[i] > 0;
+  const speedY = (speed: number) => top + ((1 - speed) / 5) * waveH;
+  for (let i = 0; i + 1 < xs.length; i += 1) {
+    if (!moving(i)) continue;
+    ctx.fillStyle = "rgba(251, 191, 36, 0.2)";
+    ctx.fillRect(xs[i], top, xs[i + 1] - xs[i], waveH);
+    ctx.fillStyle = "rgba(251, 191, 36, 0.9)";
+    if (loops[i] > 0) {
+      if (i === 0 || offsets[i] !== offsets[i - 1]) {
+        ctx.fillRect(xs[i], top, 1, waveH * 0.4);
+      }
+    } else {
+      const y0 = speedY(speeds[i]);
+      const y1 = speedY(moving(i + 1) ? speeds[i + 1] : speeds[i]);
+      ctx.fillRect(
+        xs[i],
+        Math.min(y0, y1),
+        xs[i + 1] - xs[i],
+        Math.max(1.5, Math.abs(y1 - y0)),
+      );
+    }
+  }
+}
+
 export function drawTransitionOverlay(
   overlay: HTMLCanvasElement,
   cssWidth: number,
@@ -237,6 +275,9 @@ export function drawTransitionOverlay(
   const faders: number[] = [];
   const lows: number[] = [];
   const filters: number[] = [];
+  const speeds: number[] = [];
+  const loops: number[] = [];
+  const offsets: number[] = [];
   let peakEcho = 0;
   let lastEchoBar = endBar;
   let peakReverb = 0;
@@ -257,6 +298,10 @@ export function drawTransitionOverlay(
     faders.push(evalState.fader);
     lows.push(evalState.low);
     filters.push(evalState.filter);
+    const playing = evalState.fader > 0.01;
+    speeds.push(playing ? evalState.platterSpeed : 1);
+    loops.push(playing ? evalState.loopBars : 0);
+    offsets.push(evalState.sourceOffsetBars);
 
     if (evalState.echoSend > 0.02) {
       if (evalState.echoSend >= peakEcho) peakEcho = evalState.echoSend;
@@ -279,6 +324,8 @@ export function drawTransitionOverlay(
   ctx.closePath();
   ctx.fillStyle = "rgba(9, 13, 22, 0.52)";
   ctx.fill();
+
+  drawDeckMoves(ctx, xs, speeds, loops, offsets, top, waveH);
 
   // 3. Filter sweep shading: HPF (> +0.05) warm wedge rising from bottom; LPF (< -0.05) cool cyan descending from top.
   let hasHpf = false;
