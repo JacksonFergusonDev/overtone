@@ -40,7 +40,8 @@ pub use double::{
     DeckSide, DoubleAnchor, DoubleAnchorKind, DoubleCompatibility, DoubleDeckSummary,
     DoubleLiveControls, DoublePlan, DoublePlaybackState, DoublePrepareRequest,
     DoubleSessionSnapshot, DoubleStretchMode, DoubleTransitionConfig, DoubleTransitionPreset,
-    EchoDivision, TransitionAnchor, TransitionCurve,
+    EQ_KNOB_TRAVEL_DEG, EchoDivision, TransitionAnchor, TransitionCurve, eq_angle_from_gain,
+    eq_gain_from_angle,
 };
 pub use error_code::ErrorCode;
 pub use identify::{IdentifiedSong, IdentifyProvider};

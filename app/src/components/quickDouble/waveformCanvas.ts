@@ -392,7 +392,7 @@ export function drawTransitionOverlay(
 
   // 7. Small transition pill at the top edge on Deck A.
   if (side === "a") {
-    const pillText = `${formatTransitionDuration(transition.duration_bars)} ${TRANSITION_PRESET_LABELS[transition.preset]}`;
+    const pillText = `${formatTransitionDuration(endBar - startBar)} ${TRANSITION_PRESET_LABELS[transition.preset]}`;
     ctx.font = `600 10px ${cssVar("--label-font", "system-ui, sans-serif")}`;
     const textW = ctx.measureText(pillText).width;
     const pillW = textW + 10;

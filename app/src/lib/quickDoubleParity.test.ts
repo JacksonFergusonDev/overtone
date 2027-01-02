@@ -30,6 +30,7 @@ interface TransitionVector {
   bar_sec: number;
   bass_owner: DeckSide;
   solo: DeckSide | null;
+  eq_swap_bars?: number;
   a: DeckVector;
   b: DeckVector;
 }
@@ -88,8 +89,8 @@ function expectDeckClose(
 }
 
 describe("Quick Double Rust <-> TypeScript golden parity", () => {
-  it("matches DoubleTransitionConfig::for_preset across all 6 presets", () => {
-    expect(fixture.presets).toHaveLength(6);
+  it("matches DoubleTransitionConfig::for_preset across all 7 presets", () => {
+    expect(fixture.presets).toHaveLength(7);
     for (const expected of fixture.presets) {
       const actual = defaultTransitionConfig(expected.preset);
       expect(actual.preset).toBe(expected.preset);
@@ -97,6 +98,7 @@ describe("Quick Double Rust <-> TypeScript golden parity", () => {
       expect(actual.curve).toBe(expected.curve);
       expect(actual.echo_division).toBe(expected.echo_division);
       expect(actual.vocal_ducking).toBe(expected.vocal_ducking);
+      expect(actual.eq_swap_bars).toBe(expected.eq_swap_bars);
       expect(
         Math.abs(actual.duration_bars - expected.duration_bars),
       ).toBeLessThan(EPS);
@@ -119,9 +121,12 @@ describe("Quick Double Rust <-> TypeScript golden parity", () => {
     }
   });
 
-  it("matches evaluate_transition across all 6 presets and progress points", () => {
+  it("matches evaluate_transition across all 7 presets and progress points", () => {
     for (const vec of fixture.transitions) {
-      const cfg = defaultTransitionConfig(vec.preset);
+      const cfg = {
+        ...defaultTransitionConfig(vec.preset),
+        eq_swap_bars: vec.eq_swap_bars ?? 0,
+      };
       const actual = evaluateTransition(
         cfg,
         vec.bar_rel,

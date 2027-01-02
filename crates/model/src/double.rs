@@ -43,6 +43,27 @@ pub enum DoubleTransitionPreset {
     FilterSweep,
     /// 4-bar dotted 3/4 beat-synced stereo echo + plate reverb wash on Deck A that rings over Deck B's drop.
     EchoOutWash,
+    /// EQ-only blend: Deck B fades in with its Low off and Mid/High turned down, the EQ
+    /// positions swap between the decks, then Deck A fades out.
+    EqBlend,
+}
+
+/// Degrees an EQ knob travels each side of noon.
+pub const EQ_KNOB_TRAVEL_DEG: f32 = 150.0;
+
+/// Linear band gain for an EQ knob at `angle_deg` from noon (negative is left).
+///
+/// `(1 + angle / 150)^2`, so fully left is `0.0` and noon is `1.0`. Quick Double never
+/// boosts: angles right of noon give `1.0`.
+pub fn eq_gain_from_angle(angle_deg: f32) -> f32 {
+    let travel = 1.0 + angle_deg.clamp(-EQ_KNOB_TRAVEL_DEG, 0.0) / EQ_KNOB_TRAVEL_DEG;
+    travel * travel
+}
+
+/// Knob angle in degrees from noon for a linear band gain: the inverse of
+/// [`eq_gain_from_angle`]. Gains outside `0.0..=1.0` are clamped.
+pub fn eq_angle_from_gain(gain: f32) -> f32 {
+    (gain.clamp(0.0, 1.0).sqrt() - 1.0) * EQ_KNOB_TRAVEL_DEG
 }
 
 /// How the transition window is anchored relative to `Drop 0`.
@@ -128,6 +149,11 @@ pub struct DoubleTransitionConfig {
     pub reverb_decay: f32,
     /// Automatically duck the opposing instrumental deck's Mids by -3.5 dB when only one deck has active vocals.
     pub vocal_ducking: bool,
+    /// Bars the EQ swap of [`DoubleTransitionPreset::EqBlend`] takes (`0.0` = instant 30 ms
+    /// ramp, `4.0`, `8.0`, `16.0`). Other presets ignore it. Transitions saved before this
+    /// field existed load as `0.0`.
+    #[serde(default)]
+    pub eq_swap_bars: f32,
 }
 
 impl DoubleTransitionConfig {
@@ -147,6 +173,7 @@ impl DoubleTransitionConfig {
                 reverb_wet: 0.18,
                 reverb_decay: 0.55,
                 vocal_ducking: false,
+                eq_swap_bars: 0.0,
             },
             DoubleTransitionPreset::DropSwitchup => Self {
                 preset,
@@ -161,6 +188,7 @@ impl DoubleTransitionConfig {
                 reverb_wet: 0.0,
                 reverb_decay: 0.45,
                 vocal_ducking: false,
+                eq_swap_bars: 0.0,
             },
             DoubleTransitionPreset::DoubleDrop => Self {
                 preset,
@@ -175,6 +203,7 @@ impl DoubleTransitionConfig {
                 reverb_wet: 0.0,
                 reverb_decay: 0.5,
                 vocal_ducking: false,
+                eq_swap_bars: 0.0,
             },
             DoubleTransitionPreset::ExtendedPhrase => Self {
                 preset,
@@ -189,6 +218,7 @@ impl DoubleTransitionConfig {
                 reverb_wet: 0.0,
                 reverb_decay: 0.5,
                 vocal_ducking: false,
+                eq_swap_bars: 0.0,
             },
             DoubleTransitionPreset::FilterSweep => Self {
                 preset,
@@ -203,6 +233,7 @@ impl DoubleTransitionConfig {
                 reverb_wet: 0.0,
                 reverb_decay: 0.5,
                 vocal_ducking: false,
+                eq_swap_bars: 0.0,
             },
             DoubleTransitionPreset::EchoOutWash => Self {
                 preset,
@@ -217,6 +248,22 @@ impl DoubleTransitionConfig {
                 reverb_wet: 0.48,
                 reverb_decay: 0.72,
                 vocal_ducking: false,
+                eq_swap_bars: 0.0,
+            },
+            DoubleTransitionPreset::EqBlend => Self {
+                preset,
+                anchor: TransitionAnchor::PreDrop,
+                duration_bars: 8.0,
+                curve: TransitionCurve::Linear,
+                filter_sweep: 0.0,
+                filter_resonance: 0.0,
+                echo_division: EchoDivision::Half,
+                echo_wet: 0.0,
+                echo_feedback: 0.4,
+                reverb_wet: 0.0,
+                reverb_decay: 0.5,
+                vocal_ducking: false,
+                eq_swap_bars: 0.0,
             },
         }
     }
@@ -232,6 +279,7 @@ impl DoubleTransitionConfig {
         self.echo_feedback = clamp_finite(self.echo_feedback, 0.0, 0.85, defaults.echo_feedback);
         self.reverb_wet = clamp_finite(self.reverb_wet, 0.0, 1.0, defaults.reverb_wet);
         self.reverb_decay = clamp_finite(self.reverb_decay, 0.2, 0.92, defaults.reverb_decay);
+        self.eq_swap_bars = clamp_finite(self.eq_swap_bars, 0.0, 16.0, defaults.eq_swap_bars);
         self
     }
 }
@@ -462,4 +510,38 @@ pub struct DoublePrepareRequest {
 pub struct DoubleSessionSnapshot {
     pub plan: DoublePlan,
     pub state: DoublePlaybackState,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eq_knob_law_maps_angles_to_gains_and_back() {
+        assert!((eq_gain_from_angle(0.0) - 1.0).abs() < 1e-6);
+        assert!(eq_gain_from_angle(-150.0).abs() < 1e-6);
+        assert!((eq_gain_from_angle(-30.0) - 0.64).abs() < 1e-6);
+        assert!(eq_gain_from_angle(-999.0).abs() < 1e-6);
+        assert!(
+            (eq_gain_from_angle(90.0) - 1.0).abs() < 1e-6,
+            "never boosts"
+        );
+        for step in 0..=150_u8 {
+            let angle = -f32::from(step);
+            let back = eq_angle_from_gain(eq_gain_from_angle(angle));
+            assert!((back - angle).abs() < 1e-3, "{angle} came back as {back}");
+        }
+        assert!(eq_angle_from_gain(2.0).abs() < 1e-6);
+        assert!((eq_angle_from_gain(-1.0) + 150.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn transitions_saved_before_the_eq_swap_field_still_load() {
+        let old = r#"{"preset":"double_drop","anchor":"pre_drop","duration_bars":8.0,
+            "curve":"linear","filter_sweep":0.0,"filter_resonance":0.0,
+            "echo_division":"three_quarter","echo_wet":0.0,"echo_feedback":0.45,
+            "reverb_wet":0.0,"reverb_decay":0.5,"vocal_ducking":false}"#;
+        let cfg: DoubleTransitionConfig = serde_json::from_str(old).expect("old JSON");
+        assert_eq!(cfg, DoubleTransitionConfig::default());
+    }
 }

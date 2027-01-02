@@ -8,6 +8,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 
 use overtone_model::{
     DeckSide, DoubleTransitionConfig, DoubleTransitionPreset, TransitionAnchor, TransitionCurve,
+    eq_gain_from_angle,
 };
 
 use super::dsp::db_to_linear;
@@ -18,6 +19,15 @@ pub const VOCAL_ACTIVE_THRESHOLD: f32 = 0.30;
 pub const VOCAL_QUIET_THRESHOLD: f32 = 0.15;
 /// Anti-click boundary ramp duration in seconds for `StepCut` and drop cuts.
 const CUT_RAMP_SEC: f32 = 0.030;
+
+/// Bars before and after Drop 0 that every Quick Double timeline has.
+const PRE_ROLL_BARS: f32 = 16.0;
+const POST_DROP_BARS: f32 = 32.0;
+/// Longest fader move in an EQ blend, so all three of its phases fit the timeline.
+const EQ_BLEND_MAX_FADE_BARS: f32 = 16.0;
+/// Knob angle of the Low band when off, and of Mid and High when turned down.
+const EQ_LOW_OFF_DEG: f32 = -150.0;
+const EQ_TURNED_DOWN_DEG: f32 = -30.0;
 
 /// Per-deck real-time automation targets for one audio frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -71,14 +81,54 @@ pub struct TransitionFrameTarget {
     pub deck_b: DeckAutomation,
 }
 
-/// Returns `(start_bar, end_bar)` relative to Drop 0 for `(anchor, duration_bars)`.
+/// Returns `(start_bar, end_bar)` of the whole transition relative to Drop 0.
+///
+/// For [`DoubleTransitionPreset::EqBlend`] that covers the fade-in, the EQ swap, and the
+/// fade-out, so it is longer than `duration_bars`.
 #[inline]
-pub fn transition_window_bars(anchor: TransitionAnchor, duration_bars: f32) -> (f32, f32) {
-    let d = duration_bars.clamp(0.0, 32.0);
-    match anchor {
+pub fn transition_window_bars(config: DoubleTransitionConfig) -> (f32, f32) {
+    if config.preset == DoubleTransitionPreset::EqBlend {
+        let phases = EqBlendPhases::new(config);
+        return (
+            phases.swap_start - phases.fade,
+            phases.swap_start + phases.swap + phases.fade,
+        );
+    }
+    let d = config.duration_bars.clamp(0.0, 32.0);
+    match config.anchor {
         TransitionAnchor::PreDrop => (-d, 0.0),
         TransitionAnchor::StraddleDrop => (-0.5 * d, 0.5 * d),
         TransitionAnchor::PostDrop => (0.0, d),
+    }
+}
+
+/// When the three moves of an EQ blend happen, in bars relative to Drop 0.
+///
+/// Deck B fades in over `fade` bars up to `swap_start`, the EQ swaps over `swap` bars, then
+/// Deck A fades out over `fade` bars.
+struct EqBlendPhases {
+    swap_start: f32,
+    fade: f32,
+    swap: f32,
+}
+
+impl EqBlendPhases {
+    /// The anchor places the swap: starting on Drop 0, centered on it, or after a fade-in
+    /// that starts on it. Long settings pull it back inside the timeline.
+    fn new(config: DoubleTransitionConfig) -> Self {
+        let cfg = config.sanitized();
+        let fade = cfg.duration_bars.min(EQ_BLEND_MAX_FADE_BARS);
+        let swap = cfg.eq_swap_bars;
+        let preferred = match cfg.anchor {
+            TransitionAnchor::PreDrop => 0.0,
+            TransitionAnchor::StraddleDrop => -0.5 * swap,
+            TransitionAnchor::PostDrop => fade,
+        };
+        Self {
+            swap_start: preferred.clamp(fade - PRE_ROLL_BARS, POST_DROP_BARS - swap - fade),
+            fade,
+            swap,
+        }
     }
 }
 
@@ -153,7 +203,7 @@ pub fn evaluate_transition(
     }
 
     let cfg = config.sanitized();
-    let (start_bar, end_bar) = transition_window_bars(cfg.anchor, cfg.duration_bars);
+    let (start_bar, end_bar) = transition_window_bars(cfg);
     let span = end_bar - start_bar;
     let res = cfg.filter_resonance;
 
@@ -176,6 +226,7 @@ pub fn evaluate_transition(
         DoubleTransitionPreset::EchoOutWash => {
             eval_echo_out_wash(cfg, bar_rel, start_bar, end_bar, span, bar_sec, res)
         }
+        DoubleTransitionPreset::EqBlend => eval_eq_blend(cfg, bar_rel, bar_sec, res),
     };
 
     // Orthogonal vocal ducking: when both decks are audible and only one has active vocals,
@@ -660,24 +711,228 @@ fn eval_echo_out_wash(
     }
 }
 
+/// EQ-only blend. Faders follow the curve; the EQ knobs turn at a steady rate. A zero-length
+/// move takes the 30 ms ramp instead.
+fn eval_eq_blend(
+    cfg: DoubleTransitionConfig,
+    bar_rel: f32,
+    bar_sec: f32,
+    res: f32,
+) -> TransitionFrameTarget {
+    let EqBlendPhases {
+        swap_start,
+        fade,
+        swap,
+    } = EqBlendPhases::new(cfg);
+    let cut_bars = (CUT_RAMP_SEC / bar_sec.max(0.1)).max(1e-4);
+    let progress = |from: f32, bars: f32| ((bar_rel - from) / bars.max(cut_bars)).clamp(0.0, 1.0);
+    let fader = |from: f32| {
+        let u = progress(from, fade);
+        let end = from + fade.max(cut_bars);
+        crossfade_pair(cfg.curve, u, bar_rel, end, bar_sec)
+    };
+
+    let fade_in_start = if fade > 0.0 {
+        swap_start - fade
+    } else {
+        swap_start
+    };
+    let (_, b_fader) = fader(fade_in_start);
+    let (a_fader, _) = fader(swap_start + swap);
+
+    let t = progress(swap_start, swap);
+    let knob = |from: f32, to: f32| eq_gain_from_angle(from + (to - from) * t);
+    let a_mid_high = knob(0.0, EQ_TURNED_DOWN_DEG);
+    let b_mid_high = knob(EQ_TURNED_DOWN_DEG, 0.0);
+
+    TransitionFrameTarget {
+        deck_a: DeckAutomation {
+            fader: a_fader,
+            low: knob(0.0, EQ_LOW_OFF_DEG),
+            mid: a_mid_high,
+            high: a_mid_high,
+            ..DeckAutomation::full(res)
+        },
+        deck_b: DeckAutomation {
+            fader: b_fader,
+            low: knob(EQ_LOW_OFF_DEG, 0.0),
+            mid: b_mid_high,
+            high: b_mid_high,
+            ..DeckAutomation::full(res)
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn window(anchor: TransitionAnchor, duration_bars: f32) -> (f32, f32) {
+        transition_window_bars(DoubleTransitionConfig {
+            anchor,
+            duration_bars,
+            ..DoubleTransitionConfig::default()
+        })
+    }
+
     #[test]
     fn transition_windows_match_anchors() {
+        assert_eq!(window(TransitionAnchor::PreDrop, 8.0), (-8.0, 0.0));
+        assert_eq!(window(TransitionAnchor::StraddleDrop, 16.0), (-8.0, 8.0));
+        assert_eq!(window(TransitionAnchor::PostDrop, 4.0), (0.0, 4.0));
+    }
+
+    fn eq_blend(duration_bars: f32, eq_swap_bars: f32) -> DoubleTransitionConfig {
+        DoubleTransitionConfig {
+            duration_bars,
+            eq_swap_bars,
+            ..DoubleTransitionConfig::for_preset(DoubleTransitionPreset::EqBlend)
+        }
+    }
+
+    fn at(cfg: DoubleTransitionConfig, bar: f32) -> TransitionFrameTarget {
+        evaluate_transition(cfg, bar, 2.0, DeckSide::A, None, 0.0, 0.0)
+    }
+
+    fn assert_deck(deck: DeckAutomation, fader: f32, low: f32, mid_high: f32, when: &str) {
+        for (name, actual, expected) in [
+            ("fader", deck.fader, fader),
+            ("low", deck.low, low),
+            ("mid", deck.mid, mid_high),
+            ("high", deck.high, mid_high),
+        ] {
+            assert!(
+                (actual - expected).abs() < 1e-5,
+                "{when} {name}: {actual} != {expected}"
+            );
+        }
         assert_eq!(
-            transition_window_bars(TransitionAnchor::PreDrop, 8.0),
-            (-8.0, 0.0)
+            (deck.filter, deck.echo_send, deck.reverb_send),
+            (0.0, 0.0, 0.0),
+            "{when}"
         );
+    }
+
+    #[test]
+    fn eq_blend_fades_b_in_swaps_the_eq_then_fades_a_out() {
+        let cfg = eq_blend(8.0, 8.0);
+        assert_eq!(transition_window_bars(cfg), (-8.0, 16.0));
+
+        let before = at(cfg, -12.0);
+        assert_deck(before.deck_a, 1.0, 1.0, 1.0, "before a");
+        assert_deck(before.deck_b, 0.0, 0.0, 0.64, "before b");
+
+        let fading_in = at(cfg, -4.0);
+        assert_deck(fading_in.deck_a, 1.0, 1.0, 1.0, "fade in a");
+        assert_deck(fading_in.deck_b, 0.5, 0.0, 0.64, "fade in b");
+
+        // Halfway through the swap the knobs are at half their angle, not half their gain.
+        let mid = at(cfg, 4.0);
+        let (low, turned) = (eq_gain_from_angle(-75.0), eq_gain_from_angle(-15.0));
+        assert_deck(mid.deck_a, 1.0, low, turned, "swap a");
+        assert_deck(mid.deck_b, 1.0, low, turned, "swap b");
+
+        let fading_out = at(cfg, 12.0);
+        assert_deck(fading_out.deck_a, 0.5, 0.0, 0.64, "fade out a");
+        assert_deck(fading_out.deck_b, 1.0, 1.0, 1.0, "fade out b");
+
+        let after = at(cfg, 20.0);
+        assert_deck(after.deck_a, 0.0, 0.0, 0.64, "after a");
+        assert_deck(after.deck_b, 1.0, 1.0, 1.0, "after b");
+    }
+
+    #[test]
+    fn eq_blend_instant_swap_lands_on_the_drop() {
+        let cfg = eq_blend(8.0, 0.0);
+        assert_eq!(transition_window_bars(cfg), (-8.0, 8.0));
+        let drop = at(cfg, 0.0);
+        assert_deck(drop.deck_a, 1.0, 1.0, 1.0, "drop a");
+        assert_deck(drop.deck_b, 1.0, 0.0, 0.64, "drop b");
+        // 30 ms is 0.015 bars at 2 s per bar.
+        let swapped = at(cfg, 0.016);
+        assert!(swapped.deck_a.low.abs() < 1e-5);
+        assert!((swapped.deck_b.low - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn eq_blend_short_durations_cut_without_steps() {
+        let cut = eq_blend(0.0, 0.0);
+        assert_eq!(transition_window_bars(cut), (0.0, 0.0));
+        assert_deck(at(cut, 0.0).deck_a, 1.0, 1.0, 1.0, "cut a");
+        assert_deck(at(cut, 0.0).deck_b, 0.0, 0.0, 0.64, "cut b");
+        assert_deck(at(cut, 0.02).deck_a, 0.0, 0.0, 0.64, "after cut a");
+        assert_deck(at(cut, 0.02).deck_b, 1.0, 1.0, 1.0, "after cut b");
+
+        let one_beat = eq_blend(0.25, 0.0);
+        assert!((at(one_beat, -0.125).deck_b.fader - 0.5).abs() < 1e-5);
+        assert!((at(one_beat, 0.125).deck_a.fader - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn eq_blend_stays_inside_the_timeline_at_every_setting() {
+        for anchor in [
+            TransitionAnchor::PreDrop,
+            TransitionAnchor::StraddleDrop,
+            TransitionAnchor::PostDrop,
+        ] {
+            for duration in [0.0, 0.25, 4.0, 8.0, 16.0, 32.0] {
+                for swap in [0.0, 4.0, 8.0, 16.0] {
+                    let cfg = DoubleTransitionConfig {
+                        anchor,
+                        ..eq_blend(duration, swap)
+                    };
+                    let (start, end) = transition_window_bars(cfg);
+                    let what = format!("{anchor:?} {duration} {swap}: {start}..{end}");
+                    assert!(start >= -PRE_ROLL_BARS && end <= POST_DROP_BARS, "{what}");
+                }
+            }
+        }
+        assert_eq!(transition_window_bars(eq_blend(16.0, 16.0)), (-16.0, 32.0));
+        let anchored = |anchor| DoubleTransitionConfig {
+            anchor,
+            ..eq_blend(4.0, 8.0)
+        };
         assert_eq!(
-            transition_window_bars(TransitionAnchor::StraddleDrop, 16.0),
+            transition_window_bars(anchored(TransitionAnchor::StraddleDrop)),
             (-8.0, 8.0)
         );
         assert_eq!(
-            transition_window_bars(TransitionAnchor::PostDrop, 4.0),
-            (0.0, 4.0)
+            transition_window_bars(anchored(TransitionAnchor::PostDrop)),
+            (0.0, 16.0)
         );
+    }
+
+    #[test]
+    fn eq_blend_moves_one_way_and_never_jumps() {
+        // 5 ms steps: the fastest move allowed is the 30 ms ramp.
+        let step = 0.0025_f32;
+        let max_jump = 0.005 / CUT_RAMP_SEC * 2.0 + 1e-3;
+        for (duration, swap) in [(8.0, 0.0), (4.0, 4.0), (16.0, 16.0), (0.0, 0.0)] {
+            let cfg = eq_blend(duration, swap);
+            let mut prev = at(cfg, -16.0);
+            let mut bar = -16.0_f32;
+            while bar < 32.0 {
+                bar += step;
+                let now = at(cfg, bar);
+                for (name, before, after, rising) in [
+                    ("a fader", prev.deck_a.fader, now.deck_a.fader, false),
+                    ("a low", prev.deck_a.low, now.deck_a.low, false),
+                    ("a mid", prev.deck_a.mid, now.deck_a.mid, false),
+                    ("b fader", prev.deck_b.fader, now.deck_b.fader, true),
+                    ("b low", prev.deck_b.low, now.deck_b.low, true),
+                    ("b mid", prev.deck_b.mid, now.deck_b.mid, true),
+                ] {
+                    let delta = if rising {
+                        after - before
+                    } else {
+                        before - after
+                    };
+                    let what = format!("{name} at bar {bar} ({duration}, {swap}): {delta}");
+                    assert!((-1e-6..=max_jump).contains(&delta), "{what}");
+                }
+                prev = now;
+            }
+        }
     }
 
     #[test]

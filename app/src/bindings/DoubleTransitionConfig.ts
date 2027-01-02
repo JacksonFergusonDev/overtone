@@ -43,4 +43,10 @@ reverb_decay: number,
 /**
  * Automatically duck the opposing instrumental deck's Mids by -3.5 dB when only one deck has active vocals.
  */
-vocal_ducking: boolean, };
+vocal_ducking: boolean, 
+/**
+ * Bars the EQ swap of [`DoubleTransitionPreset::EqBlend`] takes (`0.0` = instant 30 ms
+ * ramp, `4.0`, `8.0`, `16.0`). Other presets ignore it. Transitions saved before this
+ * field existed load as `0.0`.
+ */
+eq_swap_bars: number, };

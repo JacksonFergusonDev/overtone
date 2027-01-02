@@ -11,6 +11,14 @@ Decided December 13, 2026. Implemented in `crates/audio/src/double/`, `crates/co
 - Each deck runs through a safe-Rust 3-band 4th-order Linkwitz-Riley (LR4, 24 dB/octave) isolator at 220 Hz and 2,800 Hz with phase-compensated unity summing, drop-level loudness trim to `-12.0 LUFS`, and a soft-knee master limiter above `-1.0 dBFS`.
 - Quick Double lives as a keep-mounted top-level view (**Quick Double**, `⌘5`, or `D` on one or two selected tracks in the library table) with an integrated in-memory Deck B candidate table below the dual drop-locked waveforms, so browsing candidates stays one keystroke away without cramping the 840x560 minimum window layout.
 
+## EQ knob law
+
+`eq_gain_from_angle` and `eq_angle_from_gain` in `crates/model/src/double.rs` (with a TypeScript twin in `app/src/lib/quickDouble.ts`) turn an EQ knob's angle into a band gain and back. A knob travels 150 degrees each side of noon. Fully left is silence, noon is unity, and left of noon the linear gain is `(1 + angle / 150)^2`, so 30 degrees left is `0.64`, about -3.9 dB. Right of noon also gives unity, because the engine never boosts.
+
+DJ mixers use different EQ tapers, so no one curve matches them all. This one is simple, has an exact inverse, and reaches true silence at the end of the knob's travel, which lets a drawing of the mixer place each knob from the gain the engine is playing.
+
+The **EQ Blend** preset moves its knobs at a steady rate in angle, not in gain. Its three moves (Deck B's fader up, the EQ swap, Deck A's fader down) are placed so the swap starts on the drop with the default anchor. **Straddle** centers the swap on the drop and **Post-drop** starts Deck B's fader there. Settings that would not fit the 16 bars before the drop and the 32 after it move the swap toward the drop instead of cutting a move short, and the fader length is capped at 16 bars.
+
 ## Why Signalsmith Stretch
 
 Quick Double stretches a 48-to-64-bar stereo window every time you audition a new candidate Track B while Deck A stays cached in memory. The stretcher has to keep kicks sharp and stereo sub-bass phase-coherent for double drops, preserve sustained vocal and pad pitch without WSOLA grain flutter, produce an exact output frame count so bars never drift, and finish in well under a second on Apple Silicon.
