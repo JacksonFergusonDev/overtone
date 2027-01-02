@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-deck-layout"
+description = "Enables the deck_layout command without any pre-configured scope."
+commands.allow = ["deck_layout"]
+
+[[permission]]
+identifier = "deny-deck-layout"
+description = "Denies the deck_layout command without any pre-configured scope."
+commands.deny = ["deck_layout"]

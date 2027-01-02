@@ -96,3 +96,12 @@ pub struct StageArea {
     /// The height of the whole page.
     pub page_height: f64,
 }
+
+/// The theme's colors for the deck view, as sRGB.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, TS)]
+#[ts(export)]
+pub struct DeckStageColors {
+    pub background: [u8; 3],
+    pub deck_a: [u8; 3],
+    pub deck_b: [u8; 3],
+}

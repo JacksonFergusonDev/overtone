@@ -116,6 +116,18 @@ pub struct DeckPose {
 }
 
 impl DeckPose {
+    /// A mixer at rest: everything flat, sends off, and both faders down.
+    pub fn neutral() -> Self {
+        let mut channel = ChannelPose::default();
+        channel.value[DeckControl::Echo as usize] = -150.0;
+        channel.value[DeckControl::Reverb as usize] = -150.0;
+        channel.value[DeckControl::Crossfader as usize] = 0.5;
+        Self {
+            a: channel,
+            b: channel,
+        }
+    }
+
     pub fn channel(&self, side: DeckSide) -> &ChannelPose {
         match side {
             DeckSide::A => &self.a,

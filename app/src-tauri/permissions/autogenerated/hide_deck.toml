@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-hide-deck"
+description = "Enables the hide_deck command without any pre-configured scope."
+commands.allow = ["hide_deck"]
+
+[[permission]]
+identifier = "deny-hide-deck"
+description = "Denies the hide_deck command without any pre-configured scope."
+commands.deny = ["hide_deck"]
