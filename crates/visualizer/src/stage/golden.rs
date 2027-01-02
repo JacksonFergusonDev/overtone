@@ -816,6 +816,65 @@ fn the_transition_matches_its_golden_picture() {
     check("transitions", &picture);
 }
 
+/// The deck view at rest, and with a loop rolling and controls mid-move.
+#[test]
+fn the_deck_view_matches_its_golden_picture() {
+    use overtone_model::{DeckControl as C, DeckPose};
+
+    use crate::deck::{DeckColors, DeckPainter};
+
+    const SIZE: (u32, u32) = (500, 225);
+    let _turn = super::tests::one_at_a_time();
+    let Some((_instance, device, queue)) = gpu() else {
+        return;
+    };
+    let mut rest = DeckPose::default();
+    for channel in [&mut rest.a, &mut rest.b] {
+        channel.value[C::Echo as usize] = -150.0;
+        channel.value[C::Reverb as usize] = -150.0;
+        channel.value[C::Crossfader as usize] = 0.5;
+    }
+    rest.a.value[C::Fader as usize] = 1.0;
+    rest.b.value[C::Tempo as usize] = 0.3;
+    let mut moving = rest;
+    for (control, value) in [
+        (C::Platter, 100.0),
+        (C::Loop, 0.25),
+        (C::Low, -150.0),
+        (C::Filter, 90.0),
+        (C::Echo, 20.0),
+        (C::Fader, 0.4),
+    ] {
+        moving.a.value[control as usize] = value;
+        moving.a.lit[control as usize] = 1.0;
+    }
+    moving.b.value[C::Mid as usize] = -30.0;
+    moving.b.value[C::Fader as usize] = 0.7;
+    moving.b.lit[C::Fader as usize] = 1.0;
+
+    let painter = DeckPainter::new(&device, TARGET_FORMAT);
+    let cells: Vec<_> = [rest, moving]
+        .iter()
+        .map(|pose| {
+            let target = Target::new(&device, SIZE);
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            painter.draw(
+                &queue,
+                &mut encoder,
+                &target.view,
+                SIZE,
+                pose,
+                DeckColors::default(),
+            );
+            target.copy(&mut encoder);
+            queue.submit([encoder.finish()]);
+            target.read(&device)
+        })
+        .collect();
+    check("deck", &sheet(&cells, 1));
+}
+
 /// Not a check: prints how far each kind of small change moves the metrics, to
 /// choose `MIN_PSNR` and `MIN_SSIM` from. Run it with
 /// `cargo test -p overtone-visualizer sensitivity -- --ignored --nocapture`.
