@@ -224,6 +224,20 @@ describe("stepping through the moves", () => {
     expect(backend.deckMoves).toHaveBeenCalledTimes(asked + 1);
   });
 
+  it("lists the old pair's moves again when another fails to load", async () => {
+    await openDeck();
+    const before = state().deckMoves;
+    const { trackAId, trackBId } = state();
+    const other = [1, 2, 3, 4, 5].find(
+      (id) => id !== trackAId && id !== trackBId,
+    )!;
+    backend.doublePrepare.mockRejectedValueOnce(new Error("can't decode"));
+    await act(() => loadDoublePair(trackAId!, other));
+    expect(state().trackBId).toBe(trackBId);
+    await waitFor(() => expect(state().deckMovesLoaded).toBe(true));
+    expect(state().deckMoves).toEqual(before);
+  });
+
   it("closes the list with Escape and gives focus back to its button", async () => {
     const { user } = await openDeck();
     await user.click(button("List"));

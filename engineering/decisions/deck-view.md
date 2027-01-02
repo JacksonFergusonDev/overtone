@@ -32,7 +32,7 @@ The captions are HTML with SVG lines over the picture. Their places come from th
 
 ## Stepping
 
-Moves that start within a quarter bar of each other are one stop. Previous and next land a bar before a stop; Previous first returns to the current stop if you are more than half a bar into it. The stop you stepped to stays current until the next one starts, even while an earlier move plays in its lead, such as a loop roll before its cut. Otherwise the current stop is the last to have started. Loop and pause run in the page on a 20 ms timer over the engine's existing seek, so a loop's seam can be that much late, and pausing waits for the engine to pause and then seeks back to the exact start of the move. A jump further than the time that passed counts as a seek, so the 1 s timers of a hidden window still work. A seek by hand or a change to the moves ends a loop.
+Moves that start within a quarter bar of each other are one stop. Previous and next land a bar before a stop; Previous first returns to the current stop if you are more than half a bar into it. The stop you stepped to stays current until the next one starts, even while an earlier move plays in its lead, such as a loop roll before its cut. Otherwise the current stop is the last to have started. Loop and pause run in the page on a 20 ms timer over the engine's existing seek, so a loop's seam can be that much late, and pausing waits for the engine to pause and then seeks back to the exact start of the move. A jump further than the time that passed counts as a seek, so the 1 s timers of a hidden window still work, though a loop there can run up to 1 s late, and stop instead of repeating if it ends at the timeline's end. A seek by hand or a change to the moves ends a loop.
 
 ## Drawing
 

@@ -448,6 +448,8 @@ async function prepareDouble(
  */
 async function restoreDouble(plan: DoublePlan): Promise<void> {
   useQuickDouble.setState({
+    // A new copy, so the deck view lists this pair's moves again.
+    plan: { ...plan },
     trackAId: plan.deck_a.track_id,
     trackBId: plan.deck_b.track_id,
     anchorAId: plan.deck_a.selected_anchor_id,

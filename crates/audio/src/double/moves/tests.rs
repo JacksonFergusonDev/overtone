@@ -261,7 +261,7 @@ fn offered() -> impl Iterator<Item = DoubleTransitionConfig> {
     P::ALL.into_iter().flat_map(|which| {
         // What Tune offers, in `app/src/lib/quickDouble.ts`.
         let durations: &[f32] = match which {
-            P::EqBlend => &[4.0, 8.0],
+            P::EqBlend => &[4.0, 8.0, 16.0],
             P::Backspin => &[0.25, 0.5, 1.0],
             P::Brake => &[0.25, 0.5, 1.0, 2.0],
             P::EchoOut => &[0.25, 1.0, 2.0, 4.0],
