@@ -16,11 +16,11 @@ Between two tracks you see how far the second one's tempo has to move to match t
 
 ## Work out a transition
 
-1. Choose **Quick Double** between two tracks. It opens with both loaded.
-2. Pick the drops or cues, the preset, and the bass, and adjust until it sounds right. See [Audition transitions in Quick Double](desktop-app.md#audition-transitions-in-quick-double).
-3. Choose **Save transition**. The block now shows the preset and the two drops, next to any notes you already made.
+1. Choose **Edit transition** between two tracks. Quick Double opens with both loaded.
+2. Choose where in each track it happens, the kind, the length, and the bass swap, and adjust until it sounds right. See [Audition transitions in Quick Double](desktop-app.md#audition-transitions-in-quick-double).
+3. Choose **Save transition**. The block now shows the two places, the kind, and the length, next to any notes you already made.
 
-From a block, **Quick Double** opens the transition the way you saved it. **Update transition** writes your changes over it, even if you moved where the tracks line up, and keeps your notes. **Save as new** keeps the old one and adds a second, and a menu in the block lets you choose which one it uses. A transition you save after opening the editor from a block becomes that block's choice, and **Back to** takes you to the block again. If a later analysis moved a drop, Overtone tells you so you can choose it again.
+For a saved transition, **Edit transition** opens it the way you saved it. You can also change its kind and length in the block itself, without opening it. **Update transition** writes your changes over it, even if you moved where the tracks line up, and keeps your notes. **Save as new** keeps the old one and adds a second, and a menu in the block lets you choose which one it uses. A transition you save after opening the editor from a block becomes that block's choice, and **Back to** takes you to the block again. If a later analysis moved a drop, Overtone tells you so you can choose it again.
 
 Overtone asks before loading another pair would lose changes you haven't saved to a saved transition, or to one you started from a block. Switching views keeps them.
 
@@ -32,7 +32,7 @@ To start from a pair instead, choose **Add to block…** in Quick Double. It sav
 2. Under **Add a block**, choose blocks in the order you mean to play them. The same block can be in several sets, and more than once in one.
 3. Move and remove blocks as you do tracks in a block. Choose a block's name to open it.
 
-Between two blocks you see the mix from the last track of one into the first track of the next, with the same notes, **Practiced** button, and **Quick Double** as inside a block. If you saved several transitions for those two tracks, the set shows the newest.
+Between two blocks you see the mix from the last track of one into the first track of the next, with the same notes, **Practiced** button, and **Edit transition** as inside a block. If you saved several transitions for those two tracks, the set shows the newest.
 
 A change to a block shows in every set that has it.
 

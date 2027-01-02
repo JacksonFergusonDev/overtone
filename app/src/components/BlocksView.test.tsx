@@ -10,7 +10,11 @@ import {
   useBlocks,
 } from "../store/blocks";
 import { setEnergy } from "../store/energy";
-import { loadDoublePair, useQuickDouble } from "../store/quickDouble";
+import {
+  hasUnsavedChanges,
+  loadDoublePair,
+  useQuickDouble,
+} from "../store/quickDouble";
 import { addToSetPlan, newSetPlan } from "../store/setPlans";
 import { setView, useUi } from "../store/ui";
 import { backend, resetBackend } from "../test/backendMock";
@@ -128,7 +132,9 @@ describe("BlocksView", () => {
 
     act(() => setView("blocks"));
     const join = screen.getByRole("group", { name: "Mix Alpha into Bravo" });
-    expect(within(join).getByText(/Double Drop · /)).toBeInTheDocument();
+    expect(
+      within(join).getByRole("combobox", { name: /^Kind of transition/ }),
+    ).toHaveValue("double_drop");
     await user.click(within(join).getByRole("button", { name: "Practiced" }));
     await user.type(
       within(join).getByRole("textbox", { name: "Notes on Alpha into Bravo" }),
@@ -145,7 +151,7 @@ describe("BlocksView", () => {
     const settings = useBlocks.getState().transitions[0].settings!;
     backend.doublePrepare.mockClear();
     await user.click(
-      within(join).getByRole("button", { name: "Quick Double" }),
+      within(join).getByRole("button", { name: "Edit transition" }),
     );
     await waitFor(() => expect(backend.doublePrepare).toHaveBeenCalledTimes(1));
     expect(backend.doublePrepare.mock.calls[0][0]).toMatchObject({
@@ -176,7 +182,7 @@ describe("BlocksView", () => {
     act(() => setView("blocks"));
     await user.click(
       screen.getByRole("button", {
-        name: "Quick Double",
+        name: "Edit transition",
         description: /as you saved it/,
       }),
     );
@@ -437,5 +443,50 @@ describe("BlocksView", () => {
     await user.keyboard("j");
     await waitFor(() => expect(useQuickDouble.getState().trackBId).not.toBe(2));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("goes from a block to the editor and back with nothing saved yet", async () => {
+    const { user } = await openWith(1, 2);
+    const join = screen.getByRole("group", { name: "Mix Alpha into Bravo" });
+    await user.click(
+      within(join).getByRole("button", { name: "Edit transition" }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Save transition" }),
+    );
+    await waitFor(() =>
+      expect(useBlocks.getState().blocks[0].tracks[0].transition_id).toBe(
+        useBlocks.getState().transitions[0]?.id,
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: /^Back to / }));
+    expect(useUi.getState().view).toBe("blocks");
+  });
+
+  it("changes the kind and length of a saved transition in its row", async () => {
+    const { user } = await openWith(1, 2);
+    await saveAlphaIntoBravo(user);
+    act(() => setView("blocks"));
+    const pair = "transition from Alpha into Bravo";
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: `Length of the ${pair}` }),
+      "32",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: `Kind of ${pair}` }),
+      "filter_sweep",
+    );
+    await waitFor(() =>
+      expect(
+        useBlocks.getState().transitions[0].settings!.transition,
+      ).toMatchObject({ preset: "filter_sweep", duration_bars: 32 }),
+    );
+    expect(useBlocks.getState().transitions).toHaveLength(1);
+    // Quick Double has the same one open, with nothing left to save.
+    expect(useQuickDouble.getState().transition).toMatchObject({
+      preset: "filter_sweep",
+      duration_bars: 32,
+    });
+    expect(hasUnsavedChanges(useQuickDouble.getState())).toBe(false);
   });
 });

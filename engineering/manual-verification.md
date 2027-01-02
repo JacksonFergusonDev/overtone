@@ -232,6 +232,7 @@ Test on a throwaway Serato library: a spare macOS user account, or temporarily s
 
 Use a throwaway Serato library for the sync checks. Serato's own handling of ordered crates passed on December 31, 2026 ([results](decisions/dj-software-sync.md#what-serato-dj-pro-500-does-with-written-crates-december-31-2026)); these check what Overtone writes.
 
+- [ ] From a block, choose **Edit transition**, change where it happens and its length, save, and choose **Back to**: the row shows the new places and length, and reopening it sounds the same as when you saved. Change the kind and length in the row and listen to it again.
 - [ ] Make a block of four tracks that is not in title or artist order, and sync. Serato shows it under **Overtone > Blocks** in block order, without clicking a column.
 - [ ] Reorder the block and sync again. The preview says the order changes, and Serato shows the new order.
 - [ ] Reorder the block's crate in Serato and, with Serato still open, preview a sync. The block is listed under **Reordered in Serato** in the order Serato shows. Also try it just after dragging, before quitting, to see when Serato saves the crate.

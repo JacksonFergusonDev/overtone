@@ -145,6 +145,7 @@ export function BlockDetail({ block }: { block: Block }) {
                   b={next}
                   chosenId={entry.transition_id}
                   onChoose={(id) => chooseTransition(block.id, index, id)}
+                  origin={{ kind: "block", id: block.id, index }}
                 />
               )}
             </li>

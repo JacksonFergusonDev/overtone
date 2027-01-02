@@ -3,21 +3,31 @@ import { useMemo } from "react";
 import { trackTitle } from "../../lib/format";
 import {
   checkCamelotCompatibility,
+  DURATION_OPTIONS,
   foldTempo,
   formatStretchPct,
   STRETCH_WARNING_PCT,
   TRANSITION_PRESET_LABELS,
+  TRANSITION_PRESET_ORDER,
+  setWindowLength,
+  withPreset,
 } from "../../lib/quickDouble";
-import type { SavedTransition, Track, TransitionId } from "../../lib/types";
-import { openTracksInQuickDouble } from "../../store/actions";
+import type {
+  DoubleTransitionPreset,
+  SavedTransition,
+  Track,
+  TransitionId,
+} from "../../lib/types";
 import {
   annotatePair,
   deleteTransitionWithConfirm,
-  openTransition,
+  editTransition,
+  reshapeTransition,
   transitionFor,
   transitionsBetween,
   useBlocks,
 } from "../../store/blocks";
+import type { Origin } from "../../store/quickDouble";
 import { QuickDoubleIcon } from "../icons";
 import { NotesField } from "./Fields";
 
@@ -53,10 +63,58 @@ function PairFacts({ a, b }: { a: Track; b: Track }) {
   );
 }
 
-const describe = ({ settings }: SavedTransition) =>
-  settings
-    ? `${TRANSITION_PRESET_LABELS[settings.transition.preset]} · ${settings.point_a.label} → ${settings.point_b.label}`
+const places = ({ settings }: SavedTransition) =>
+  settings ? `${settings.point_a.label} → ${settings.point_b.label}` : "";
+
+const describe = (saved: SavedTransition) =>
+  saved.settings
+    ? `${TRANSITION_PRESET_LABELS[saved.settings.transition.preset]} · ${places(saved)}`
     : "Notes only";
+
+/** The kind and length of a saved transition, changed without opening it. */
+function Shape({ saved, pair }: { saved: SavedTransition; pair: string }) {
+  const config = saved.settings!.transition;
+  const length = config.duration_bars;
+  const lengths = DURATION_OPTIONS.some(({ value }) => value === length)
+    ? DURATION_OPTIONS
+    : [...DURATION_OPTIONS, { value: length, label: `${length} bars` }].sort(
+        (x, y) => x.value - y.value,
+      );
+  return (
+    <>
+      <select
+        aria-label={`Kind of transition from ${pair}`}
+        className="qd-select"
+        value={config.preset}
+        onChange={(event) => {
+          const preset = event.target.value as DoubleTransitionPreset;
+          void reshapeTransition(saved.id, (old) => withPreset(old, preset));
+        }}
+      >
+        {TRANSITION_PRESET_ORDER.map((preset) => (
+          <option key={preset} value={preset}>
+            {TRANSITION_PRESET_LABELS[preset]}
+          </option>
+        ))}
+      </select>
+      <select
+        aria-label={`Length of the transition from ${pair}`}
+        className="qd-select"
+        value={length}
+        onChange={(event) => {
+          const bars = Number(event.target.value);
+          void reshapeTransition(saved.id, (old) => setWindowLength(old, bars));
+        }}
+      >
+        {lengths.map(({ value, label }) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </select>
+    </>
+  );
+}
 
 /**
  * The mix from one track into the next. Notes and **Practiced** work before
@@ -67,12 +125,15 @@ export function Join({
   b,
   chosenId = null,
   onChoose,
+  origin,
 }: {
   a: Track;
   b: Track;
   /** The transition picked among several. Otherwise the newest one counts. */
   chosenId?: TransitionId | null;
   onChoose?: (id: TransitionId) => void;
+  /** Where the editor goes back to. */
+  origin: Origin;
 }) {
   const transitions = useBlocks((s) => s.transitions);
   const saved = useMemo(
@@ -100,8 +161,9 @@ export function Join({
             ))}
           </select>
         ) : (
-          setup && <span className="truncate">{describe(setup)}</span>
+          setup && <span className="truncate">{places(setup)}</span>
         )}
+        {setup && <Shape saved={setup} pair={pair} />}
         <span className="block-join-actions">
           <button
             type="button"
@@ -130,13 +192,9 @@ export function Join({
                 ? "Open this transition in Quick Double as you saved it"
                 : "Work out this transition in Quick Double"
             }
-            onClick={() =>
-              setup
-                ? void openTransition(setup)
-                : openTracksInQuickDouble([a.id, b.id], false)
-            }
+            onClick={() => void editTransition(a.id, b.id, setup, origin)}
           >
-            <QuickDoubleIcon size={13} aria-hidden="true" /> Quick Double
+            <QuickDoubleIcon size={13} aria-hidden="true" /> Edit transition
           </button>
           {setup && (
             <button

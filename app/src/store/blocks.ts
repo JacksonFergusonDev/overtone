@@ -8,6 +8,7 @@ import type {
   BlockId,
   BlockTrack,
   DoubleAnchor,
+  DoubleTransitionConfig,
   MixPoint,
   SavedTransition,
   SaveTarget,
@@ -27,6 +28,7 @@ import {
   hasUnsavedChanges,
   keepWork,
   loadDoublePair,
+  patchTransition,
   useQuickDouble,
   type Origin,
   type Work,
@@ -487,6 +489,48 @@ export async function saveDouble(
   } catch (error) {
     notifyError(`Couldn't save the transition: ${errorMessage(error)}`);
     return null;
+  }
+}
+
+/**
+ * Changes the kind or length of a saved transition where it is listed, and in
+ * Quick Double too if that is the one open there.
+ */
+export async function reshapeTransition(
+  id: TransitionId,
+  change: (config: DoubleTransitionConfig) => DoubleTransitionConfig,
+): Promise<void> {
+  try {
+    await edit(async () => {
+      // Read here, so that two changes in a row don't undo each other.
+      const saved = useBlocks
+        .getState()
+        .transitions.find((other) => other.id === id);
+      if (!saved?.settings) return;
+      const { track_a, track_b, settings } = saved;
+      putTransition(
+        await backend.saveTransition(
+          track_a,
+          track_b,
+          { ...settings, transition: change(settings.transition) },
+          { transition: id },
+        ),
+      );
+      const { work, transition, trackAId, trackBId } =
+        useQuickDouble.getState();
+      if (work?.editing !== id) return;
+      if (trackAId !== track_a || trackBId !== track_b) return;
+      const { baseline } = work;
+      useQuickDouble.setState({
+        work: {
+          ...work,
+          baseline: { ...baseline, transition: change(baseline.transition) },
+        },
+      });
+      patchTransition(change(transition));
+    });
+  } catch (error) {
+    notifyError(`Couldn't save the transition: ${errorMessage(error)}`);
   }
 }
 
