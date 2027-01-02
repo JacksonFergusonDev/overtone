@@ -186,6 +186,7 @@ fn builder<R: tauri::Runtime>() -> tauri::Builder<R> {
         double::double_seek,
         double::double_stop,
         double::double_state,
+        double::deck_moves,
         native::native_visualizers,
         native::show_native_visualizer,
         native::prepare_native_visualizer,

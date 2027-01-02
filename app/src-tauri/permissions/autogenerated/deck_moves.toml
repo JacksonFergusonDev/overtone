@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-deck-moves"
+description = "Enables the deck_moves command without any pre-configured scope."
+commands.allow = ["deck_moves"]
+
+[[permission]]
+identifier = "deny-deck-moves"
+description = "Denies the deck_moves command without any pre-configured scope."
+commands.deny = ["deck_moves"]

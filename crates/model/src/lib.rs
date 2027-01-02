@@ -21,6 +21,7 @@ mod integrity;
 mod key;
 mod key_bpm;
 mod metadata;
+mod moves;
 mod music_map;
 mod playback;
 mod quality;
@@ -58,6 +59,7 @@ pub use metadata::{
     FieldSource, FieldValue, MetadataField, MetadataSuggestion, NewSuggestion, Provider,
     SuggestionId, SuggestionStatus,
 };
+pub use moves::{DeckMove, DeckMoveKind};
 pub use music_map::{
     INSTRUMENTAL_MAX_VOCAL, Instrument, InstrumentLane, LOUDNESS_FLOOR_LUFS, MusicMap,
     MusicSummary, STEADY_TEMPO_SPREAD, TimeRange, activity_byte, activity_level, loudness_byte,

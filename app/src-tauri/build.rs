@@ -152,6 +152,7 @@ const COMMANDS: &[&str] = &[
     "prepare_native_visualizer",
     "move_native_visualizer",
     "hide_native_visualizer",
+    "deck_moves",
     "deck_layout",
     "show_deck",
     "move_deck",
