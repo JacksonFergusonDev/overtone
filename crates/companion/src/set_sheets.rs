@@ -142,11 +142,13 @@ fn sheet_track(lib: &Library, track: &Track) -> Result<SheetTrack, LibraryError>
     })
 }
 
-/// The sections of the track's stored map, unless it is from other audio.
+/// The sections of the track's stored map, unless it is from other audio. A map
+/// of an older version is good enough here, as it is for the maps a phone asks
+/// for: it only shapes the drawing, and the phone can't map the track again.
 fn sections(lib: &Library, track: &Track) -> Result<Vec<TrackSection>, LibraryError> {
     let map = lib
         .music_map(track.id)?
         .filter(|stored| stored.audio_hash.is_none() || stored.audio_hash == track.audio_hash)
         .and_then(|stored| serde_json::from_slice::<MusicMap>(&stored.data).ok());
-    Ok(map.map(|map| map.sections).unwrap_or_default())
+    Ok(map.map_or_else(Vec::new, |map| map.sections))
 }

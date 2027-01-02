@@ -29,6 +29,7 @@ const SYNCED = {
   host_id: "mac-1",
   ops_pushed: 0,
   ops_skipped: 0,
+  set_sheets_error: null,
   import: {
     server_rev: 3,
     unchanged: false,
@@ -283,6 +284,7 @@ describe("CompanionCard", () => {
       host_id: "mac-1",
       ops_pushed: 0,
       ops_skipped: 0,
+      set_sheets_error: null,
       import: {
         server_rev: 3,
         unchanged: false,
@@ -330,7 +332,8 @@ describe("CompanionCard", () => {
     await waitFor(() =>
       expect(screen.getByText("Jackson's MacBook Air")).toBeInTheDocument(),
     );
-    expect(statusSpy).toHaveBeenCalledTimes(2);
+    // On opening, after pairing, and with the planned sets the sync brought.
+    expect(statusSpy).toHaveBeenCalledTimes(3);
   });
 
   describe("with a paired Mac", () => {
@@ -455,6 +458,7 @@ describe("CompanionCard", () => {
         host_id: "mac-1",
         ops_pushed: 0,
         ops_skipped: 0,
+        set_sheets_error: null,
         import: {
           server_rev: 4,
           unchanged: false,

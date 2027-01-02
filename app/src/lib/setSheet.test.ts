@@ -30,6 +30,16 @@ describe("summarizeSheet", () => {
     expect(summarizeSheet(radio)).toMatchObject({ mixes: 0, practiced: 0 });
   });
 
+  it("counts half time as the same tempo", () => {
+    const [block] = radio.blocks;
+    const [track] = block.tracks;
+    const sheet = {
+      ...radio,
+      blocks: [{ ...block, tracks: [track, { ...track, bpm: 86 }] }],
+    };
+    expect(summarizeSheet(sheet).tempo).toEqual([172, 172]);
+  });
+
   it("copes with an empty block and an empty set", () => {
     const empty = { name: "Later", notes: "", tracks: [] };
     const sheet = { ...radio, blocks: [empty, ...radio.blocks, empty] };

@@ -595,6 +595,7 @@ export function createMockBackend(): Backend {
       host_id: companion.host.host_id,
       ops_pushed: 0,
       ops_skipped: 0,
+      set_sheets_error: null,
       import: {
         server_rev: 1,
         unchanged: false,

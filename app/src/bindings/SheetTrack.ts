@@ -16,7 +16,8 @@ title: string, artist: string | null, duration_ms: number | null, bpm: number | 
  */
 camelot: string | null, energy: EnergyLevel | null, 
 /**
- * From the track's map. Empty without one.
+ * From the track's map. Empty without one. A phone leaves out a section it
+ * can't read, such as one of a kind added later.
  */
 sections: Array<TrackSection>, 
 /**

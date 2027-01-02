@@ -24,14 +24,17 @@ import type {
   CompanionHostSummary,
   CompanionServerStatus,
   PairingPayload,
-  SyncSummary,
 } from "../lib/types";
 import type { DeviceId } from "../bindings/DeviceId";
 import type { HostId } from "../bindings/HostId";
 import { confirmAction } from "../store/confirm";
 import { reloadTracks, useLibrary } from "../store/library";
 import { refreshChangedMusicMaps } from "../store/musicMaps";
-import { loadSetSheets, reloadAfterSync } from "../store/setSheets";
+import {
+  loadSetSheets,
+  reloadAfterSync,
+  syncMessage,
+} from "../store/setSheets";
 import { notify, notifyError } from "../store/toasts";
 import { closeModal, openModal, useUi } from "../store/ui";
 import { QrCode } from "./QrCode";
@@ -59,23 +62,6 @@ function defaultPhoneName(): string {
 
 /** How often the Mac checks whether a phone has used the pairing code. */
 const PAIRING_POLL_MS = 2000;
-
-function syncMessage({
-  import: imported,
-  ops_pushed,
-  ops_skipped,
-}: SyncSummary) {
-  const parts = [
-    imported.unchanged
-      ? "Already up to date"
-      : `Synced ${plural(imported.tracks_imported, "track")}`,
-  ];
-  if (ops_pushed > 0) parts.push(`sent ${plural(ops_pushed, "edit")}`);
-  const message = `${parts.join(" and ")}.`;
-  return ops_skipped > 0
-    ? `${message} ${plural(ops_skipped, "edit")} didn't apply because your Mac had a newer one or no longer has the item.`
-    : message;
-}
 
 function DesktopCompanionCard({ mirrorChanges }: { mirrorChanges: number }) {
   const visible = useUi((s) => s.view === "settings");

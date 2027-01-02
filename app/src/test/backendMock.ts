@@ -661,6 +661,7 @@ function createBackend(): Mocked<Backend> {
       host_id: "mock-host-1",
       ops_pushed: 0,
       ops_skipped: 0,
+      set_sheets_error: null,
       import: {
         server_rev: 1,
         unchanged: false,
@@ -705,6 +706,7 @@ function createBackend(): Mocked<Backend> {
       host_id: "mock-host-1",
       ops_pushed: 0,
       ops_skipped: 0,
+      set_sheets_error: null,
       import: {
         server_rev: 1,
         unchanged: false,

@@ -1,7 +1,8 @@
 //! Planned sets as a paired phone shows them: read only, and complete without
 //! the tracks, blocks, and transitions they were made from.
 
-use serde::{Deserialize, Serialize};
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Deserializer, Serialize};
 use ts_rs::TS;
 
 use crate::{EnergyLevel, MixPoint, SetPlanId, TrackSection};
@@ -39,10 +40,31 @@ pub struct SheetTrack {
     /// In Camelot notation, such as `8A`.
     pub camelot: Option<String>,
     pub energy: Option<EnergyLevel>,
-    /// From the track's map. Empty without one.
+    /// From the track's map. Empty without one. A phone leaves out a section it
+    /// can't read, such as one of a kind added later.
+    #[serde(deserialize_with = "readable_sections")]
     pub sections: Vec<TrackSection>,
     /// The mix into the next track of the set, also across blocks.
     pub mix: Option<SheetMix>,
+}
+
+fn readable_sections<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<TrackSection>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Section {
+        Readable(TrackSection),
+        Other(IgnoredAny),
+    }
+    let sections = Vec::<Section>::deserialize(deserializer)?;
+    Ok(sections
+        .into_iter()
+        .filter_map(|section| match section {
+            Section::Readable(section) => Some(section),
+            Section::Other(_) => None,
+        })
+        .collect())
 }
 
 /// What the DJ saved about the mix from one track into the next.

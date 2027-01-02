@@ -26,6 +26,9 @@ pub struct SyncSummary {
     pub ops_pushed: usize,
     pub ops_skipped: usize,
     pub import: SyncImportStats,
+    /// Why the planned sets could not be fetched, if they couldn't. The phone
+    /// keeps the ones it has, and the rest of the sync stands.
+    pub set_sheets_error: Option<String>,
 }
 
 /// The catalog epoch that `host.last_rev` belongs to. The host is told both, so
@@ -141,15 +144,24 @@ pub fn sync_with_host(
         catalog = client.fetch_catalog(0, None)?;
     }
     let import = import_catalog(lib, &host.host_id, &catalog)?;
-    if let Some(sheets) = client.fetch_set_sheets()? {
-        lib.companion_client()
-            .save_companion_set_sheets(&host.host_id, &sheets)?;
-    }
+    // The catalog is stored by now, so a problem here must not make the whole
+    // sync look failed.
+    let set_sheets_error = match client.fetch_set_sheets() {
+        Ok(Some(sheets)) => {
+            lib.companion_client()
+                .save_companion_set_sheets(&host.host_id, &sheets)?;
+            None
+        }
+        // A host from before planned sets were sent.
+        Ok(None) => None,
+        Err(error) => Some(error.to_string()),
+    };
 
     Ok(SyncSummary {
         host_id: host.host_id.clone(),
         ops_pushed,
         ops_skipped,
         import,
+        set_sheets_error,
     })
 }

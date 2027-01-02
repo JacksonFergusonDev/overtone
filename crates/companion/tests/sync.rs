@@ -1769,3 +1769,128 @@ fn planned_sets_reach_the_phone_as_they_are_at_each_sync() {
             .is_empty()
     );
 }
+
+/// A host that answers `catalog`, then `status` and `sheets` for the planned
+/// sets.
+fn host_with_sheets(catalog: Vec<u8>, status: &'static str, sheets: &'static str) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    std::thread::spawn(move || {
+        for (status, body) in [("200 OK", catalog), (status, sheets.into())] {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut request = Vec::new();
+            let mut byte = [0];
+            while !request.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).expect("read");
+                request.push(byte[0]);
+            }
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .expect("head");
+            stream.write_all(&body).expect("body");
+        }
+    });
+    url
+}
+
+#[test]
+fn a_sync_stands_when_the_planned_sets_cannot_be_read() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", None);
+    let block = pair
+        .desktop
+        .create_block("Opening", &[track])
+        .expect("block");
+    pair.desktop
+        .create_set_plan("Friday", &[block.id])
+        .expect("plan");
+    pair.sync();
+    let kept = pair.sheets();
+    assert_eq!(kept.len(), 1);
+
+    for (status, body, failed) in [
+        ("500 Internal Server Error", "", true),
+        ("200 OK", "{\"sheets\":7}", true),
+        // A host from before planned sets were sent.
+        ("404 Not Found", "", false),
+    ] {
+        pair.add_file(&format!("{failed}{}.flac", body.len()), b"b", None);
+        let token = pair.host().token;
+        let (_, catalog) = raw_get(pair.server.port(), "/v1/catalog?since_rev=0", &token, false);
+        let mut host = pair.host();
+        host.base_url = host_with_sheets(catalog, status, body);
+        let summary = sync_with_host(&mut pair.phone, &host).expect("the rest stands");
+        assert!(!summary.import.unchanged);
+        assert_eq!(
+            summary.set_sheets_error.is_some(),
+            failed,
+            "{status} {body}"
+        );
+        assert_eq!(pair.sheets(), kept, "{status} {body}");
+    }
+}
+
+#[test]
+fn a_section_of_an_unknown_kind_is_left_out_of_a_planned_set() {
+    let section = |kind: &str| {
+        serde_json::json!({
+            "kind": kind, "start_sec": 0.0, "end_sec": 8.0, "energy": 0.5, "bars": 4
+        })
+    };
+    let sheet: SetSheet = serde_json::from_value(serde_json::json!({
+        "id": 1, "name": "Friday", "notes": "",
+        "blocks": [{"name": "Opening", "notes": "", "tracks": [{
+            "title": "a", "artist": null, "duration_ms": 8000, "bpm": null, "camelot": null,
+            "energy": null, "sections": [section("drop"), section("bridge")], "mix": null
+        }]}]
+    }))
+    .expect("read");
+    assert_eq!(sheet.blocks[0].tracks[0].sections.len(), 1);
+}
+
+#[test]
+fn planned_sets_need_a_token_and_stay_with_their_own_host() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", None);
+    let block = pair
+        .desktop
+        .create_block("Opening", &[track])
+        .expect("block");
+    pair.desktop
+        .create_set_plan("Friday", &[block.id])
+        .expect("plan");
+    let (headers, _) = raw_get(
+        pair.server.port(),
+        "/v1/set-sheets",
+        &Secret::new("wrong"),
+        false,
+    );
+    assert!(headers.contains("401"), "{headers}");
+
+    let other = HostId::new("studio");
+    let phone = pair.phone.companion_client();
+    phone
+        .upsert_companion_host(&other, "Studio", "http://127.0.0.1:9", &Secret::new("t"))
+        .expect("host");
+    phone
+        .save_companion_set_sheets(&other, &[])
+        .expect("another computer's");
+    pair.sync();
+    let client = pair.phone.companion_client();
+    let sets = |client: &overtone_library::CompanionClientRepo<'_>| {
+        client
+            .companion_set_sheets()
+            .expect("read")
+            .into_iter()
+            .map(|host| (host.host_id, host.sheets.len()))
+            .collect::<Vec<_>>()
+    };
+    let mut found = sets(&client);
+    found.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+    assert_eq!(found, [(HOST.clone(), 1), (other.clone(), 0)]);
+    client.delete_companion_host(&HOST).expect("unpair");
+    assert_eq!(sets(&client), [(other, 0)]);
+}

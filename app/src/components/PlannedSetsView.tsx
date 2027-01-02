@@ -1,6 +1,6 @@
 import { ArrowLeft, Check, RefreshCw } from "lucide-react";
-import { useMemo, useRef } from "react";
-import { energyTimeline } from "../lib/energy";
+import { useLayoutEffect, useMemo, useRef } from "react";
+import { energyTimeline, UNRATED_ENERGY } from "../lib/energy";
 import {
   formatBpm,
   formatClock,
@@ -90,11 +90,11 @@ function TrackShape({ row: { track, part } }: { row: SheetRow }) {
       <EnergySlices
         parts={whole.parts}
         seconds={whole.seconds}
-        label={
+        label={`${
           trimmed
             ? `Plays from ${formatClock(part.from)} to ${formatClock(part.to)}`
             : "Plays in full"
-        }
+        }, ${track.energy === null ? "no energy level" : `energy ${track.energy}`}`}
       />
       <i
         className="sheet-skipped"
@@ -112,6 +112,8 @@ function Sheet({ sheet }: { sheet: SetSheet }) {
   const summary = useMemo(() => summarizeSheet(sheet), [sheet]);
   const { blocks, parts, seconds, tempo, mixes, practiced } = summary;
   const sections = useRef<(HTMLElement | null)[]>([]);
+  const unrated = parts.filter(({ level }) => level === null).length;
+  const unmapped = parts.filter(({ mapped }) => !mapped).length;
   const bpm = tempo?.map((value) => Math.round(value));
   return (
     <article className="sheet">
@@ -159,9 +161,23 @@ function Sheet({ sheet }: { sheet: SetSheet }) {
           )}
         </div>
       )}
-      <p className="energy-legend small dim">
-        <EnergyKinds parts={parts} />
-      </p>
+      {parts.some(({ mapped }) => mapped) && (
+        <p className="energy-legend small dim">
+          <EnergyKinds parts={parts} />
+        </p>
+      )}
+      {(unrated > 0 || unmapped > 0) && (
+        <p className="small dim">
+          {[
+            unrated > 0 &&
+              `${plural(unrated, "track")} without an energy level, faded at ${UNRATED_ENERGY}.`,
+            unmapped > 0 &&
+              `${plural(unmapped, "track")} without a track map, dashed.`,
+          ]
+            .filter(Boolean)
+            .join(" ")}
+        </p>
+      )}
       {blocks.length === 0 && (
         <p className="dim">This set has no blocks yet.</p>
       )}
@@ -225,22 +241,25 @@ function SheetCard({ sheet, onOpen }: { sheet: SetSheet; onOpen: () => void }) {
   );
 }
 
-/** A set opens at its top, however far down the list was. */
-function toTop(element: HTMLElement | null): void {
-  element?.scrollIntoView({ block: "start" });
-}
-
 /** Your planned sets on a phone, to look through before you play. */
 export function PlannedSetsView() {
-  const { hosts, selected, loaded, error, syncing } = useSetSheets();
+  const { hosts, paired, selected, loaded, error, syncing } = useSetSheets();
+  const scroller = useRef<HTMLDivElement>(null);
+  const listTop = useRef(0);
   const shown = hosts
     .find(({ host_id }) => host_id === selected?.host)
     ?.sheets.find(({ id }) => id === selected?.set);
+  const open = shown !== undefined;
+  // A set opens at its top, and the list comes back where you left it.
+  useLayoutEffect(() => {
+    if (scroller.current)
+      scroller.current.scrollTop = open ? 0 : listTop.current;
+  }, [open]);
   const empty = hosts.every(({ sheets }) => sheets.length === 0);
   return (
-    <div className="view scroll-view planned-view">
+    <div className="view scroll-view planned-view" ref={scroller}>
       {shown && (
-        <div key={`${selected?.host}:${shown.id}`} ref={toTop}>
+        <div key={`${selected?.host}:${shown.id}`}>
           <button
             type="button"
             className="btn btn-small sheet-back"
@@ -254,15 +273,17 @@ export function PlannedSetsView() {
       <div hidden={shown !== undefined}>
         <header className="view-header sets-header">
           <h1 className="view-title">Sets</h1>
-          <button
-            type="button"
-            className="btn btn-small"
-            disabled={syncing}
-            onClick={() => void syncSetSheets()}
-          >
-            <RefreshCw size={13} aria-hidden="true" />{" "}
-            {syncing ? "Syncing…" : "Sync"}
-          </button>
+          {paired && (
+            <button
+              type="button"
+              className="btn btn-small"
+              disabled={syncing}
+              onClick={() => void syncSetSheets()}
+            >
+              <RefreshCw size={13} aria-hidden="true" />{" "}
+              {syncing ? "Syncing…" : "Sync"}
+            </button>
+          )}
         </header>
         <SetsTabs />
         {error && (
@@ -283,7 +304,13 @@ export function PlannedSetsView() {
               Plan a set from blocks in Overtone on your computer, then sync. It
               shows up here, and you can open it without a connection.
             </p>
-            {hosts.length === 0 && (
+            {paired && hosts.length === 0 && (
+              <p>
+                If nothing shows up after a sync, update Overtone on your
+                computer.
+              </p>
+            )}
+            {!paired && (
               <button
                 type="button"
                 className="btn"
@@ -304,9 +331,10 @@ export function PlannedSetsView() {
                 <SheetCard
                   key={sheet.id}
                   sheet={sheet}
-                  onOpen={() =>
-                    selectSetSheet({ host: host_id, set: sheet.id })
-                  }
+                  onOpen={() => {
+                    listTop.current = scroller.current?.scrollTop ?? 0;
+                    selectSetSheet({ host: host_id, set: sheet.id });
+                  }}
                 />
               ))}
             </section>

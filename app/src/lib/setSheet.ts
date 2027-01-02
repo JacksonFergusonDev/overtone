@@ -34,7 +34,10 @@ export interface SheetSummary {
   blocks: SheetSection[];
   parts: EnergyPart<PlacedTrack>[];
   seconds: number;
-  /** The slowest and fastest tempo, or `null` if none is known. */
+  /**
+   * The slowest and fastest tempo, or `null` if none is known. Half and double
+   * time count as the same tempo, as they do when you mix.
+   */
   tempo: [number, number] | null;
   mixes: number;
   practiced: number;
@@ -90,7 +93,8 @@ export function summarizeSheet(sheet: SetSheet): SheetSummary {
       rows: own,
     };
   });
-  const tempos = tracks.flatMap(({ bpm }) => bpm ?? []);
+  const known = tracks.flatMap(({ bpm }) => bpm || []);
+  const tempos = known.map((bpm) => foldTempo(known[0], bpm).foldedBpm);
   return {
     blocks,
     parts,

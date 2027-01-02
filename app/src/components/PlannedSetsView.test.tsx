@@ -90,16 +90,52 @@ describe("Planned sets on a phone", () => {
     expect(useUi.getState().view).toBe("vibes");
   });
 
-  it("gets sets with a sync, and points to pairing until then", async () => {
-    const { view, user } = await openPlanned();
+  it("points to pairing while no computer is paired", async () => {
+    const { view } = await openPlanned();
     expect(
       within(view).getByRole("button", { name: "Pair with your computer" }),
     ).toBeVisible();
+    expect(
+      within(view).queryByRole("button", { name: "Sync" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("comes back to the same place in the list", async () => {
+    vi.spyOn(backend, "companionSetSheets").mockResolvedValue([
+      mockSetSheets("Studio Mac"),
+    ]);
+    const { user, view } = await openPlanned();
+    const scroller = view.querySelector(".planned-view") as HTMLElement;
+    scroller.scrollTop = 340;
+    await user.click(within(view).getByRole("button", { name: /Radio hour/ }));
+    expect(scroller.scrollTop).toBe(0);
+    scroller.scrollTop = 900;
+    await user.click(
+      within(view).getByRole("button", { name: "Planned sets" }),
+    );
+    expect(scroller.scrollTop).toBe(340);
+  });
+
+  it("gets sets with a sync, and says what didn't apply", async () => {
     const host = { host_id: "mac", name: "Studio Mac" };
     vi.spyOn(backend, "companionStatus").mockResolvedValue({
       hosts: [{ host }],
     } as never);
-    const sync = vi.spyOn(backend, "companionSync");
+    const sync = vi.spyOn(backend, "companionSync").mockResolvedValue({
+      host_id: "mac",
+      ops_pushed: 1,
+      ops_skipped: 1,
+      set_sheets_error: null,
+      import: {
+        server_rev: 1,
+        unchanged: true,
+        tracks_imported: 0,
+        tracks_removed: 0,
+        vibes_synced: 0,
+      },
+    });
+    const { view, user } = await openPlanned();
+    expect(view).toHaveTextContent("update Overtone on your computer");
     vi.spyOn(backend, "companionSetSheets").mockResolvedValue([
       mockSetSheets("Studio Mac"),
     ]);
@@ -108,5 +144,6 @@ describe("Planned sets on a phone", () => {
       await within(view).findByRole("button", { name: /Friday warehouse/ }),
     ).toBeVisible();
     expect(sync).toHaveBeenCalledWith("mac");
+    expect(await screen.findByText(/1 edit didn't apply/)).toBeVisible();
   });
 });

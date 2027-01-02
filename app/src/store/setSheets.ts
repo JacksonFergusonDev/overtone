@@ -2,16 +2,24 @@
 import { create } from "zustand";
 import { backend, errorMessage } from "../lib/backend";
 import { isAndroid } from "../lib/platform";
-import type { CompanionSetSheets, HostId, SetPlanId } from "../lib/types";
+import { plural } from "../lib/format";
+import type {
+  CompanionSetSheets,
+  HostId,
+  SetPlanId,
+  SyncSummary,
+} from "../lib/types";
 import { clearWaveforms, reloadTracks } from "./library";
 import { refreshChangedMusicMaps } from "./musicMaps";
-import { notifyError } from "./toasts";
+import { notify, notifyError } from "./toasts";
 
 interface SetSheetsState {
   loaded: boolean;
   error: string | null;
   /** One for each paired computer that was synced since it could send sets. */
   hosts: readonly CompanionSetSheets[];
+  /** Whether a computer is paired, also one that hasn't sent any sets. */
+  paired: boolean;
   selected: { host: HostId; set: SetPlanId } | null;
   syncing: boolean;
 }
@@ -20,6 +28,7 @@ const initialState: SetSheetsState = {
   loaded: false,
   error: null,
   hosts: [],
+  paired: false,
   selected: null,
   syncing: false,
 };
@@ -33,8 +42,16 @@ export function resetSetSheets(): void {
 export async function loadSetSheets(): Promise<void> {
   if (!isAndroid()) return;
   try {
-    const hosts = await backend.companionSetSheets();
-    useSetSheets.setState({ loaded: true, error: null, hosts });
+    const [hosts, status] = await Promise.all([
+      backend.companionSetSheets(),
+      backend.companionStatus(),
+    ]);
+    useSetSheets.setState({
+      loaded: true,
+      error: null,
+      hosts,
+      paired: status.hosts.length > 0,
+    });
   } catch (error) {
     useSetSheets.setState({ error: errorMessage(error) });
   }
@@ -54,6 +71,29 @@ export async function reloadAfterSync(): Promise<void> {
   void refreshChangedMusicMaps();
 }
 
+/** What a sync did, in a sentence or two. */
+export function syncMessage({
+  import: imported,
+  ops_pushed,
+  ops_skipped,
+  set_sheets_error,
+}: SyncSummary) {
+  const parts = [
+    imported.unchanged
+      ? "Already up to date"
+      : `Synced ${plural(imported.tracks_imported, "track")}`,
+  ];
+  if (ops_pushed > 0) parts.push(`sent ${plural(ops_pushed, "edit")}`);
+  const sentences = [`${parts.join(" and ")}.`];
+  if (ops_skipped > 0)
+    sentences.push(
+      `${plural(ops_skipped, "edit")} didn't apply because your Mac had a newer one or no longer has the item.`,
+    );
+  if (set_sheets_error !== null)
+    sentences.push(`Your planned sets weren't updated: ${set_sheets_error}`);
+  return sentences.join(" ");
+}
+
 /** Syncs with every paired computer, for the latest planned sets. */
 export async function syncSetSheets(): Promise<void> {
   if (useSetSheets.getState().syncing) return;
@@ -62,7 +102,7 @@ export async function syncSetSheets(): Promise<void> {
     const { hosts } = await backend.companionStatus();
     for (const { host } of hosts) {
       try {
-        await backend.companionSync(host.host_id);
+        notify(syncMessage(await backend.companionSync(host.host_id)));
       } catch (error) {
         notifyError(`Couldn't sync with ${host.name}: ${errorMessage(error)}`);
       }
