@@ -140,11 +140,22 @@ Overtone lines up both tracks' drops on a shared bar grid (16 bars of buildup pl
 - **Filter Sweep:** 8-bar exponential high-pass sweep out on Deck A paired with a low-pass sweep in on Deck B into Drop 0.
 - **Echo Wash:** 4-bar beat-synced dotted 3/4 stereo echo and plate reverb wash on Deck A whose wet tail rings out over Deck B after Deck A cuts on Drop 0.
 
-Toggle **Vocal Duck** alongside any preset to duck the non-vocal deck's mids automatically when only one track sings, and press `T` (or click **Tune**) to adjust anchor placement, transition duration (`Cut` to `32` bars), curve shape, filter sweep and resonance, echo division/wet/feedback, and reverb wet/decay live while the dual waveforms preview the volume curve, bass handoff, filter sweep, and FX tail.
+### Shape the transition
+
+The controls above the decks set the transition, and the bar under them draws it on the decks' timeline.
+
+- **Kind:** the preset to start from. `E` moves to the next one. A length and position you set yourself, and a bass swap you moved, stay when you change it.
+- **From**, **To**, and **Length:** where the transition starts and ends, in bars from the point where the tracks line up (bar `0`), and how long it is, from a cut to 64 bars. Drag the ends of the bar to move them, or its middle to move the whole transition. **½** and **×2** change the length, and the menu beside them puts the transition before, across, or after the point.
+- **Bass swap:** where Deck B takes the bass from Deck A. Drag the **B** marker or type a bar. The button beside it goes back to the preset's own swap.
+- **Reset:** goes back to the preset's length, position, bass swap, and effects.
+
+In a field or on a handle, the arrows move by a beat, `Shift` with them by a bar, and `Page Up` and `Page Down` by 8 bars. Changes play live. If you make the transition longer than the audio Overtone has loaded, it loads more and carries on from the same place.
+
+Press `T` (or click **Tune**) for the effects: curve shape, filter sweep and resonance, echo division, wet, and feedback, reverb wet and decay, and **Vocal Duck**, which ducks the other deck's mids when only one track sings. The dual waveforms preview the volume curve, bass handoff, filter sweep, and effect tails.
 
 ### Choose where the mix happens
 
-Each deck's anchor menu lists every detected drop alongside any Serato hot cues saved in the file. To mix anywhere else, use the whole-track view under the deck: click or drag to the place you want. The shaded part is where the transition plays.
+Each deck's menu lists every detected drop alongside any Serato hot cues saved in the file. To mix anywhere else, use the whole-track view under the deck: click or drag to the place you want. The shaded part is where the transition plays.
 
 - The **−8**, **−1**, and **−¼** buttons, and their **+** counterparts, move the place by 8 bars, 1 bar, or 1 beat. With the track view focused, `←` and `→` move a beat, `Shift` with them a bar, and `Page Up` and `Page Down` 8 bars.
 - **Snap** sets where a click or drag lands: on a bar (the default), on a beat, or exactly where you point. The step buttons move by their own amount whatever **Snap** says.

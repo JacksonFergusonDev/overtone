@@ -64,3 +64,9 @@ Unstretched corpus baseline: mean < 150 Hz L/R sub-bass correlation `0.95200`, m
 - **`soundtouch` 0.5.4 (LGPL-2.1) and `overtone-ffmpeg` `atempo` (LGPL):** Time-domain WSOLA splicing preserves raw sample crest factor (`~0 dB` crest delta) but causes severe phase discontinuities on sustained tones (`4.3 dB` and `-7.4 dB` Pitch SNR, audible as flutter on vocals and synth pads beyond about 3 to 4% stretch) and non-exact output frame counts; `atempo` also depends on an external `ffmpeg` binary in development and CI.
 
 Note that all spectral/phase-vocoder stretchers (`signalsmith-stretch`, `rubberband`, `timestretch`) add ~`+5.5 dB` of peak-to-RMS crest factor on brickwall-limited `-0.1 dBFS` club masters due to phase dispersion across frequency bins. Trimming both decks to `-12.0 LUFS` at the drop and running the summed bus through a soft-knee master limiter above `-1.0 dBFS` prevents any inter-sample or transient clipping during playback.
+
+## Editing the window by hand
+
+The window is stored as the placement (`anchor`), `duration_bars`, and `offset_bars` from where the placement puts it, so transitions saved before offsets existed play unchanged. Dragging an edge or typing **From** and **To** solves for the length and offset. Changing the preset keeps all three if any differs from the old preset's own, and always keeps a moved bass swap.
+
+Changes apply to the playing session through the live controls. Only a window that reaches past the decoded audio prepares again, on release and never during a drag, then seeks to the same distance from the lined-up point. Decoding the longest window for every pair would cost its memory and load time on each `J`.

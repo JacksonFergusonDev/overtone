@@ -41,26 +41,29 @@ export const TRANSITION_PRESET_DESCRIPTIONS: Record<
   string
 > = {
   breakdown_blend:
-    "Smooth 16-bar pre-drop equal-power blend with gradual low handoff, gentle HPF on Deck A, and subtle reverb glue",
+    "Smooth 16-bar equal-power blend with gradual low handoff, gentle HPF on Deck A, and subtle reverb glue",
   drop_switchup:
-    "4-bar Deck B tease with light HPF buildup and brief echo kiss on Deck A, then a crisp cut to Deck B on Drop 0",
+    "4-bar Deck B tease with light HPF buildup and brief echo kiss on Deck A, then a crisp cut to Deck B on the mix point",
   double_drop:
-    "8-bar pre-drop blend into a full layered double drop where the bass owner holds 100% Low (press X to swap)",
+    "8-bar blend into a full layered double drop where the bass owner holds 100% Low (press X to swap)",
   extended_phrase:
-    "16-bar S-curve blend straddling Drop 0 (-8b to +8b) with LPF entry on Deck B, bass swap at Drop 0, and Deck A easing out",
+    "16-bar S-curve blend across the mix point with LPF entry on Deck B, bass swap on the point, and Deck A easing out",
   filter_sweep:
-    "8-bar exponential HPF sweep out on Deck A paired with an LPF sweep in on Deck B into Drop 0",
+    "8-bar exponential HPF sweep out on Deck A paired with an LPF sweep in on Deck B up to the mix point",
   echo_out_wash:
-    "4-bar dotted 3/4 beat-synced stereo echo and plate reverb wash on Deck A whose wet tail rings over Deck B's drop",
+    "4-bar dotted 3/4 beat-synced stereo echo and plate reverb wash on Deck A whose wet tail rings over Deck B",
 };
 
 export const DURATION_OPTIONS: readonly { value: number; label: string }[] = [
   { value: 0, label: "Cut" },
   { value: 0.25, label: "1 beat" },
-  { value: 4, label: "4b" },
-  { value: 8, label: "8b" },
-  { value: 16, label: "16b" },
-  { value: 32, label: "32b" },
+  { value: 1, label: "1 bar" },
+  { value: 2, label: "2 bars" },
+  { value: 4, label: "4 bars" },
+  { value: 8, label: "8 bars" },
+  { value: 16, label: "16 bars" },
+  { value: 32, label: "32 bars" },
+  { value: 64, label: "64 bars" },
 ];
 
 export const CURVE_OPTIONS: readonly {
@@ -78,9 +81,9 @@ export const ANCHOR_OPTIONS: readonly {
   value: TransitionAnchor;
   label: string;
 }[] = [
-  { value: "pre_drop", label: "Pre-drop" },
-  { value: "straddle_drop", label: "Straddle" },
-  { value: "post_drop", label: "Post-drop" },
+  { value: "pre_drop", label: "Ends at 0" },
+  { value: "straddle_drop", label: "Centered on 0" },
+  { value: "post_drop", label: "Starts at 0" },
 ];
 
 export const ECHO_DIVISION_OPTIONS: readonly {
@@ -290,6 +293,139 @@ export function transitionWindowBars(
     MAX_TRANSITION_BARS - duration,
   );
   return [start, start + duration];
+}
+
+/** Edges and lengths set by hand land on a beat. */
+const toBeat = (bars: number) => Math.round(bars * 4) / 4;
+
+/** `config` with its window from `start` to `end`, in bars from the point. */
+function withWindow(
+  config: DoubleTransitionConfig,
+  start: number,
+  end: number,
+): DoubleTransitionConfig {
+  const duration = end - start;
+  return {
+    ...config,
+    duration_bars: duration,
+    offset_bars: start - placedStart(config.anchor, duration),
+  };
+}
+
+/** Moves the start of the window, leaving its end. */
+export function setWindowStart(
+  config: DoubleTransitionConfig,
+  bar: number,
+): DoubleTransitionConfig {
+  const end = transitionWindowBars(config)[1];
+  const start = clamp(toBeat(bar), -MAX_TRANSITION_BARS, end);
+  return withWindow(config, Math.max(start, end - MAX_TRANSITION_BARS), end);
+}
+
+/** Moves the end of the window, leaving its start. */
+export function setWindowEnd(
+  config: DoubleTransitionConfig,
+  bar: number,
+): DoubleTransitionConfig {
+  const start = transitionWindowBars(config)[0];
+  const end = clamp(toBeat(bar), start, MAX_TRANSITION_BARS);
+  return withWindow(config, start, Math.min(end, start + MAX_TRANSITION_BARS));
+}
+
+/** Moves the whole window to begin at `bar`. */
+export function moveWindow(
+  config: DoubleTransitionConfig,
+  bar: number,
+): DoubleTransitionConfig {
+  const [from, to] = transitionWindowBars(config);
+  const length = to - from;
+  const start = clamp(
+    toBeat(bar),
+    -MAX_TRANSITION_BARS,
+    MAX_TRANSITION_BARS - length,
+  );
+  return withWindow(config, start, start + length);
+}
+
+/** A new length, which grows away from the side the placement holds. */
+export function setWindowLength(
+  config: DoubleTransitionConfig,
+  bars: number,
+): DoubleTransitionConfig {
+  return {
+    ...config,
+    duration_bars: clamp(toBeat(bars), 0, MAX_TRANSITION_BARS),
+  };
+}
+
+export function clampBassSwap(bar: number): number {
+  return clamp(toBeat(bar), -MAX_TRANSITION_BARS, MAX_TRANSITION_BARS);
+}
+
+/**
+ * `config` changed to another preset. A length or position set by hand stays,
+ * and so does a bass swap.
+ */
+export function withPreset(
+  config: DoubleTransitionConfig,
+  preset: DoubleTransitionPreset,
+): DoubleTransitionConfig {
+  const old = defaultTransitionConfig(config.preset);
+  const { anchor, duration_bars, offset_bars } = config;
+  const byHand =
+    anchor !== old.anchor ||
+    duration_bars !== old.duration_bars ||
+    offset_bars !== old.offset_bars;
+  return {
+    ...defaultTransitionConfig(preset),
+    ...(byHand && { anchor, duration_bars, offset_bars }),
+    bass_swap_bar: config.bass_swap_bar,
+    vocal_ducking: config.vocal_ducking,
+  };
+}
+
+/** Where the preset itself hands Deck B the bass, or null if it never does. */
+export function presetBassSwapBar(
+  config: DoubleTransitionConfig,
+  bassOwner: DeckSide,
+): number | null {
+  const own = { ...config, bass_swap_bar: null };
+  const [start, end] = transitionWindowBars(config);
+  for (let beat = Math.floor(start * 4); beat <= Math.ceil(end * 4); beat++) {
+    const after = beat / 4 + 0.05;
+    if (evaluateTransition(own, after, 2, bassOwner, null).b.low >= 0.5)
+      return beat / 4;
+  }
+  return null;
+}
+
+/** The deck that has the bass at the lined-up point. */
+export function bassDeck(
+  config: DoubleTransitionConfig,
+  bassOwner: DeckSide,
+): DeckSide {
+  if (config.bass_swap_bar === null) return bassOwner;
+  return config.bass_swap_bar > 0 ? "a" : "b";
+}
+
+/**
+ * The bars a key moves something by: arrows a beat, with Shift a bar, Page Up
+ * and Down 8 bars. Null for other keys.
+ */
+export function barKeyStep(event: {
+  key: string;
+  shiftKey: boolean;
+}): number | null {
+  const arrow = event.shiftKey ? 1 : 0.25;
+  const steps: Record<string, number> = {
+    ArrowLeft: -arrow,
+    ArrowDown: -arrow,
+    ArrowRight: arrow,
+    ArrowUp: arrow,
+    PageDown: -8,
+    PageUp: 8,
+  };
+  return steps[event.key] ?? null;
 }
 
 /** Whether a deck is lined up on a detected drop, which the wording can say. */

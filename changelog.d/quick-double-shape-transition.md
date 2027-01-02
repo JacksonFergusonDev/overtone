@@ -1,0 +1,1 @@
+- **Quick Double** has one place to shape a transition: pick the kind, drag or type where it starts and ends, and move the bass swap. Vocal Duck and the other effects are under **Tune**.

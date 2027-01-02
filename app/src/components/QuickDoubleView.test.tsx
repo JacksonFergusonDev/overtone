@@ -117,18 +117,11 @@ describe("QuickDoubleView", () => {
     await user.keyboard("d");
     await screen.findByText(/Match 91/);
 
-    // Verify all 6 preset buttons are visible and Double Drop is active initially.
-    const presetGroup = screen.getByRole("group", {
-      name: "Transition preset",
-    });
-    expect(
-      within(presetGroup).getByRole("button", { name: "Double Drop" }),
-    ).toHaveAttribute("aria-pressed", "true");
+    const kind = screen.getByRole("combobox", { name: "Kind of transition" });
+    expect(kind).toHaveValue("double_drop");
+    expect(within(kind).getAllByRole("option")).toHaveLength(6);
 
-    // Click Filter Sweep preset.
-    await user.click(
-      within(presetGroup).getByRole("button", { name: "Filter Sweep" }),
-    );
+    await user.selectOptions(kind, "filter_sweep");
     expect(backend.doubleSetControls).toHaveBeenLastCalledWith(
       expect.objectContaining({
         transition: expect.objectContaining({
@@ -140,24 +133,12 @@ describe("QuickDoubleView", () => {
       }),
     );
 
-    // Toggle Vocal Duck and verify it persists when switching to Echo Wash.
-    const vocalDuckBtn = within(presetGroup).getByRole("button", {
-      name: "Vocal Duck",
-    });
+    // Vocal Duck sits with the other effects, and stays across presets.
+    await user.click(screen.getByRole("button", { name: /^Tune/ }));
+    const vocalDuckBtn = screen.getByRole("button", { name: "Vocal Duck" });
     await user.click(vocalDuckBtn);
     expect(vocalDuckBtn).toHaveAttribute("aria-pressed", "true");
-    expect(backend.doubleSetControls).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        transition: expect.objectContaining({
-          preset: "filter_sweep",
-          vocal_ducking: true,
-        }),
-      }),
-    );
-
-    await user.click(
-      within(presetGroup).getByRole("button", { name: "Echo Wash" }),
-    );
+    await user.selectOptions(kind, "echo_out_wash");
     expect(backend.doubleSetControls).toHaveBeenLastCalledWith(
       expect.objectContaining({
         transition: expect.objectContaining({
@@ -168,6 +149,7 @@ describe("QuickDoubleView", () => {
         }),
       }),
     );
+    await user.click(screen.getByRole("button", { name: /^Tune/ }));
 
     // Fine-Tune strip starts collapsed and opens with T shortcut.
     expect(
@@ -178,18 +160,6 @@ describe("QuickDoubleView", () => {
       name: "Transition fine-tune",
     });
     expect(fineTune).toBeInTheDocument();
-
-    // Change Duration to 16b, Curve to S-Curve, and Filter Sweep slider to 0.9.
-    await user.click(
-      within(
-        within(fineTune).getByRole("group", { name: "Duration" }),
-      ).getByRole("button", { name: "16b" }),
-    );
-    expect(backend.doubleSetControls).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        transition: expect.objectContaining({ duration_bars: 16 }),
-      }),
-    );
 
     await user.click(
       within(within(fineTune).getByRole("group", { name: "Curve" })).getByRole(
@@ -217,7 +187,7 @@ describe("QuickDoubleView", () => {
     expect(
       screen.getByLabelText("Customized from preset defaults"),
     ).toBeInTheDocument();
-    await user.click(within(fineTune).getByRole("button", { name: "Reset" }));
+    await user.click(screen.getByRole("button", { name: "Reset" }));
     expect(backend.doubleSetControls).toHaveBeenLastCalledWith(
       expect.objectContaining({
         transition: expect.objectContaining({
@@ -572,5 +542,114 @@ describe("Quick Double and the library player", () => {
       44.1 + 7.25 * bar,
       2,
     );
+  });
+
+  /** Opens a pair and returns the transition the engine was last given. */
+  async function openPair() {
+    const app = await renderApp();
+    await app.user.click(screen.getByRole("row", { name: /Alpha/ }));
+    await app.user.keyboard("d");
+    await screen.findByText(/Match 91/);
+    return app;
+  }
+  const sent = () => useQuickDouble.getState().transition;
+  const field = (name: string) => screen.getByRole("textbox", { name });
+
+  it("moves the window the same by drag, keys and fields", async () => {
+    const { user } = await openPair();
+    const plan = useQuickDouble.getState().plan!;
+    const lane = screen.getByRole("slider", { name: "Transition start" });
+    // A lane 480 px wide, one bar every 10 px, with the drop at 160 px.
+    vi.spyOn(lane.parentElement!, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      width: (plan.timeline_duration_sec / plan.bar_duration_sec) * 10,
+    } as DOMRect);
+    const pointer = (clientX: number) => ({ pointerId: 1, clientX });
+
+    // Drag the start 4 bars earlier, by key, then by typing.
+    fireEvent.pointerDown(lane, pointer(80));
+    fireEvent.pointerMove(lane, pointer(40));
+    fireEvent.pointerUp(lane, pointer(40));
+    const dragged = sent();
+    expect([dragged.duration_bars, dragged.offset_bars]).toEqual([12, 0]);
+
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    lane.focus();
+    await user.keyboard("{PageDown}{PageUp}{Shift>}{ArrowLeft}{/Shift}");
+    await user.keyboard("{Shift>}{ArrowLeft}{ArrowLeft}{ArrowLeft}{/Shift}");
+    expect(sent()).toEqual(dragged);
+
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    await user.clear(field("From"));
+    await user.type(field("From"), "-12{Enter}");
+    expect(sent()).toEqual(dragged);
+
+    // The middle moves both ends.
+    const window = screen.getByRole("slider", { name: "Transition position" });
+    fireEvent.pointerDown(window, pointer(100));
+    fireEvent.pointerMove(window, pointer(120));
+    fireEvent.pointerUp(window, pointer(120));
+    expect(field("From")).toHaveValue("-10");
+    expect(field("To")).toHaveValue("2");
+    expect(field("Length")).toHaveValue("12");
+    expect(screen.getByRole("combobox", { name: "Placement" })).toHaveValue(
+      "moved",
+    );
+  });
+
+  it("keeps a length and position set by hand across kinds, until Reset", async () => {
+    const { user } = await openPair();
+    const kind = screen.getByRole("combobox", { name: "Kind of transition" });
+    await user.clear(field("Length"));
+    await user.type(field("Length"), "12.25{Enter}");
+    await user.clear(field("Bass swap"));
+    await user.type(field("Bass swap"), "-4{Enter}");
+    await user.selectOptions(kind, "extended_phrase");
+    expect(sent()).toMatchObject({
+      anchor: "pre_drop",
+      duration_bars: 12.25,
+      bass_swap_bar: -4,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    expect(sent()).toMatchObject({
+      anchor: "straddle_drop",
+      duration_bars: 16,
+      bass_swap_bar: null,
+    });
+    // Untouched, the next kind brings its own.
+    await user.selectOptions(kind, "drop_switchup");
+    expect(sent()).toMatchObject({ anchor: "pre_drop", duration_bars: 4 });
+  });
+
+  it("gives a deck the bass by dropping a swap set by hand", async () => {
+    const { user } = await openPair();
+    const swap = screen.getByRole("slider", { name: "Bass swap point" });
+    swap.focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(sent().bass_swap_bar).not.toBeNull();
+    const deckB = screen.getByRole("region", { name: "Deck B" });
+    const bass = within(deckB).getByRole("button", { name: "Bass" });
+    // A swap before the point leaves Deck B with the bass there.
+    await user.click(
+      screen.getByRole("button", { name: "Reset the bass swap" }),
+    );
+    await user.click(bass);
+    expect(sent().bass_swap_bar).toBeNull();
+    expect(useQuickDouble.getState().bassOwner).toBe("b");
+  });
+
+  it("prepares again only when the window outgrows the audio", async () => {
+    const { user } = await openPair();
+    await user.clear(field("Length"));
+    await user.type(field("Length"), "16{Enter}");
+    expect(backend.doublePrepare).toHaveBeenCalledTimes(1);
+    await user.clear(field("Length"));
+    await user.type(field("Length"), "64{Enter}");
+    await waitFor(() => expect(backend.doublePrepare).toHaveBeenCalledTimes(2));
+    expect(
+      backend.doublePrepare.mock.calls[1][0].transition.duration_bars,
+    ).toBe(64);
+    await waitFor(() => expect(backend.doublePlay).toHaveBeenCalled());
   });
 });

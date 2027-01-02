@@ -1,6 +1,6 @@
 import { useState, type MouseEvent } from "react";
 import { formatBpm, formatClock, trackTitle } from "../../lib/format";
-import { formatStretchPct } from "../../lib/quickDouble";
+import { bassDeck, formatStretchPct } from "../../lib/quickDouble";
 import type {
   DeckSide,
   DoubleDeckSummary,
@@ -14,6 +14,7 @@ import {
   flipBassOwner,
   replaceQuickDoubleDeck,
   selectDeckAnchor,
+  setBassOwner,
   swapDoubleDecks,
   toggleDeckSolo,
 } from "../../store/quickDouble";
@@ -45,7 +46,7 @@ export function DeckCard({
   bassOwner: DeckSide;
   solo: DeckSide | null;
 }) {
-  const ownsBass = bassOwner === side;
+  const ownsBass = bassDeck(transition, bassOwner) === side;
   const isSolo = solo === side;
   const muted = solo !== null && solo !== side;
   const level = deckAnalysisLevel(deck);
@@ -184,7 +185,7 @@ export function DeckCard({
             aria-pressed={ownsBass}
             title="Give this deck 100% Low band in the mix (X swaps bass owner)"
             onClick={() => {
-              if (!ownsBass) flipBassOwner();
+              if (!ownsBass) setBassOwner(side);
             }}
           >
             Bass

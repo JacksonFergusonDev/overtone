@@ -96,6 +96,139 @@
   text-align: center;
 }
 
+.qd-tool {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 6px;
+  padding: 8px 16px 0;
+}
+
+.qd-tool-bar,
+.qd-tool-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.qd-tool-bar {
+  gap: 8px 16px;
+}
+
+.qd-tool-end {
+  margin-left: auto;
+}
+
+.qd-kind {
+  font-weight: 600;
+}
+
+.qd-bars-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.qd-bars-field input {
+  width: 52px;
+  padding: 3px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  text-align: right;
+}
+
+.qd-bars-field input::placeholder {
+  color: var(--muted);
+}
+
+/* Inset like the timelines below it, so the two share a time axis. */
+.qd-lane {
+  position: relative;
+  height: 22px;
+  margin: 0 11px;
+  border-radius: 4px;
+  background: var(--panel-2);
+  touch-action: none;
+}
+
+.qd-lane > * {
+  position: absolute;
+  top: 0;
+  height: 100%;
+}
+
+.qd-lane-point {
+  width: 2px;
+  background: var(--accent);
+}
+
+.qd-lane-window {
+  min-width: 2px;
+  background: var(--accent-soft);
+  border-block: 1px solid var(--accent);
+  cursor: grab;
+}
+
+.qd-lane-edge {
+  width: 10px;
+  background: var(--accent);
+  cursor: ew-resize;
+}
+
+.qd-lane-edge.start {
+  translate: -100% 0;
+  border-radius: 4px 0 0 4px;
+}
+
+.qd-lane-edge.end {
+  border-radius: 0 4px 4px 0;
+}
+
+.qd-lane > .qd-lane-bass {
+  top: 3px;
+  width: 16px;
+  height: 16px;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid var(--warn);
+  background: var(--warn);
+  color: var(--bg);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: ew-resize;
+}
+
+/* Where the preset swaps, until you move it. */
+.qd-lane > .qd-lane-bass.preset {
+  background: var(--panel);
+  color: var(--warn);
+}
+
+@media (pointer: coarse) {
+  .qd-lane {
+    height: 32px;
+  }
+
+  .qd-lane-edge {
+    width: 18px;
+  }
+
+  .qd-lane > .qd-lane-bass {
+    top: 6px;
+    width: 20px;
+    height: 20px;
+  }
+}
+
 .qd-decks {
   display: flex;
   flex-direction: column;
@@ -455,13 +588,6 @@
   text-align: right;
 }
 
-.qd-tune-reset {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
 .qd-candidates {
   flex: 1 1 0;
   min-height: 110px;
@@ -477,6 +603,13 @@
 
   .qd-candidates {
     min-height: 220px;
+  }
+
+  /* Play stays in reach while the decks scroll under it. */
+  .qd-view > .qd-transport {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
   }
 }
 

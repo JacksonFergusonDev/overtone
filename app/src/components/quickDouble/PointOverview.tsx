@@ -9,6 +9,7 @@ import {
   type BarGrid,
 } from "../../lib/pointGrid";
 import {
+  barKeyStep,
   timelineToTrackSec,
   transitionWindowBars,
 } from "../../lib/quickDouble";
@@ -161,15 +162,11 @@ export function PointOverview({
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
-    const step = { ArrowLeft: -1, ArrowRight: 1, PageDown: -8, PageUp: 8 }[
-      event.key
-    ];
-    if (step === undefined) return;
+    const step = barKeyStep(event);
+    if (step === null) return;
     event.preventDefault();
     event.stopPropagation();
-    // The arrows move by a beat, and by a bar with Shift.
-    const beat = Math.abs(step) === 1 && !event.shiftKey;
-    choose(stepPoint(grid, pointSec, beat ? step / 4 : step));
+    choose(stepPoint(grid, pointSec, step));
   };
 
   const name = side.toUpperCase();

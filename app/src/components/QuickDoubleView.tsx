@@ -6,19 +6,15 @@ import {
   Pause,
   Play,
   RotateCcw,
-  SlidersHorizontal,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { PHONE_LAYOUT, useMediaQuery } from "../hooks/useMediaQuery";
 import { isAndroid } from "../lib/platform";
 import { bars, formatClock, trackTitle } from "../lib/format";
 import {
-  TRANSITION_PRESET_DESCRIPTIONS,
   TRANSITION_PRESET_LABELS,
-  TRANSITION_PRESET_ORDER,
   formatStretchPct,
   isDropPoint,
-  isTransitionCustomized,
 } from "../lib/quickDouble";
 import { useLibrary } from "../store/library";
 import {
@@ -29,23 +25,19 @@ import {
   setDoublePostDropBars,
   setDoubleSheetOpen,
   setDoubleStretchMode,
-  setSnap,
-  setTransitionPreset,
   shiftDeckBBars,
   swapDoubleDecks,
   toggleDoublePlay,
-  toggleTune,
-  toggleVocalDucking,
   useQuickDouble,
 } from "../store/quickDouble";
 import { useUi } from "../store/ui";
-import type { Snap } from "../lib/pointGrid";
 import { InfoButton } from "./InfoButton";
 import { QuickDoubleIcon } from "./icons";
 import { CandidateList } from "./quickDouble/CandidateList";
 import { DeckAPicker } from "./quickDouble/DeckAPicker";
 import { DeckCard } from "./quickDouble/DeckCard";
 import { TransitionFineTune } from "./quickDouble/TransitionFineTune";
+import { TransitionTool } from "./quickDouble/TransitionTool";
 import { useQuickDoubleHotkeys } from "./quickDouble/useQuickDoubleHotkeys";
 import { SaveDoubleButtons } from "./quickDouble/SaveDoubleButtons";
 import { StrobeLoader } from "./StrobeLoader";
@@ -106,17 +98,11 @@ export function QuickDoubleView() {
   const nudgeMs = useQuickDouble((s) => s.nudgeMs);
   const error = useQuickDouble((s) => s.error);
   const filters = useQuickDouble((s) => s.filters);
-  const snap = useQuickDouble((s) => s.snap);
   const sheetOpen = useQuickDouble((s) => s.sheetOpen);
   // On a phone the controls fold into a sheet under the candidate list.
   const phone = useMediaQuery(PHONE_LAYOUT);
 
   const tuneOpen = useQuickDouble((s) => s.tuneOpen);
-  const customized = useMemo(
-    () => isTransitionCustomized(transition),
-    [transition],
-  );
-
   useQuickDoubleHotkeys(active);
 
   const trackA = trackAId !== null ? tracks.get(trackAId) : undefined;
@@ -216,6 +202,9 @@ export function QuickDoubleView() {
 
   const controls = plan && (
     <>
+      <TransitionTool plan={plan} />
+      {tuneOpen && <TransitionFineTune transition={transition} />}
+
       <div className={`qd-decks${loading ? " is-loading" : ""}`}>
         <DeckCard
           side="a"
@@ -289,51 +278,6 @@ export function QuickDoubleView() {
           />
         </div>
 
-        <div
-          className="qd-transport-group qd-preset-group"
-          role="group"
-          aria-label="Transition preset"
-        >
-          {TRANSITION_PRESET_ORDER.map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              className="chip"
-              aria-pressed={transition.preset === preset}
-              title={`${TRANSITION_PRESET_DESCRIPTIONS[preset]} (E cycles)`}
-              onClick={() => setTransitionPreset(preset)}
-            >
-              {TRANSITION_PRESET_LABELS[preset]}
-            </button>
-          ))}
-          <button
-            type="button"
-            className="chip qd-vocal-duck-btn"
-            aria-pressed={transition.vocal_ducking}
-            title="Automatically duck the non-bass-owner's Mids by -3.5 dB when both decks have active vocals"
-            onClick={() => toggleVocalDucking()}
-          >
-            Vocal Duck
-          </button>
-          <button
-            type="button"
-            className="chip qd-tune-btn"
-            aria-expanded={tuneOpen}
-            aria-controls="qd-fine-tune"
-            title="Toggle Fine-Tune transition parameters (T)"
-            onClick={toggleTune}
-          >
-            <SlidersHorizontal size={12} aria-hidden="true" />
-            Tune
-            {customized && (
-              <span
-                className="qd-tune-dot"
-                aria-label="Customized from preset defaults"
-              />
-            )}
-          </button>
-        </div>
-
         <div className="qd-transport-group">
           <button
             type="button"
@@ -348,17 +292,6 @@ export function QuickDoubleView() {
           >
             {stretchMode === "master_tempo" ? "Master Tempo" : "Repitch"}
           </button>
-          <select
-            aria-label="Snap points to"
-            className="qd-select"
-            title="What a point chosen in a track's overview moves to"
-            value={snap}
-            onChange={(event) => setSnap(event.target.value as Snap)}
-          >
-            <option value="bar">Snap: Bar</option>
-            <option value="beat">Snap: Beat</option>
-            <option value="off">Snap: Off</option>
-          </select>
           <button
             type="button"
             className="chip"
@@ -450,10 +383,6 @@ export function QuickDoubleView() {
           </span>
         </div>
       </div>
-
-      {tuneOpen && (
-        <TransitionFineTune transition={transition} customized={customized} />
-      )}
     </>
   );
 

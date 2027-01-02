@@ -327,9 +327,13 @@ function createBackend(): Mocked<Backend> {
         autoplay: boolean;
       }) => {
         const barSec = (4 * 60) / 174;
-        const dropSec = request.pre_roll_bars * barSec;
-        const totalSec =
-          (request.pre_roll_bars + request.post_drop_bars) * barSec;
+        // As the app does, decode far enough to hold a long window.
+        const preBars = Math.max(
+          request.pre_roll_bars,
+          Math.ceil(request.transition.duration_bars),
+        );
+        const dropSec = preBars * barSec;
+        const totalSec = (preBars + request.post_drop_bars) * barSec;
         const nudge = request.nudge_ms ?? -3.5;
         const downbeats = Array.from({ length: 170 }, (_, bar) => bar * barSec);
         const free = (id: string | null) => {
@@ -460,7 +464,7 @@ function createBackend(): Mocked<Backend> {
               variable_tempo_b: false,
               score: 91,
             },
-            pre_roll_bars: request.pre_roll_bars,
+            pre_roll_bars: preBars,
             post_drop_bars: request.post_drop_bars,
             bar_duration_sec: barSec,
             drop_timeline_sec: dropSec,

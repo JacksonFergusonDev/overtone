@@ -4,8 +4,11 @@ import { PlaybackClock, TransportPoller } from "../lib/playbackClock";
 import type { Snap } from "../lib/pointGrid";
 import {
   TRANSITION_PRESET_ORDER,
+  bassDeck,
   defaultTransitionConfig,
   rankDeckBCandidates,
+  transitionWindowBars,
+  withPreset,
   type CandidateFilters,
   type CandidateMatch,
 } from "../lib/quickDouble";
@@ -384,13 +387,17 @@ async function prepareDouble(
  * Shows the pair in `plan` again after another one failed to load, in the
  * state the engine has it in.
  */
-async function restoreDouble(plan: DoublePlan): Promise<void> {
+async function restoreDouble(
+  plan: DoublePlan,
+  postDropBars: 32 | 48,
+): Promise<void> {
   useQuickDouble.setState({
     trackAId: plan.deck_a.track_id,
     trackBId: plan.deck_b.track_id,
     anchorAId: plan.deck_a.selected_anchor_id,
     anchorBId: plan.deck_b.selected_anchor_id,
-    postDropBars: plan.post_drop_bars === 48 ? 48 : 32,
+    // A long window decodes more than you chose to listen to.
+    postDropBars,
     stretchMode: plan.stretch_mode,
     transition: plan.transition,
     bassOwner: plan.bass_owner,
@@ -587,7 +594,7 @@ export async function loadDoublePair(
     const msg = errorMessage(err);
     const { plan } = useQuickDouble.getState();
     if (plan) {
-      await restoreDouble(plan);
+      await restoreDouble(plan, prev.postDropBars);
       if (seq !== prepareSeq) return;
       useQuickDouble.setState({ error: msg });
     } else {
@@ -612,7 +619,7 @@ export function loadNewPair(
   });
 }
 
-function pushLiveControls(next: DoubleLiveControls): void {
+function pushLiveControls(next: DoubleLiveControls, dragging = false): void {
   const seq = ++transportSeq;
   controlSeq += 1;
   useQuickDouble.setState((s) => ({
@@ -633,6 +640,7 @@ function pushLiveControls(next: DoubleLiveControls): void {
   }));
   const current = useQuickDouble.getState();
   if (!current.plan || current.loading) return;
+  if (!dragging) void fitAudition();
   void backend
     .doubleSetControls(next)
     .then((state) => {
@@ -643,6 +651,26 @@ function pushLiveControls(next: DoubleLiveControls): void {
         useQuickDouble.setState({ error: errorMessage(err) });
       }
     });
+}
+
+/**
+ * Prepares the pair again when the window reaches past the decoded audio, and
+ * carries on from the same place.
+ */
+export async function fitAudition(): Promise<void> {
+  const { plan, loading, trackAId, trackBId, transition, playing } =
+    useQuickDouble.getState();
+  if (!plan || loading || trackAId === null || trackBId === null) return;
+  const [start, end] = transitionWindowBars(transition);
+  if (start >= -plan.pre_roll_bars && end <= plan.post_drop_bars) return;
+  const fromPoint = doublePlaybackClock().position - plan.drop_timeline_sec;
+  const since = performance.now();
+  await loadDoublePair(trackAId, trackBId, { autoplay: false });
+  const s = useQuickDouble.getState();
+  if (!s.plan || s.loading || s.error !== null || engineLost) return;
+  const passed = playing ? (performance.now() - since) / 1000 : 0;
+  seekDouble(s.plan.drop_timeline_sec + fromPoint + passed);
+  if (playing && !pausedDuringLoad) toggleDoublePlay();
 }
 
 function currentControls(): DoubleLiveControls {
@@ -657,10 +685,17 @@ function currentControls(): DoubleLiveControls {
 }
 
 export function flipBassOwner(): void {
+  const { transition, bass_owner } = currentControls();
+  setBassOwner(bassDeck(transition, bass_owner) === "a" ? "b" : "a");
+}
+
+/** Gives a deck the bass, dropping a swap set by hand. */
+export function setBassOwner(side: DeckSide): void {
   const cur = currentControls();
   pushLiveControls({
     ...cur,
-    bass_owner: cur.bass_owner === "a" ? "b" : "a",
+    bass_owner: side,
+    transition: { ...cur.transition, bass_swap_bar: null },
   });
 }
 
@@ -676,10 +711,7 @@ export function setTransitionPreset(preset: DoubleTransitionPreset): void {
   const cur = currentControls();
   pushLiveControls({
     ...cur,
-    transition: {
-      ...defaultTransitionConfig(preset),
-      vocal_ducking: cur.transition.vocal_ducking,
-    },
+    transition: withPreset(cur.transition, preset),
   });
 }
 
@@ -691,15 +723,19 @@ export function cycleTransitionPreset(): void {
   setTransitionPreset(next);
 }
 
-export function patchTransition(patch: Partial<DoubleTransitionConfig>): void {
+/**
+ * Changes the transition while it plays. During a drag (`dragging`), a window
+ * outside what is decoded waits for the release.
+ */
+export function patchTransition(
+  patch: Partial<DoubleTransitionConfig>,
+  dragging = false,
+): void {
   const cur = currentControls();
-  pushLiveControls({
-    ...cur,
-    transition: {
-      ...cur.transition,
-      ...patch,
-    },
-  });
+  pushLiveControls(
+    { ...cur, transition: { ...cur.transition, ...patch } },
+    dragging,
+  );
 }
 
 export function toggleVocalDucking(): void {
