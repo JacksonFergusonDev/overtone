@@ -8,6 +8,7 @@
 //! this module has no dependency on `overtone-library` or `overtone-sync-*`.
 
 pub mod align;
+mod audible;
 pub mod dsp;
 pub mod fx;
 pub mod mixer;

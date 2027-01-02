@@ -23,7 +23,9 @@
           "to_bar": 1000.0,
           "value": 1.0
         }
-      ]
+      ],
+      "compare": "clear",
+      "lone_bass": null
     },
     {
       "kind": "cut",
@@ -44,7 +46,9 @@
       "from": 0.0,
       "to": 1.0,
       "instant": true,
-      "held": []
+      "held": [],
+      "compare": "needed",
+      "lone_bass": null
     }
   ],
   "brake": [
@@ -71,7 +75,9 @@
           "to_bar": 1000.0,
           "value": 1.0
         }
-      ]
+      ],
+      "compare": "clear",
+      "lone_bass": null
     },
     {
       "kind": "cut",
@@ -92,7 +98,9 @@
       "from": 0.0,
       "to": 1.0,
       "instant": true,
-      "held": []
+      "held": [],
+      "compare": "needed",
+      "lone_bass": null
     }
   ],
   "breakdown_blend": [
@@ -130,7 +138,9 @@
           "to_bar": 1000.0,
           "value": 0.0
         }
-      ]
+      ],
+      "compare": "subtle",
+      "lone_bass": null
     },
     {
       "kind": "crossfade",
@@ -151,7 +161,9 @@
       "from": 0.0,
       "to": 1.0,
       "instant": false,
-      "held": []
+      "held": [],
+      "compare": "needed",
+      "lone_bass": null
     },
     {
       "kind": "bass_swap",
@@ -187,7 +199,9 @@
           "to_bar": 1000.0,
           "value": 1.0
         }
-      ]
+      ],
+      "compare": "clear",
+      "lone_bass": null
     },
     {
       "kind": "high_pass_rising",
@@ -204,15 +218,9 @@
       "from": 0.0,
       "to": 52.397,
       "instant": false,
-      "held": [
-        {
-          "deck": "a",
-          "control": "filter",
-          "from_bar": -1000.0,
-          "to_bar": 1000.0,
-          "value": 0.0
-        }
-      ]
+      "held": [],
+      "compare": "too_quiet",
+      "lone_bass": null
     }
   ],
   "double_drop": [
@@ -231,7 +239,9 @@
       "from": 0.0,
       "to": 1.0,
       "instant": false,
-      "held": []
+      "held": [],
+      "compare": "needed",
+      "lone_bass": null
     },
     {
       "kind": "mid_cut",
@@ -256,7 +266,9 @@
           "to_bar": 1000.0,
           "value": 1.0
         }
-      ]
+      ],
+      "compare": "subtle",
+      "lone_bass": null
     }
   ],
   "drop_switchup": [
@@ -283,7 +295,9 @@
           "to_bar": 1000.0,
           "value": 0.0
         }
-      ]
+      ],
+      "compare": "clear",
+      "lone_bass": null
     },
     {
       "kind": "fader_up",
@@ -300,7 +314,9 @@
       "from": 0.0,
       "to": 0.55,
       "instant": false,
-      "held": []
+      "held": [],
+      "compare": "needed",
+      "lone_bass": null
     },
     {
       "kind": "echo_throw",
@@ -325,7 +341,9 @@
           "to_bar": 1000.0,
           "value": 0.0
         }
-      ]
+      ],
+      "compare": "subtle",
+      "lone_bass": null
     },
     {
       "kind": "cut",
@@ -346,7 +364,9 @@
       "from": 0.55,
       "to": 1.0,
       "instant": true,
-      "held": []
+      "held": [],
+      "compare": "needed",
+      "lone_bass": null
     },
     {
       "kind": "bass_swap",
@@ -382,7 +402,9 @@
           "to_bar": 1000.0,
           "value": 1.0
         }
-      ]
+      ],
+      "compare": "clear",
+      "lone_bass": null
     }
   ],
   "echo_out": [
@@ -409,7 +431,9 @@
           "to_bar": 1000.0,
           "value": 0.0
         }
-      ]
+      ],
+      "compare": "clear",
+      "lone_bass": null
     },
     {
       "kind": "cut",
@@ -430,7 +454,9 @@
       "from": 0.0,
       "to": 1.0,
       "instant": true,
-      "held": []
+      "held": [],
+      "compare": "needed",
+      "lone_bass": null
     }
   ],
   "echo_out_wash": [
@@ -457,7 +483,9 @@
           "to_bar": 0.0,
           "value": 1.0
         }
-      ]
+      ],
+      "compare": "clear",
+      "lone_bass": null
     },
     {
       "kind": "high_pass_rising",
@@ -482,7 +510,9 @@
           "to_bar": 1000.0,
           "value": 0.0
         }
-      ]
+      ],
+      "compare": "clear",
+      "lone_bass": null
     },
     {
       "kind": "echo_throw",
@@ -507,7 +537,9 @@
           "to_bar": 1000.0,
           "value": 0.0
         }
-      ]
+      ],
+      "compare": "clear",
+      "lone_bass": null
     },
     {
       "kind": "reverb_wash",
@@ -532,7 +564,9 @@
           "to_bar": 1000.0,
           "value": 0.0
         }
-      ]
+      ],
+      "compare": "clear",
+      "lone_bass": null
     },
     {
       "kind": "cut",
@@ -553,7 +587,9 @@
       "from": 0.0,
       "to": 1.0,
       "instant": true,
-      "held": []
+      "held": [],
+      "compare": "needed",
+      "lone_bass": null
     }
   ],
   "eq_blend": [
@@ -572,7 +608,9 @@
       "from": 0.0,
       "to": 1.0,
       "instant": false,
-      "held": []
+      "held": [],
+      "compare": "needed",
+      "lone_bass": null
     },
     {
       "kind": "mid_high_cut",
@@ -608,7 +646,9 @@
           "to_bar": 1000.0,
           "value": 1.0
         }
-      ]
+      ],
+      "compare": "subtle",
+      "lone_bass": null
     },
     {
       "kind": "bass_swap",
@@ -644,7 +684,9 @@
           "to_bar": 1000.0,
           "value": 1.0
         }
-      ]
+      ],
+      "compare": "clear",
+      "lone_bass": null
     },
     {
       "kind": "mid_high_restore",
@@ -680,7 +722,9 @@
           "to_bar": 1000.0,
           "value": 0.64000005
         }
-      ]
+      ],
+      "compare": "subtle",
+      "lone_bass": null
     },
     {
       "kind": "fader_down",
@@ -705,7 +749,9 @@
           "to_bar": 1000.0,
           "value": 1.0
         }
-      ]
+      ],
+      "compare": "clear",
+      "lone_bass": null
     }
   ],
   "extended_phrase": [
@@ -724,7 +770,9 @@
       "from": 0.0,
       "to": 1.0,
       "instant": false,
-      "held": []
+      "held": [],
+      "compare": "needed",
+      "lone_bass": null
     },
     {
       "kind": "low_pass_opening",
@@ -749,7 +797,9 @@
           "to_bar": 1000.0,
           "value": 0.0
         }
-      ]
+      ],
+      "compare": "subtle",
+      "lone_bass": null
     },
     {
       "kind": "bass_swap",
@@ -785,7 +835,9 @@
           "to_bar": 1000.0,
           "value": 1.0
         }
-      ]
+      ],
+      "compare": "clear",
+      "lone_bass": null
     },
     {
       "kind": "fader_down",
@@ -810,7 +862,9 @@
           "to_bar": 1000.0,
           "value": 1.0
         }
-      ]
+      ],
+      "compare": "clear",
+      "lone_bass": null
     }
   ],
   "filter_sweep": [
@@ -837,7 +891,9 @@
           "to_bar": 1000.0,
           "value": 0.0
         }
-      ]
+      ],
+      "compare": "clear",
+      "lone_bass": null
     },
     {
       "kind": "crossfade",
@@ -858,7 +914,9 @@
       "from": 0.0,
       "to": 1.0,
       "instant": false,
-      "held": []
+      "held": [],
+      "compare": "needed",
+      "lone_bass": null
     },
     {
       "kind": "low_pass_opening",
@@ -883,7 +941,9 @@
           "to_bar": 1000.0,
           "value": 0.0
         }
-      ]
+      ],
+      "compare": "clear",
+      "lone_bass": null
     },
     {
       "kind": "bass_swap",
@@ -919,7 +979,9 @@
           "to_bar": 1000.0,
           "value": 1.0
         }
-      ]
+      ],
+      "compare": "clear",
+      "lone_bass": "b"
     }
   ],
   "loop_roll": [
@@ -946,7 +1008,9 @@
           "to_bar": 1000.0,
           "value": 1.0
         }
-      ]
+      ],
+      "compare": "clear",
+      "lone_bass": null
     },
     {
       "kind": "cut",
@@ -967,7 +1031,9 @@
       "from": 0.0,
       "to": 1.0,
       "instant": true,
-      "held": []
+      "held": [],
+      "compare": "needed",
+      "lone_bass": null
     }
   ],
   "reverb_out": [
@@ -994,7 +1060,9 @@
           "to_bar": 1000.0,
           "value": 1.0
         }
-      ]
+      ],
+      "compare": "clear",
+      "lone_bass": null
     },
     {
       "kind": "reverb_wash",
@@ -1019,7 +1087,9 @@
           "to_bar": 1000.0,
           "value": 0.0
         }
-      ]
+      ],
+      "compare": "clear",
+      "lone_bass": null
     },
     {
       "kind": "fader_down",
@@ -1044,7 +1114,9 @@
           "to_bar": 1000.0,
           "value": 1.0
         }
-      ]
+      ],
+      "compare": "clear",
+      "lone_bass": null
     },
     {
       "kind": "fader_up",
@@ -1061,7 +1133,9 @@
       "from": 0.0,
       "to": 1.0,
       "instant": true,
-      "held": []
+      "held": [],
+      "compare": "needed",
+      "lone_bass": null
     }
   ]
 }

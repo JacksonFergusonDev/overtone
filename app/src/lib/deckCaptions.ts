@@ -244,7 +244,8 @@ const filter = (pass: string, listen: (deck: string) => string) =>
 /**
  * The words for each kind of move while it is left out, or `null` for the ones
  * the new track can't arrive without. Rust decides what is held (`held` on the
- * move); these say what that sounds like, and promise nothing about the music.
+ * move) and how much you'd hear it (`compare`); these say what that sounds
+ * like, and promise nothing about the music.
  */
 export const WITHOUT: Record<
   DeckMoveKind,
@@ -264,11 +265,16 @@ export const WITHOUT: Record<
     (deck) => `${deck}'s fader cut`,
     (deck) => `${deck} carrying on where it would stop short.`,
   ),
-  bass_swap: () =>
-    without(
-      "the bass swap",
-      "both tracks' bass while they overlap. It can sound muddy or uneven.",
-    ),
+  bass_swap: (m) => {
+    // With only one bassline there, nothing clashes.
+    const listen =
+      m.lone_bass === null
+        ? `both tracks' bass while they overlap.${m.compare === "subtle" ? "" : " It can sound muddy or uneven."}`
+        : m.lone_bass === m.deck
+          ? `${name(m.lone_bass)}'s bass arriving early, before the handover.`
+          : `${name(m.lone_bass)}'s bass staying on after the handover.`;
+    return without("the bass swap", listen);
+  },
   low_off: knob(
     (deck) => `turning ${deck}'s Low down`,
     (deck) => `${deck}'s bass and kick staying in the mix.`,
@@ -279,7 +285,7 @@ export const WITHOUT: Record<
   ),
   mid_cut: knob(
     (deck) => `turning ${deck}'s Mid down`,
-    (deck) => `${deck}'s voices and leads staying up. It can be subtle.`,
+    (deck) => `${deck}'s voices and leads staying up.`,
   ),
   mid_restore: knob(
     (deck) => `bringing ${deck}'s Mid back`,
@@ -331,10 +337,7 @@ export const WITHOUT: Record<
   },
   reverb_wash: (m) =>
     onBoth(m)
-      ? without(
-          "the reverb",
-          "less room sound around both tracks. It can be subtle.",
-        )
+      ? without("the reverb", "less room sound around both tracks.")
       : without(
           `${name(m.deck)}'s reverb`,
           `${name(m.deck)} staying dry, with no added room tail.`,
@@ -353,12 +356,41 @@ export const WITHOUT: Record<
   ),
 };
 
-/** The words for `move` left out, or `null` if it can't be. */
-export const withoutText = (
+/** The words for `move` left out, or `null` if it isn't offered. */
+export function withoutText(
   move: DeckMove,
   all: readonly DeckMove[],
-): WithoutText | null =>
-  move.held.length > 0 ? (WITHOUT[move.kind]?.(move, all) ?? null) : null;
+): WithoutText | null {
+  const words =
+    move.held.length > 0 ? WITHOUT[move.kind]?.(move, all) : undefined;
+  if (!words) return null;
+  return move.compare === "subtle"
+    ? { ...words, listen: `${words.listen} It can be subtle.` }
+    : words;
+}
+
+/** Why none of `moves` can be left out, in a few words and in full. */
+export function notOffered(moves: readonly DeckMove[]): {
+  label: string;
+  title: string;
+} {
+  if (moves.some((m) => m.compare === "too_quiet")) {
+    return {
+      label: "Too quiet to hear here",
+      title: "Leaving it out would change too little to hear.",
+    };
+  }
+  if (moves.some((m) => m.kind === "fader_down" || m.kind === "fader_cut")) {
+    return {
+      label: "Always plays",
+      title: "This move is on the incoming track, so it always plays.",
+    };
+  }
+  return {
+    label: "Needed for Deck B",
+    title: "Deck B comes in with this move, so it always plays.",
+  };
+}
 
 /** Whether `move` is the one `skipped` names. */
 export const isSkipped = (move: DeckMove, skipped: SkippedMove | null) =>
@@ -368,15 +400,21 @@ export const isSkipped = (move: DeckMove, skipped: SkippedMove | null) =>
   move.nth === skipped.nth;
 
 /**
- * The move of `stop` to leave out when you ask for the current one: the one
- * that teaches most, or `null` if the new track needs them all.
+ * The move of `stop` to leave out when you ask for the current one: of those
+ * you would plainly hear, if any, the one that teaches most. `null` if none is
+ * offered.
  */
 export function mainSkippable(
   moves: readonly DeckMove[],
   stop: Stop,
 ): number | null {
   const able = stop.moves.filter((i) => moves[i].held.length > 0);
-  able.sort((a, b) => IMPORTANCE[moves[b].kind] - IMPORTANCE[moves[a].kind]);
+  const clear = (i: number) => Number(moves[i].compare === "clear");
+  able.sort(
+    (a, b) =>
+      clear(b) - clear(a) ||
+      IMPORTANCE[moves[b].kind] - IMPORTANCE[moves[a].kind],
+  );
   return able[0] ?? null;
 }
 

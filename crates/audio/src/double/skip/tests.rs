@@ -174,32 +174,6 @@ fn only_the_held_controls_change_and_only_in_their_range() {
     assert!(offered.len() >= 14, "{offered:?}");
 }
 
-/// Leaving a move out has to sound different, or it teaches nothing.
-#[test]
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn every_offered_move_changes_a_setting_while_its_deck_can_be_heard() {
-    for controls in every_setting() {
-        let plain = LiveMix::resolve(controls, PRE, POST);
-        for m in deck_moves(controls, PRE, POST) {
-            if m.held.is_empty() {
-                continue;
-            }
-            let mix = LiveMix::resolve(without(controls, &m), PRE, POST);
-            let from = (m.start_bar - 1.0).max(-16.0);
-            let to = (m.end_bar + 1.0).min(32.0);
-            let differs = (0..=((to - from) * 64.0) as u32).any(|i| {
-                let bar = from + i as f32 / 64.0;
-                let (was, is) = (
-                    plain.evaluate(bar, 2.0, 0.0, 0.0),
-                    mix.evaluate(bar, 2.0, 0.0, 0.0),
-                );
-                was != is && (is.deck_a.fader > 0.02 || is.deck_b.fader > 0.02)
-            });
-            assert!(differs, "{m:?}\n{controls:?}");
-        }
-    }
-}
-
 #[test]
 fn each_kind_holds_what_it_should() {
     let held_of = |preset: P, kind: K| {
@@ -249,6 +223,9 @@ fn each_kind_holds_what_it_should() {
     assert_eq!(held_of(P::Brake, K::Brake), [(A, C::Platter, 1.0)]);
     assert_eq!(held_of(P::LoopRoll, K::LoopRoll), [(A, C::Loop, 1.0)]);
     assert_eq!(held_of(P::ReverbOut, K::LowOff), [(A, C::Low, 1.0)]);
+    assert_eq!(held_of(P::EchoOut, K::Cut), []);
+    // B's Mid is turned down after the drop, from noon.
+    assert_eq!(held_of(P::DoubleDrop, K::MidCut), [(B, C::Mid, 1.0)]);
     // Without these the new track never arrives.
     assert!(held_of(P::DoubleDrop, K::FaderUp).is_empty());
     assert!(held_of(P::FilterSweep, K::Crossfade).is_empty());
@@ -346,4 +323,37 @@ fn leaving_a_move_out_never_starts_or_stops_a_duck() {
         }
     }
     assert!(ducked > 0);
+}
+
+/// With the Cut curve the faders jump, and a hold still gives the setting from
+/// before the move rather than what the jump leaves.
+#[test]
+fn holds_under_the_cut_curve() {
+    let step = |preset: P| {
+        let mut transition = DoubleTransitionConfig::for_preset(preset);
+        transition.curve = TransitionCurve::StepCut;
+        DoubleLiveControls {
+            transition,
+            ..DoubleLiveControls::default()
+        }
+    };
+    // Reverb Out turns Deck A's Low off whatever the curve.
+    let controls = step(P::ReverbOut);
+    let low_off = deck_moves(controls, PRE, POST)
+        .into_iter()
+        .find(|m| m.kind == K::LowOff && m.deck == A)
+        .expect("low off");
+    let mix = LiveMix::resolve(without(controls, &low_off), PRE, POST);
+    let after = low_off.end_bar + 0.25;
+    let played = LiveMix::resolve(controls, PRE, POST).evaluate(after, 2.0, 0.0, 0.0);
+    assert!(played.deck_a.low < 1e-6);
+    assert!((mix.evaluate(after, 2.0, 0.0, 0.0).deck_a.low - 1.0).abs() < 1e-6);
+
+    // Echo Out cuts Deck A's fader on the drop.
+    let controls = step(P::EchoOut);
+    let cut = deck_moves(controls, PRE, POST)
+        .into_iter()
+        .find(|m| m.kind == K::Cut)
+        .expect("cut");
+    assert!(cut.held.is_empty());
 }

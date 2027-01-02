@@ -10,9 +10,10 @@
 //! those are not moves.
 
 use overtone_model::{
-    DeckControl, DeckControlId, DeckMove, DeckMoveKind, DeckSide, DoubleLiveControls,
+    Comparison, DeckControl, DeckControlId, DeckMove, DeckMoveKind, DeckSide, DoubleLiveControls,
 };
 
+use super::audible;
 use super::skip;
 use super::transition::evaluate_moves;
 use super::view::readings;
@@ -278,6 +279,8 @@ fn named(
         to: tidy(run.to),
         instant: Samples::instant(first, last),
         held: Vec::new(),
+        compare: Comparison::Needed,
+        lone_bass: None,
     }
 }
 
@@ -637,8 +640,18 @@ pub fn deck_moves(
             .count();
         this.nth = u8::try_from(earlier).unwrap_or(u8::MAX);
     }
+    let sane = controls.sanitized();
     for i in 0..moves.len() {
-        moves[i].held = skip::held(controls.sanitized(), &moves, i, SAMPLE_BAR_SEC);
+        moves[i].held = skip::held(sane, &moves, i, SAMPLE_BAR_SEC);
+        if moves[i].held.is_empty() {
+            continue;
+        }
+        let (compare, lone_bass) = audible::compare(sane, &moves[i], pre_roll_bars, post_drop_bars);
+        if compare == Comparison::TooQuiet {
+            moves[i].held.clear();
+        }
+        moves[i].compare = compare;
+        moves[i].lone_bass = lone_bass;
     }
     moves
 }

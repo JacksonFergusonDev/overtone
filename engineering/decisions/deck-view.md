@@ -48,13 +48,27 @@ Moves that start within a quarter bar of each other are one stop. Previous and n
 | Deck A fader down or cut | The fader where it was | Just before the move |
 | Deck B fader down or cut, fader up, crossfade, cut | Nothing: not offered, since the new track would never arrive |  |
 
-A hold ends where the next move on the same control starts, and covers no other control. A move that would hold nothing is not offered. Vocal ducking is decided from the faders as the transition has them, so leaving a move out never starts or stops a duck, and a held Mid keeps the duck's dip.
+A hold ends where the next move on the same control starts, and covers no other control. A move that would hold nothing is not offered, and neither is one you couldn't hear. Vocal ducking is decided from the faders as the transition has them, so leaving a move out never starts or stops a duck, and a held Mid keeps the duck's dip.
 
 `LiveMix` resolves the identity to at most two holds when the controls are set, on the control thread, and is `Copy`, so applying them allocates nothing. The mixer and the deck view both evaluate through it. If the changed controls no longer make the move, `without` is cleared and the page says so, and no other move is skipped in its place. Putting a move back or taking it out while playing goes through the gain, EQ, filter, and send smoothing and Deck A's source crossfade, which tests check with a tone at 44.1 and 48 kHz.
 
+### Whether you would hear it
+
+`audible::compare` (`crates/audio/src/double/audible.rs`) runs on the control thread with the list of moves and renders nothing. For each deck it takes fader × isolator gain × filter magnitude at 55, 150, 1,000, 5,000, and 9,000 Hz, from the same formulas as the DSP, and for sends the send level after EQ and filter. Over the move with a bar either side it finds the difference between the transition with and without the hold, relative to the whole mix at that frequency (never less than one deck at -10 dB), since the rest of the mix masks it. A platter or loop that reads different audio differs by the whole deck. The move's figure is the largest difference that lasts half a beat:
+
+| Figure | `DeckMove::compare` | In the page |
+| --- | --- | --- |
+| Below -18 dB (about 1 dB of level) | `too_quiet` | Not offered: **Too quiet to hear here** |
+| -18 to -8 dB (about 3 dB of level) | `subtle` | Offered, with **It can be subtle.** |
+| -8 dB and up | `clear` | Offered, and preferred by `W` |
+
+Moves the new track needs are `needed`. Both decks are assumed to have the same level at every frequency, so a verdict says nothing about the tracks. An echo or reverb counts by what is sent into it: its tail renders quieter (-19 to -27 dB for the subtle defaults), but is heard in the gaps between hits. A test renders tones through the mixer with and without each hold, and checks the band levels, or for sends, platter, and loop the added signal, against the verdicts with 3.5 dB to spare.
+
+A bass swap also reports `lone_bass` when the two basslines are never both within -12 dB at 55 Hz with it left out, as in **Filter Sweep**, where the high-pass has already removed Deck A's. The caption then names the one bassline you hear move, not a clash.
+
 Each `DeckMove` carries its holds, so the page draws the waveform overlay with the move left out by applying them to its own evaluation, with none of the rules written twice. A move that holds nothing there is how the page knows not to offer it.
 
-The page keeps the move out only while you can see that it is out: it loops the move, keeps its caption up, and restores the transition on anything that moves you away (another move, the end of the loop, a seek, a change to the controls or tracks, closing the deck, saving, or leaving Quick Double).
+The page keeps the move out only while you can see that it is out: it loops the move, keeps its caption up, and restores the transition on anything that moves you away (another move, the end of the loop, a seek, a change to the controls or tracks, closing the deck, saving, playing a library track, or leaving Quick Double).
 
 ## Drawing
 

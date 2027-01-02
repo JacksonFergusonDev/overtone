@@ -193,6 +193,8 @@ function applyDoublePlaybackState(native: DoublePlaybackState): void {
     // The engine no longer holds the double: keep where it was paused.
     engineLost = true;
     doublePoller.stop();
+    // Nothing is playing with a move left out any more.
+    restoreFullTransition();
     const position = doublePlaybackClock().position;
     doubleClock.sync(position, useQuickDouble.getState().duration, false);
     useQuickDouble.setState({ playing: false, position, error: native.error });
@@ -226,6 +228,7 @@ function applyDoublePlaybackState(native: DoublePlaybackState): void {
 usePlayer.subscribe((state, prev) => {
   if (!state.playing || prev.playing) return;
   if (useQuickDouble.getState().plan !== null) engineLost = true;
+  restoreFullTransition();
   if (useQuickDouble.getState().playing) {
     transportSeq += 1;
     const pos = doublePlaybackClock().position;
@@ -312,11 +315,7 @@ export function toggleWithout(index: number): void {
   const { start, end } = loopRange(now.stops[stop], now.timing);
   // The engine works the move out on the pair it holds, so load it first.
   if (engineLost) {
-    void pauseForQuickDouble()
-      .then(() => resumeLostDouble(start))
-      .then(() => {
-        if (!engineLost) toggleWithout(index);
-      });
+    void reloadThenLeaveOut(move, start);
     return;
   }
   const looping = now.s.loopStop === stop;
@@ -336,6 +335,39 @@ export function toggleWithout(index: number): void {
     seekWithin(start);
   }
   if (!useQuickDouble.getState().playing) toggleDoublePlay();
+}
+
+/**
+ * Prepares the double again, then leaves `move` out if you are still asking
+ * about it: the same move of the same pair and transition, in Quick Double.
+ */
+async function reloadThenLeaveOut(
+  move: DeckMove,
+  position: number,
+): Promise<void> {
+  const asked = () => {
+    const s = useQuickDouble.getState();
+    // The engine echoes the settings back as `f32`, in its own key order.
+    const transition = Object.entries(s.transition)
+      .map(([key, value]) => [
+        key,
+        typeof value === "number" ? Math.fround(value) : value,
+      ])
+      .sort();
+    return JSON.stringify([s.trackAId, s.trackBId, transition, s.bassOwner]);
+  };
+  const before = asked();
+  await pauseForQuickDouble();
+  await resumeLostDouble(position);
+  if (engineLost || asked() !== before) return;
+  if (useUi.getState().view !== "double") return;
+  const moves = useQuickDouble.getState().deckMoves;
+  const index = moves.findIndex((m) =>
+    isSkipped(m, { kind: move.kind, deck: move.deck, nth: move.nth }),
+  );
+  if (index >= 0 && useQuickDouble.getState().without === null) {
+    toggleWithout(index);
+  }
 }
 
 /**

@@ -149,21 +149,28 @@ impl LiveMix {
     /// callback.
     pub fn resolve(controls: DoubleLiveControls, pre_roll_bars: u32, post_drop_bars: u32) -> Self {
         let mut controls = controls.sanitized();
-        let mut held = [None; MOST_HELD];
         if let Some(skipped) = controls.without {
             let found = deck_moves(controls, pre_roll_bars, post_drop_bars)
                 .into_iter()
                 .find(|m| SkippedMove::of(m) == skipped);
             match found {
-                Some(m) if !m.held.is_empty() => {
-                    for (slot, control) in held.iter_mut().zip(m.held) {
-                        *slot = Some(control);
-                    }
-                }
+                Some(m) if !m.held.is_empty() => return Self::holding(controls, &m.held),
                 _ => controls.without = None,
             }
         }
-        Self { controls, held }
+        Self::holding(controls, &[])
+    }
+
+    /// `controls` with `held` held, whether or not it can be heard.
+    pub(super) fn holding(controls: DoubleLiveControls, held: &[HeldControl]) -> Self {
+        let mut slots = [None; MOST_HELD];
+        for (slot, &control) in slots.iter_mut().zip(held) {
+            *slot = Some(control);
+        }
+        Self {
+            controls,
+            held: slots,
+        }
     }
 
     pub fn controls(&self) -> DoubleLiveControls {

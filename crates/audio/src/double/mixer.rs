@@ -261,6 +261,12 @@ impl DoubleMixer {
         self.controls.controls()
     }
 
+    /// Mixes with holds that [`LiveMix::resolve`] may refuse, from the next seek.
+    #[cfg(test)]
+    pub(super) fn set_mix(&mut self, mix: LiveMix) {
+        self.controls = mix;
+    }
+
     /// The controls with the move to leave out worked out, for the deck view.
     pub fn live_mix(&self) -> LiveMix {
         self.controls

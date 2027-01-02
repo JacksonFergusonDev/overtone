@@ -18,6 +18,7 @@ import {
   stopTargetSec,
   type CaptionSpan,
   type Timing,
+  mainSkippable,
   WITHOUT,
   withoutText,
 } from "./deckCaptions";
@@ -41,6 +42,8 @@ const move = (over: Partial<DeckMove>): DeckMove => ({
   from: 0,
   to: -150,
   held: [],
+  compare: "needed",
+  lone_bass: null,
   instant: true,
   ...over,
 });
@@ -343,10 +346,13 @@ describe("the words for a move left out", () => {
     for (const moves of Object.values(presets)) {
       for (const m of moves) {
         expect(withoutText(m, moves) !== null).toBe(m.held.length > 0);
+        expect(m.held.length > 0).toBe(
+          m.compare === "subtle" || m.compare === "clear",
+        );
         // A fader is only left up on the outgoing deck, and never for the
         // moves that bring the new track in.
         if (["fader_up", "crossfade", "cut"].includes(m.kind)) {
-          expect(m.held).toHaveLength(0);
+          expect(m.compare).toBe("needed");
         } else {
           expect(WITHOUT[m.kind]).not.toBeNull();
         }
@@ -367,15 +373,50 @@ describe("the words for a move left out", () => {
         ] as const;
         for (const targets of [[{ deck, control: "low" } as const], joint]) {
           for (const to of [0, 0.45]) {
-            const m = move({ kind, deck, to, targets: [...targets] });
-            const { what, listen } = words(m, [m]);
+            const m = move({
+              kind,
+              deck,
+              to,
+              targets: [...targets],
+              held: presets.eq_blend[1].held,
+              compare: "subtle",
+            });
+            const { what, listen } = withoutText(m, [m])!;
+            expect(listen).toMatch(/ It can be subtle\.$/);
             expect(what).toMatch(/^Without /);
             expect(listen).toMatch(/^Listen for: .*\.$/);
-            expect(listen.length, listen).toBeLessThanOrEqual(92);
+            expect(listen.length, listen).toBeLessThanOrEqual(100);
             expect(what + listen).not.toContain("\u2014");
           }
         }
       }
     }
+  });
+});
+
+describe("leaving out what you would hear", () => {
+  const holds = presets.eq_blend.find((m) => m.held.length > 0)!.held;
+  const able = (kind: DeckMove["kind"], compare: DeckMove["compare"]) =>
+    move({ kind, compare, held: holds });
+
+  it("picks a plain difference over a subtle one that teaches more", () => {
+    const moves = [able("bass_swap", "subtle"), able("mid_cut", "clear")];
+    const stop = { startBar: 0, endBar: 0, moves: [0, 1] };
+    expect(mainSkippable(moves, stop)).toBe(1);
+  });
+
+  it("says which deck's bass is there when only one is", () => {
+    const line = (lone_bass: "a" | "b" | null) =>
+      withoutText(
+        move({ ...able("bass_swap", "clear"), deck: "b", lone_bass }),
+        [],
+      )!.listen;
+    expect(line(null)).toMatch(/both tracks' bass/);
+    expect(line("b")).toBe(
+      "Listen for: Deck B's bass arriving early, before the handover.",
+    );
+    expect(line("a")).toBe(
+      "Listen for: Deck A's bass staying on after the handover.",
+    );
   });
 });

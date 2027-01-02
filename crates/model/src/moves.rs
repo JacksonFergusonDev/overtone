@@ -79,6 +79,21 @@ pub struct HeldControl {
     pub value: f32,
 }
 
+/// Whether hearing a transition without a move is offered, and how different
+/// it sounds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum Comparison {
+    /// Not offered: the move brings the new track in, or is on its fader.
+    Needed,
+    /// Not offered: leaving it out changes too little to hear.
+    TooQuiet,
+    /// Offered, but the difference is small.
+    Subtle,
+    Clear,
+}
+
 /// One move of a transition. `(kind, deck, nth)` names it within a list.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -105,6 +120,10 @@ pub struct DeckMove {
     /// Done in one stroke, too fast to follow.
     pub instant: bool,
     /// What is held still to hear the transition without this move. Empty if
-    /// it can't be left out: without it the new track would never arrive.
+    /// it isn't offered, which [`Self::compare`] explains.
     pub held: Vec<HeldControl>,
+    pub compare: Comparison,
+    /// For a bass swap whose two basslines never play together when it is left
+    /// out: the deck whose bass is the audible difference.
+    pub lone_bass: Option<DeckSide>,
 }

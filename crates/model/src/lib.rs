@@ -59,7 +59,7 @@ pub use metadata::{
     FieldSource, FieldValue, MetadataField, MetadataSuggestion, NewSuggestion, Provider,
     SuggestionId, SuggestionStatus,
 };
-pub use moves::{DeckMove, DeckMoveKind, HeldControl, SkippedMove};
+pub use moves::{Comparison, DeckMove, DeckMoveKind, HeldControl, SkippedMove};
 pub use music_map::{
     INSTRUMENTAL_MAX_VOCAL, Instrument, InstrumentLane, LOUDNESS_FLOOR_LUFS, MusicMap,
     MusicSummary, STEADY_TEMPO_SPREAD, TimeRange, activity_byte, activity_level, loudness_byte,

@@ -133,6 +133,23 @@ impl Default for DeckGains {
     }
 }
 
+/// How much of a steady tone at `hz` [`ThreeBandIsolator`] lets through at
+/// `gains`, fader included. The three bands come out in phase, so their
+/// magnitudes add.
+pub(super) fn isolator_gain(hz: f64, gains: DeckGains, sample_rate: f64) -> f64 {
+    // A 4th-order Linkwitz-Riley low-pass, warped as the bilinear transform does.
+    let low_pass = |crossover: f64| {
+        let r = (PI * hz / sample_rate).tan() / (PI * crossover / sample_rate).tan();
+        1.0 / (1.0 + r.powi(4))
+    };
+    let (low, mid) = (
+        low_pass(LOW_MID_CROSSOVER_HZ),
+        low_pass(MID_HIGH_CROSSOVER_HZ),
+    );
+    let rest = mid * f64::from(gains.mid) + (1.0 - mid) * f64::from(gains.high);
+    (low * f64::from(gains.low) + (1.0 - low) * rest) * f64::from(gains.fader)
+}
+
 /// 3-band 24 dB/octave Linkwitz-Riley stereo isolator with smoothed band gains.
 #[derive(Debug, Clone)]
 pub struct ThreeBandIsolator {

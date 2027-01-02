@@ -7,6 +7,7 @@ import {
   loopRange,
   mainSkippable,
   moveKey,
+  notOffered,
   secAt,
   stepFrom,
   stopReached,
@@ -129,25 +130,24 @@ function MoveList() {
                   <strong>{text.what}</strong>
                   <span className="dim">{text.why}</span>
                 </button>
-                {without ? (
-                  <button
-                    type="button"
-                    className="chip qd-without"
-                    aria-pressed={isSkipped(moves[i], skipped)}
-                    aria-label={without.what}
-                    title={`Hear it ${without.what.replace("Without", "without")}`}
-                    onClick={() => toggleWithout(i)}
-                  >
-                    Without
-                  </button>
-                ) : (
-                  <span
-                    className="qd-needed dim"
-                    title="Without it, the new track would never arrive."
-                  >
-                    Needed for Deck B
-                  </span>
-                )}
+                {/* One element either way, so focus stays on it. */}
+                <button
+                  type="button"
+                  className="chip qd-without"
+                  aria-disabled={!without}
+                  aria-pressed={
+                    without ? isSkipped(moves[i], skipped) : undefined
+                  }
+                  aria-label={without?.what}
+                  title={
+                    without
+                      ? `Hear it ${without.what.replace("Without", "without")}`
+                      : notOffered([moves[i]]).title
+                  }
+                  onClick={() => toggleWithout(i)}
+                >
+                  {without ? "Without" : notOffered([moves[i]]).label}
+                </button>
               </li>
             );
           }),
@@ -212,6 +212,10 @@ export function DeckStepper() {
   const out = moves.findIndex((m) => isSkipped(m, skipped));
   const chosen = out >= 0 ? out : stop ? mainSkippable(moves, stop) : null;
   const without = chosen === null ? null : withoutText(moves[chosen], moves);
+  const missing =
+    stop && chosen === null
+      ? notOffered(stop.moves.map((i) => moves[i]))
+      : null;
 
   return (
     <div
@@ -273,27 +277,19 @@ export function DeckStepper() {
           {without.what}
         </span>
       )}
-      {stop && chosen === null ? (
-        <span
-          className="qd-needed dim"
-          title="Without this move, Deck B would never arrive."
-        >
-          Needed for Deck B
-        </span>
-      ) : (
-        <button
-          type="button"
-          className="chip qd-without"
-          aria-pressed={skipped !== null}
-          // The words say which move, without the visible name changing.
-          aria-describedby={without ? "qd-without-which" : undefined}
-          title={`${without ? without.what : "Without this move"} (W)`}
-          disabled={without === null}
-          onClick={toggleWithoutCurrent}
-        >
-          Without this move
-        </button>
-      )}
+      {/* One element whether or not it is offered, so focus stays on it. */}
+      <button
+        type="button"
+        className="chip qd-without"
+        aria-disabled={without === null}
+        aria-pressed={without ? skipped !== null : undefined}
+        // The words say which move, without the visible name changing.
+        aria-describedby={without ? "qd-without-which" : undefined}
+        title={without ? `${without.what} (W)` : missing?.title}
+        onClick={toggleWithoutCurrent}
+      >
+        {missing ? missing.label : "Without this move"}
+      </button>
       <button
         type="button"
         className="chip"

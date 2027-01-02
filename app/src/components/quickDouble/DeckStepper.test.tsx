@@ -2,12 +2,14 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import type { UserEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { saveDouble } from "../../store/blocks";
+import { usePlayer } from "../../store/player";
 import { mockDeckLayout } from "../../dev/deckMock";
 import { loopRange, stopsOf, stopTargetSec } from "../../lib/deckCaptions";
 import {
   doublePlaybackClock,
   doubleTiming,
   goToStop,
+  setDeckMoves,
   loadDoublePair,
   seekDouble,
   seekWithin,
@@ -409,10 +411,14 @@ describe("hearing a transition without a move", () => {
     const { user } = await openDeck();
     // Double Drop opens by bringing Deck B's fader up.
     act(() => goToStop(stopOf("fader_up")));
-    expect(screen.getByText("Needed for Deck B")).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Without this move" }),
-    ).toBeNull();
+    const off = button("Needed for Deck B");
+    expect(off).toHaveAttribute("aria-disabled", "true");
+    expect(off).not.toHaveAttribute("aria-pressed");
+    expect(off).toHaveAttribute(
+      "title",
+      "Deck B comes in with this move, so it always plays.",
+    );
+    await user.click(off);
     await user.keyboard("w");
     expect(state().without).toBeNull();
     expect(state().loopStop).toBeNull();
@@ -421,9 +427,94 @@ describe("hearing a transition without a move", () => {
     const list = within(
       screen.getByRole("region", { name: "Moves in this transition" }),
     );
-    expect(list.getAllByText("Needed for Deck B")).toHaveLength(
-      state().deckMoves.filter((m) => m.held.length === 0).length,
+    expect(
+      list.getAllByRole("button", { name: "Needed for Deck B" }),
+    ).toHaveLength(
+      state().deckMoves.filter((m) => m.compare === "needed").length,
     );
+  });
+
+  it("says when a move would be too quiet to hear", async () => {
+    await openEqBlend();
+    // As Rust marks one, on the stop with the swap.
+    const quiet = state().deckMoves.map((m) =>
+      m.start_bar === state().deckMoves[moveOf("bass_swap")].start_bar
+        ? { ...m, held: [], compare: "too_quiet" as const }
+        : m,
+    );
+    act(() => {
+      setDeckMoves(quiet.map((m) => ({ ...m, end_bar: m.end_bar + 0.01 })));
+      goToStop(stopOf("bass_swap"));
+    });
+    const off = button("Too quiet to hear here");
+    expect(off).toHaveAttribute("aria-disabled", "true");
+    expect(off).toHaveAttribute(
+      "title",
+      "Leaving it out would change too little to hear.",
+    );
+  });
+
+  it("keeps keyboard focus when the button stops being offered", async () => {
+    const { user } = await openEqBlend();
+    act(() => goToStop(stopOf("bass_swap")));
+    const toggle = withoutButton();
+    toggle.focus();
+    // Back to Deck B's fader coming up, which it needs.
+    await user.keyboard("p");
+    await waitFor(() =>
+      expect(toggle).toHaveAttribute("aria-disabled", "true"),
+    );
+    expect(toggle).toHaveTextContent("Needed for Deck B");
+    expect(toggle).toHaveFocus();
+  });
+
+  /** The library took the engine, with the swap's stop current. */
+  async function loseTheEngine() {
+    const app = await openEqBlend();
+    await app.user.keyboard("n");
+    act(() => goToStop(stopOf("bass_swap")));
+    act(() => usePlayer.setState({ playing: true }));
+    let resume = () => {};
+    const prepare = backend.doublePrepare.getMockImplementation() as (
+      request: unknown,
+    ) => ReturnType<typeof backend.doublePrepare>;
+    backend.doublePrepare.mockImplementationOnce(async (request) => {
+      await new Promise<void>((done) => {
+        resume = done;
+      });
+      return prepare(request);
+    });
+    await app.user.click(withoutButton());
+    await waitFor(() => expect(state().loading).toBe(true));
+    return { ...app, resume: () => act(async () => resume()) };
+  }
+
+  it("leaves the move out once the pair is loaded again", async () => {
+    const { resume } = await loseTheEngine();
+    await resume();
+    await waitFor(() => expect(state().without?.kind).toBe("bass_swap"));
+  });
+
+  it.each<[string, () => void]>([
+    ["you have gone to the library", () => setView("library")],
+    ["the preset has changed", () => setTransitionPreset("filter_sweep")],
+  ])("leaves nothing out if, while it loads, %s", async (_name, meanwhile) => {
+    const { resume } = await loseTheEngine();
+    act(meanwhile);
+    await resume();
+    await waitFor(() => expect(state().loading).toBe(false));
+    await act(async () => {});
+    expect(state().without).toBeNull();
+    expect(
+      backend.doubleSetControls.mock.calls.filter(([c]) => c.without),
+    ).toHaveLength(0);
+  });
+
+  it("isn't left pressed when the library takes the engine", async () => {
+    await leaveOutTheSwap();
+    act(() => usePlayer.setState({ playing: true }));
+    await waitFor(() => expect(state().without).toBeNull());
+    expect(withoutButton()).toHaveAttribute("aria-pressed", "false");
   });
 
   it("offers each move in the list", async () => {

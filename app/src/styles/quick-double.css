@@ -975,12 +975,18 @@
   color: var(--text);
 }
 
-/* As wide as the button it stands in for, so stepping shifts nothing. */
-.qd-needed {
-  min-width: 122px;
-  font-size: 12px;
-  text-align: center;
-  white-space: nowrap;
+/* As wide whether or not it is offered, so stepping shifts nothing. */
+.qd-stepper > .qd-without {
+  min-width: 146px;
+  justify-content: center;
+}
+
+.qd-without[aria-disabled="true"],
+.qd-moves li .qd-without[aria-disabled="true"] {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: default;
 }
 
 .qd-caption.without {
@@ -1021,8 +1027,7 @@
   gap: 6px;
 }
 
-.qd-moves li .qd-without,
-.qd-moves li .qd-needed {
+.qd-moves li .qd-without {
   flex-shrink: 0;
   min-width: 0;
   margin-right: 4px;
@@ -1130,12 +1135,12 @@
 .qd-view.compact .qd-stepper {
   flex-wrap: nowrap;
   gap: 4px;
-  padding: 4px 10px 0;
+  padding: 4px 8px 0;
 }
 
 /* Tighter, not smaller: the row has to fit the narrowest window. */
 .qd-view.compact .qd-stepper .chip {
-  padding-inline: 7px;
+  padding-inline: 6px;
 }
 
 .qd-view.compact .qd-stepper-end {

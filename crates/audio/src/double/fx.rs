@@ -60,6 +60,56 @@ impl StereoTptSvf {
     /// Absolute knob threshold where full resonance Q is reached (ramps smoothly from bypass).
     const RES_RAMP_END: f64 = 0.15;
 
+    /// The cutoff in Hz and damping `k` that the knob at `p` settles on.
+    fn tuning(p: f64, resonance: f32, sample_rate: f64) -> (f64, f64) {
+        let t = p.abs();
+        let cutoff = if p > 0.0 {
+            20.0 * (12_000.0_f64 / 20.0).powf(t)
+        } else {
+            20_000.0 * (80.0_f64 / 20_000.0).powf(t)
+        };
+        let raw_res = if resonance.is_finite() {
+            f64::from(resonance.clamp(0.0, 1.0))
+        } else {
+            0.0
+        };
+        // Ramp effective resonance smoothly from 0 at bypass so entering/exiting bypass never jumps in level.
+        let bypass = f64::from(SVF_BYPASS_THRESHOLD);
+        let res_scale = ((t - bypass) / (Self::RES_RAMP_END - bypass)).clamp(0.0, 1.0);
+        let q = Self::MIN_Q + (raw_res * res_scale) * (Self::MAX_Q - Self::MIN_Q);
+        (cutoff.min(sample_rate * 0.45), 1.0 / q)
+    }
+
+    /// The filtered signal's gain and its share of the output, for damping `k`
+    /// with the knob `abs_p` from noon.
+    fn blend(k: f64, abs_p: f64) -> (f64, f64) {
+        // Gentle resonance gain compensation keeps resonant peaks controlled without gutting passband level.
+        let q = (1.0 / k).max(Self::MIN_Q);
+        let comp = 1.0 / (q / Self::MIN_Q).powf(0.25);
+        let bypass = f64::from(SVF_BYPASS_THRESHOLD);
+        let full_wet = f64::from(SVF_FULL_WET_THRESHOLD);
+        let wet = ((abs_p - bypass) / (full_wet - bypass)).min(1.0);
+        (comp, wet)
+    }
+
+    /// How much of a steady tone at `hz` gets through once the knob has
+    /// settled.
+    pub(super) fn gain(hz: f64, knob: f32, resonance: f32, sample_rate: f64) -> f64 {
+        let p = f64::from(knob.clamp(-1.0, 1.0));
+        if p.abs() < f64::from(SVF_BYPASS_THRESHOLD) {
+            return 1.0;
+        }
+        let (cutoff, k) = Self::tuning(p, resonance, sample_rate);
+        let w = (PI * hz / sample_rate).tan() / (PI * cutoff / sample_rate).tan();
+        // The prototype 1 / (s^2 + ks + 1) at s = jw, times s^2 for a high-pass.
+        let (re, im) = (1.0 - w * w, k * w);
+        let top = if p > 0.0 { -w * w } else { 1.0 };
+        let norm = top / (re * re + im * im);
+        let (comp, wet) = Self::blend(k, p.abs());
+        let filtered = comp * wet * norm;
+        ((1.0 - wet) + filtered * re).hypot(filtered * im)
+    }
+
     pub fn new(sample_rate: u32) -> Self {
         let mut svf = Self {
             sample_rate: 48_000.0,
@@ -131,23 +181,7 @@ impl StereoTptSvf {
         }
 
         let is_highpass = p > 0.0;
-        let t = abs_p;
-        let max_cutoff = self.sample_rate * 0.45;
-        let target_cutoff = if is_highpass {
-            (20.0 * (12_000.0_f64 / 20.0).powf(t)).min(max_cutoff)
-        } else {
-            (20_000.0 * (80.0_f64 / 20_000.0).powf(t)).min(max_cutoff)
-        };
-
-        let raw_res = if resonance.is_finite() {
-            f64::from(resonance.clamp(0.0, 1.0))
-        } else {
-            0.0
-        };
-        // Ramp effective resonance smoothly from 0 at bypass so entering/exiting bypass never jumps in level.
-        let res_scale = ((abs_p - bypass) / (Self::RES_RAMP_END - bypass)).clamp(0.0, 1.0);
-        let target_q = Self::MIN_Q + (raw_res * res_scale) * (Self::MAX_Q - Self::MIN_Q);
-        let target_k = 1.0 / target_q;
+        let (target_cutoff, target_k) = Self::tuning(p, resonance, self.sample_rate);
 
         if self.was_bypassed || self.last_highpass != is_highpass {
             self.cur_cutoff_hz = target_cutoff;
@@ -189,16 +223,7 @@ impl StereoTptSvf {
             (v2_l, v2_r)
         };
 
-        // Gentle resonance gain compensation keeps resonant peaks controlled without gutting passband level.
-        let cur_q = (1.0 / k).max(Self::MIN_Q);
-        let comp = 1.0 / (cur_q / Self::MIN_Q).powf(0.25);
-
-        let full_wet = f64::from(SVF_FULL_WET_THRESHOLD);
-        let wet = if abs_p >= full_wet {
-            1.0
-        } else {
-            (abs_p - bypass) / (full_wet - bypass)
-        };
+        let (comp, wet) = Self::blend(k, abs_p);
         let dry = 1.0 - wet;
 
         #[allow(clippy::cast_possible_truncation)]

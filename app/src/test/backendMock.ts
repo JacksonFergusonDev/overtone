@@ -738,7 +738,6 @@ function createBackend(): Mocked<Backend> {
       downloaded: 0,
       failed: 0,
       cache_bytes: 0,
-      without: null,
       error: null,
       maps_fetched: 0,
     })),
