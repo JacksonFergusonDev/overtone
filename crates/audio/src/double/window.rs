@@ -7,6 +7,7 @@
 //! track's bounds so `anchor_sec` always lands at exact frame `pre_frames`.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::AudioError;
 use crate::analysis::source::Source;
@@ -16,7 +17,7 @@ use crate::resample::{StereoResampler, downmix_to_stereo};
 #[derive(Debug, Clone)]
 pub struct DecodedWindow {
     /// Interleaved stereo `f32` samples at `sample_rate`, length `total_frames * 2`.
-    pub samples: Vec<f32>,
+    pub samples: Arc<Vec<f32>>,
     pub sample_rate: u32,
     /// Exact stereo frame index inside `samples` corresponding to `anchor_sec`.
     pub anchor_frame: usize,
@@ -49,7 +50,7 @@ pub fn decode_deck_window(
 
     if total_frames == 0 {
         return Ok(DecodedWindow {
-            samples: Vec::new(),
+            samples: Arc::default(),
             sample_rate: target_sr,
             anchor_frame: 0,
         });
@@ -59,7 +60,7 @@ pub fn decode_deck_window(
     let req_end_sec = anchor_sec + post_sec;
     if req_end_sec <= 0.0 {
         return Ok(DecodedWindow {
-            samples: vec![0.0_f32; total_frames * 2],
+            samples: Arc::new(vec![0.0_f32; total_frames * 2]),
             sample_rate: target_sr,
             anchor_frame: pre_frames,
         });
@@ -101,7 +102,7 @@ pub fn decode_deck_window(
     out.resize(total_frames * 2, 0.0);
 
     Ok(DecodedWindow {
-        samples: out,
+        samples: Arc::new(out),
         sample_rate: target_sr,
         anchor_frame: pre_frames,
     })

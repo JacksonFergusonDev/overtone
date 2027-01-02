@@ -11,7 +11,8 @@ use std::sync::Arc;
 use overtone_audio::double::{
     CANONICAL_SAMPLE_RATE, DecodedWindow, DoubleDeckAudio, DoubleSession, TARGET_DROP_LUFS,
     VOCAL_ACTIVE_THRESHOLD, db_to_linear, decode_deck_window, evaluate_transition,
-    measure_window_lufs, micro_align_offset_ms, stretch_window, trim_db_for_lufs,
+    measure_window_lufs, micro_align_offset_ms, stretch_window, transition_window_bars,
+    trim_db_for_lufs,
 };
 use overtone_model::{
     BeatStructure, DeckSide, DoubleAnchor, DoubleAnchorKind, DoubleCompatibility,
@@ -26,6 +27,11 @@ use crate::CoreError;
 pub const DEFAULT_PRE_ROLL_BARS: u32 = 16;
 /// Default audition length after the drop (`32` bars).
 pub const DEFAULT_POST_DROP_BARS: u32 = 32;
+/// Bars heard before a window that reaches further back than the pre-roll.
+const AUDITION_LEAD_BARS: u32 = 4;
+/// Bars after a window that reaches past the post-drop length, for echo and
+/// reverb tails.
+const AUDITION_TAIL_BARS: u32 = 8;
 /// Extra bars decoded on each side of Deck B so live `±1` / `±4` / `±8` bar
 /// phrase shifts play real audio from memory without re-decoding.
 pub const DECK_B_MARGIN_BARS: u32 = 8;
@@ -574,13 +580,40 @@ struct ScoredDouble {
     compatibility: DoubleCompatibility,
 }
 
+/// Bars to decode before and after the lined-up point: what was asked for, or
+/// more when the transition window reaches further.
+fn audition_bars(pre_roll: u32, post_drop: u32, transition: DoubleTransitionConfig) -> (u32, u32) {
+    let transition = transition.sanitized();
+    let (start, end) = transition_window_bars(
+        transition.anchor,
+        transition.duration_bars,
+        transition.offset_bars,
+    );
+    let longer = |asked: u32, reach: f32, spare: u32| {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let needed = reach.max(0.0).ceil() as u32;
+        if needed > asked {
+            needed + spare
+        } else {
+            asked
+        }
+    };
+    (
+        longer(pre_roll.clamp(4, 32), -start, AUDITION_LEAD_BARS),
+        longer(post_drop.clamp(8, 64), end, AUDITION_TAIL_BARS),
+    )
+}
+
 fn plan_double_timeline<'a>(
     input_a: &'a DeckInput,
     input_b: &'a DeckInput,
     request: &DoublePrepareRequest,
 ) -> Result<TimelinePlan<'a>, CoreError> {
-    let pre_roll_bars = request.pre_roll_bars.clamp(4, 32);
-    let post_drop_bars = request.post_drop_bars.clamp(8, 64);
+    let (pre_roll_bars, post_drop_bars) = audition_bars(
+        request.pre_roll_bars,
+        request.post_drop_bars,
+        request.transition,
+    );
 
     let bpm_a = effective_deck_bpm(&input_a.key_bpm, &input_a.structure);
     let bpm_b_raw = effective_deck_bpm(&input_b.key_bpm, &input_b.structure);
@@ -936,7 +969,7 @@ pub fn build_double_session(
         bar_frames: timeline.bar_frames,
         curve_step_frames: CURVE_STEP_FRAMES,
         deck_a: DoubleDeckAudio {
-            samples: Arc::new(win_a.samples.clone()),
+            samples: Arc::clone(&win_a.samples),
             anchor_frame: win_a.anchor_frame,
             trim_gain: db_to_linear(audio.trim_db_a),
             vocal_curve: Arc::new(scored.vocal_a),
@@ -1182,6 +1215,23 @@ mod tests {
     }
 
     #[test]
+    fn the_audition_grows_to_hold_the_window() {
+        let config = |preset| DoubleTransitionConfig::for_preset(preset);
+        let usual = config(overtone_model::DoubleTransitionPreset::BreakdownBlend);
+        assert_eq!(audition_bars(16, 32, usual), (16, 32));
+        let long = DoubleTransitionConfig {
+            duration_bars: 64.0,
+            ..usual
+        };
+        assert_eq!(audition_bars(16, 32, long), (68, 32));
+        let late = DoubleTransitionConfig {
+            offset_bars: 100.0,
+            ..long
+        };
+        assert_eq!(audition_bars(16, 32, late), (16, 72));
+    }
+
+    #[test]
     fn quick_double_golden_parity() {
         #[derive(serde::Deserialize)]
         struct DeckVector {
@@ -1224,7 +1274,19 @@ mod tests {
         }
 
         #[derive(serde::Deserialize)]
+        struct CustomVector {
+            config: DoubleTransitionConfig,
+            window: (f32, f32),
+            bar_rel: f32,
+            bar_sec: f32,
+            bass_owner: DeckSide,
+            a: DeckVector,
+            b: DeckVector,
+        }
+
+        #[derive(serde::Deserialize)]
         struct ParityFixture {
+            custom: Vec<CustomVector>,
             presets: Vec<DoubleTransitionConfig>,
             transitions: Vec<TransitionVector>,
             camelot: Vec<CamelotVector>,
@@ -1323,6 +1385,38 @@ mod tests {
                 vec.b.reverb_send,
                 &format!("{tag}.b.reverb_send"),
             );
+        }
+
+        for (index, vec) in fixture.custom.iter().enumerate() {
+            let config = vec.config;
+            let (start, end) =
+                transition_window_bars(config.anchor, config.duration_bars, config.offset_bars);
+            assert_close(start, vec.window.0, &format!("custom {index} start"));
+            assert_close(end, vec.window.1, &format!("custom {index} end"));
+            let actual = overtone_audio::double::transition::evaluate_transition(
+                config,
+                vec.bar_rel,
+                vec.bar_sec,
+                vec.bass_owner,
+                None,
+                0.0,
+                0.0,
+            );
+            for (side, deck, expected) in
+                [("a", actual.deck_a, &vec.a), ("b", actual.deck_b, &vec.b)]
+            {
+                for (name, value, wanted) in [
+                    ("fader", deck.fader, expected.fader),
+                    ("low", deck.low, expected.low),
+                    ("mid", deck.mid, expected.mid),
+                    ("high", deck.high, expected.high),
+                    ("filter", deck.filter, expected.filter),
+                    ("echo_send", deck.echo_send, expected.echo_send),
+                    ("reverb_send", deck.reverb_send, expected.reverb_send),
+                ] {
+                    assert_close(value, wanted, &format!("custom {index} {side}.{name}"));
+                }
+            }
         }
 
         for vec in &fixture.camelot {

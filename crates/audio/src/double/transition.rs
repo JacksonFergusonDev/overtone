@@ -7,7 +7,8 @@
 use std::f32::consts::{FRAC_PI_2, PI};
 
 use overtone_model::{
-    DeckSide, DoubleTransitionConfig, DoubleTransitionPreset, TransitionAnchor, TransitionCurve,
+    DeckSide, DoubleTransitionConfig, DoubleTransitionPreset, MAX_TRANSITION_BARS,
+    TransitionAnchor, TransitionCurve,
 };
 
 use super::dsp::db_to_linear;
@@ -71,15 +72,23 @@ pub struct TransitionFrameTarget {
     pub deck_b: DeckAutomation,
 }
 
-/// Returns `(start_bar, end_bar)` relative to Drop 0 for `(anchor, duration_bars)`.
+/// Returns `(start_bar, end_bar)` relative to the lined-up point: where
+/// `anchor` puts a window of `duration_bars`, moved by `offset_bars` and kept
+/// within [`MAX_TRANSITION_BARS`] of the point.
 #[inline]
-pub fn transition_window_bars(anchor: TransitionAnchor, duration_bars: f32) -> (f32, f32) {
-    let d = duration_bars.clamp(0.0, 32.0);
-    match anchor {
-        TransitionAnchor::PreDrop => (-d, 0.0),
-        TransitionAnchor::StraddleDrop => (-0.5 * d, 0.5 * d),
-        TransitionAnchor::PostDrop => (0.0, d),
-    }
+pub fn transition_window_bars(
+    anchor: TransitionAnchor,
+    duration_bars: f32,
+    offset_bars: f32,
+) -> (f32, f32) {
+    let d = duration_bars.clamp(0.0, MAX_TRANSITION_BARS);
+    let placed = match anchor {
+        TransitionAnchor::PreDrop => -d,
+        TransitionAnchor::StraddleDrop => -0.5 * d,
+        TransitionAnchor::PostDrop => 0.0,
+    };
+    let start = (placed + offset_bars).clamp(-MAX_TRANSITION_BARS, MAX_TRANSITION_BARS - d);
+    (start, start + d)
 }
 
 #[inline]
@@ -153,7 +162,8 @@ pub fn evaluate_transition(
     }
 
     let cfg = config.sanitized();
-    let (start_bar, end_bar) = transition_window_bars(cfg.anchor, cfg.duration_bars);
+    let (start_bar, end_bar) =
+        transition_window_bars(cfg.anchor, cfg.duration_bars, cfg.offset_bars);
     let span = end_bar - start_bar;
     let res = cfg.filter_resonance;
 
@@ -177,6 +187,13 @@ pub fn evaluate_transition(
             eval_echo_out_wash(cfg, bar_rel, start_bar, end_bar, span, bar_sec, res)
         }
     };
+
+    // A bass swap set by hand replaces the preset's low band on both decks.
+    if let Some(swap_bar) = cfg.bass_swap_bar {
+        let cut = cut_ramp(bar_rel, swap_bar, bar_sec);
+        target.deck_a.low = 1.0 - cut;
+        target.deck_b.low = cut;
+    }
 
     // Orthogonal vocal ducking: when both decks are audible and only one has active vocals,
     // duck the opposing deck's Mid band by -3.5 dB (~0.668).
@@ -667,15 +684,15 @@ mod tests {
     #[test]
     fn transition_windows_match_anchors() {
         assert_eq!(
-            transition_window_bars(TransitionAnchor::PreDrop, 8.0),
+            transition_window_bars(TransitionAnchor::PreDrop, 8.0, 0.0),
             (-8.0, 0.0)
         );
         assert_eq!(
-            transition_window_bars(TransitionAnchor::StraddleDrop, 16.0),
+            transition_window_bars(TransitionAnchor::StraddleDrop, 16.0, 0.0),
             (-8.0, 8.0)
         );
         assert_eq!(
-            transition_window_bars(TransitionAnchor::PostDrop, 4.0),
+            transition_window_bars(TransitionAnchor::PostDrop, 4.0, 0.0),
             (0.0, 4.0)
         );
     }
@@ -836,4 +853,111 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn a_window_moves_by_its_offset_and_stays_in_reach() {
+        use TransitionAnchor::{PostDrop, PreDrop, StraddleDrop};
+        assert_eq!(transition_window_bars(PreDrop, 8.0, -4.0), (-12.0, -4.0));
+        assert_eq!(
+            transition_window_bars(StraddleDrop, 16.0, 2.5),
+            (-5.5, 10.5)
+        );
+        assert_eq!(transition_window_bars(PreDrop, 64.0, -8.0), (-64.0, 0.0));
+        assert_eq!(transition_window_bars(PostDrop, 16.0, 90.0), (48.0, 64.0));
+    }
+
+    /// Settings saved before offsets and bass swaps must sound as they did.
+    #[test]
+    fn a_config_saved_before_offsets_plays_the_same() {
+        for preset in PRESETS {
+            let config = DoubleTransitionConfig::for_preset(preset);
+            let mut json = serde_json::to_value(config).expect("json");
+            let map = json.as_object_mut().expect("object");
+            map.remove("offset_bars");
+            map.remove("bass_swap_bar");
+            let old: DoubleTransitionConfig = serde_json::from_value(json).expect("old json");
+            assert_eq!(old, config);
+        }
+    }
+
+    #[test]
+    fn moved_windows_and_bass_swaps_stay_finite_and_bounded() {
+        for preset in PRESETS {
+            for curve in CURVES {
+                for (duration, offset, swap) in [
+                    (0.0, 12.0, Some(-3.0)),
+                    (0.25, -40.0, Some(0.0)),
+                    (64.0, 0.0, None),
+                    (64.0, 64.0, Some(64.0)),
+                    (7.25, -2.75, Some(f32::NAN)),
+                    (f32::NAN, f32::INFINITY, Some(f32::INFINITY)),
+                ] {
+                    let cfg = DoubleTransitionConfig {
+                        curve,
+                        duration_bars: duration,
+                        offset_bars: offset,
+                        bass_swap_bar: swap,
+                        ..DoubleTransitionConfig::for_preset(preset)
+                    };
+                    for step in -140..=140 {
+                        let bar = step as f32 * 0.5;
+                        let t = evaluate_transition(cfg, bar, 2.0, DeckSide::B, None, 0.0, 0.0);
+                        for deck in [t.deck_a, t.deck_b] {
+                            for value in [
+                                deck.fader,
+                                deck.low,
+                                deck.mid,
+                                deck.high,
+                                deck.echo_send,
+                                deck.reverb_send,
+                            ] {
+                                assert!((0.0..=1.0).contains(&value), "{preset:?} {cfg:?} {bar}");
+                            }
+                            assert!((-1.0..=1.0).contains(&deck.filter));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_bass_swap_hands_the_low_band_over_in_every_preset() {
+        for preset in PRESETS {
+            for curve in CURVES {
+                for owner in [DeckSide::A, DeckSide::B] {
+                    let cfg = DoubleTransitionConfig {
+                        curve,
+                        bass_swap_bar: Some(-3.0),
+                        ..DoubleTransitionConfig::for_preset(preset)
+                    };
+                    let low = |bar| {
+                        let t = evaluate_transition(cfg, bar, 2.0, owner, None, 0.0, 0.0);
+                        (t.deck_a.low, t.deck_b.low)
+                    };
+                    assert_eq!(low(-3.1), (1.0, 0.0), "{preset:?}");
+                    assert_eq!(low(-2.9), (0.0, 1.0), "{preset:?}");
+                    // Halfway through the 30 ms ramp.
+                    let (a, b) = low(-3.0 + 0.5 * CUT_RAMP_SEC / 2.0);
+                    assert!((a - 0.5).abs() < 0.01 && (b - 0.5).abs() < 0.01);
+                }
+            }
+        }
+    }
+
+    const PRESETS: [DoubleTransitionPreset; 6] = [
+        DoubleTransitionPreset::BreakdownBlend,
+        DoubleTransitionPreset::DropSwitchup,
+        DoubleTransitionPreset::DoubleDrop,
+        DoubleTransitionPreset::ExtendedPhrase,
+        DoubleTransitionPreset::FilterSweep,
+        DoubleTransitionPreset::EchoOutWash,
+    ];
+    const CURVES: [TransitionCurve; 5] = [
+        TransitionCurve::Linear,
+        TransitionCurve::EqualPower,
+        TransitionCurve::SCurve,
+        TransitionCurve::Exponential,
+        TransitionCurve::StepCut,
+    ];
 }

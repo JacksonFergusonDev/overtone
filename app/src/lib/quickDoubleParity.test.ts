@@ -9,6 +9,7 @@ import {
   defaultTransitionConfig,
   evaluateTransition,
   foldTempo,
+  transitionWindowBars,
   type DeckTransitionState,
 } from "./quickDouble";
 import parityFixture from "./quickDoubleParity.json";
@@ -49,14 +50,25 @@ interface FoldTempoVector {
   stretch_pct: number;
 }
 
+interface CustomVector {
+  config: DoubleTransitionConfig;
+  window: [number, number];
+  bar_rel: number;
+  bar_sec: number;
+  bass_owner: DeckSide;
+  a: DeckVector;
+  b: DeckVector;
+}
+
 interface ParityFixture {
+  custom: CustomVector[];
   presets: DoubleTransitionConfig[];
   transitions: TransitionVector[];
   camelot: CamelotVector[];
   fold_tempo: FoldTempoVector[];
 }
 
-const fixture = parityFixture as ParityFixture;
+const fixture = parityFixture as unknown as ParityFixture;
 const EPS = 1e-5;
 
 function expectDeckClose(
@@ -97,6 +109,8 @@ describe("Quick Double Rust <-> TypeScript golden parity", () => {
       expect(actual.curve).toBe(expected.curve);
       expect(actual.echo_division).toBe(expected.echo_division);
       expect(actual.vocal_ducking).toBe(expected.vocal_ducking);
+      expect(actual.offset_bars).toBe(expected.offset_bars);
+      expect(actual.bass_swap_bar).toBe(expected.bass_swap_bar);
       expect(
         Math.abs(actual.duration_bars - expected.duration_bars),
       ).toBeLessThan(EPS);
@@ -132,6 +146,23 @@ describe("Quick Double Rust <-> TypeScript golden parity", () => {
       const tag = `${vec.preset}@${vec.progress}(bar=${vec.bar_rel},bass=${vec.bass_owner},solo=${vec.solo})`;
       expectDeckClose(actual.a, vec.a, `${tag}.a`);
       expectDeckClose(actual.b, vec.b, `${tag}.b`);
+    }
+  });
+
+  it("matches moved windows, long transitions and bass swaps", () => {
+    for (const [index, vec] of fixture.custom.entries()) {
+      const [start, end] = transitionWindowBars(vec.config);
+      expect(start, `custom ${index} start`).toBeCloseTo(vec.window[0], 5);
+      expect(end, `custom ${index} end`).toBeCloseTo(vec.window[1], 5);
+      const actual = evaluateTransition(
+        vec.config,
+        vec.bar_rel,
+        vec.bar_sec,
+        vec.bass_owner,
+        null,
+      );
+      expectDeckClose(actual.a, vec.a, `custom ${index}.a`);
+      expectDeckClose(actual.b, vec.b, `custom ${index}.b`);
     }
   });
 

@@ -1,0 +1,1 @@
+- **Quick Double** now loads enough audio before the drop to hear a whole 32-bar blend, instead of starting halfway through it.

@@ -42,7 +42,7 @@ pub use double::{
     DeckSide, DoubleAnchor, DoubleAnchorKind, DoubleCompatibility, DoubleDeckSummary,
     DoubleLiveControls, DoublePlan, DoublePlaybackState, DoublePrepareRequest,
     DoubleSessionSnapshot, DoubleStretchMode, DoubleTransitionConfig, DoubleTransitionPreset,
-    EchoDivision, TransitionAnchor, TransitionCurve,
+    EchoDivision, MAX_TRANSITION_BARS, TransitionAnchor, TransitionCurve,
 };
 pub use energy::{EnergyLevel, EnergyLevelError, TrackEnergy, TrackSections};
 pub use error_code::ErrorCode;

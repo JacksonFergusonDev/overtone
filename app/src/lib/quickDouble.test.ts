@@ -115,6 +115,8 @@ describe("quickDouble helpers", () => {
       preset: "breakdown_blend",
       anchor: "pre_drop",
       duration_bars: 16,
+      offset_bars: 0,
+      bass_swap_bar: null,
       curve: "equal_power",
       filter_sweep: 0.35,
       filter_resonance: 0.15,
@@ -128,6 +130,8 @@ describe("quickDouble helpers", () => {
     expect(defaultTransitionConfig("drop_switchup")).toMatchObject({
       anchor: "pre_drop",
       duration_bars: 4,
+      offset_bars: 0,
+      bass_swap_bar: null,
       curve: "step_cut",
       filter_sweep: 0.25,
       echo_wet: 0.18,
@@ -135,6 +139,8 @@ describe("quickDouble helpers", () => {
     expect(defaultTransitionConfig("double_drop")).toMatchObject({
       anchor: "pre_drop",
       duration_bars: 8,
+      offset_bars: 0,
+      bass_swap_bar: null,
       curve: "linear",
       filter_sweep: 0,
       echo_wet: 0,
@@ -143,12 +149,16 @@ describe("quickDouble helpers", () => {
     expect(defaultTransitionConfig("extended_phrase")).toMatchObject({
       anchor: "straddle_drop",
       duration_bars: 16,
+      offset_bars: 0,
+      bass_swap_bar: null,
       curve: "s_curve",
       filter_sweep: 0.45,
     });
     expect(defaultTransitionConfig("filter_sweep")).toMatchObject({
       anchor: "pre_drop",
       duration_bars: 8,
+      offset_bars: 0,
+      bass_swap_bar: null,
       curve: "exponential",
       filter_sweep: 0.78,
       filter_resonance: 0.42,
@@ -156,6 +166,8 @@ describe("quickDouble helpers", () => {
     expect(defaultTransitionConfig("echo_out_wash")).toMatchObject({
       anchor: "pre_drop",
       duration_bars: 4,
+      offset_bars: 0,
+      bass_swap_bar: null,
       curve: "exponential",
       echo_division: "three_quarter",
       echo_wet: 0.65,
@@ -207,8 +219,8 @@ describe("quickDouble helpers", () => {
     ).toEqual([0, 4]);
 
     expect(formatTransitionDuration(0)).toBe("Cut");
-    expect(formatTransitionDuration(0.25)).toBe("1b");
-    expect(formatTransitionDuration(16)).toBe("16b");
+    expect(formatTransitionDuration(0.25)).toBe("1 beat");
+    expect(formatTransitionDuration(16)).toBe("16 bars");
 
     expect(echoDivisionBarFraction("quarter")).toBeCloseTo(1 / 16, 6);
     expect(echoDivisionBarFraction("dotted_eighth")).toBeCloseTo(3 / 32, 6);

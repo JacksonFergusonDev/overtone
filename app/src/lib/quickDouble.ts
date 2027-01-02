@@ -55,7 +55,7 @@ export const TRANSITION_PRESET_DESCRIPTIONS: Record<
 
 export const DURATION_OPTIONS: readonly { value: number; label: string }[] = [
   { value: 0, label: "Cut" },
-  { value: 0.25, label: "1b" },
+  { value: 0.25, label: "1 beat" },
   { value: 4, label: "4b" },
   { value: 8, label: "8b" },
   { value: 16, label: "16b" },
@@ -123,6 +123,8 @@ export function defaultTransitionConfig(
         preset,
         anchor: "pre_drop",
         duration_bars: 16,
+        offset_bars: 0,
+        bass_swap_bar: null,
         curve: "equal_power",
         filter_sweep: 0.35,
         filter_resonance: 0.15,
@@ -138,6 +140,8 @@ export function defaultTransitionConfig(
         preset,
         anchor: "pre_drop",
         duration_bars: 4,
+        offset_bars: 0,
+        bass_swap_bar: null,
         curve: "step_cut",
         filter_sweep: 0.25,
         filter_resonance: 0.25,
@@ -153,6 +157,8 @@ export function defaultTransitionConfig(
         preset,
         anchor: "pre_drop",
         duration_bars: 8,
+        offset_bars: 0,
+        bass_swap_bar: null,
         curve: "linear",
         filter_sweep: 0,
         filter_resonance: 0,
@@ -168,6 +174,8 @@ export function defaultTransitionConfig(
         preset,
         anchor: "straddle_drop",
         duration_bars: 16,
+        offset_bars: 0,
+        bass_swap_bar: null,
         curve: "s_curve",
         filter_sweep: 0.45,
         filter_resonance: 0.2,
@@ -183,6 +191,8 @@ export function defaultTransitionConfig(
         preset,
         anchor: "pre_drop",
         duration_bars: 8,
+        offset_bars: 0,
+        bass_swap_bar: null,
         curve: "exponential",
         filter_sweep: 0.78,
         filter_resonance: 0.42,
@@ -198,6 +208,8 @@ export function defaultTransitionConfig(
         preset,
         anchor: "pre_drop",
         duration_bars: 4,
+        offset_bars: 0,
+        bass_swap_bar: null,
         curve: "exponential",
         filter_sweep: 0.3,
         filter_resonance: 0.2,
@@ -222,6 +234,8 @@ export function isTransitionCustomized(
     config.curve !== def.curve ||
     config.echo_division !== def.echo_division ||
     diff(config.duration_bars, def.duration_bars) ||
+    diff(config.offset_bars, def.offset_bars) ||
+    config.bass_swap_bar !== def.bass_swap_bar ||
     diff(config.filter_sweep, def.filter_sweep) ||
     diff(config.filter_resonance, def.filter_resonance) ||
     diff(config.echo_wet, def.echo_wet) ||
@@ -231,26 +245,50 @@ export function isTransitionCustomized(
   );
 }
 
-/** Compact duration label for waveform pills, e.g. `"8b"`, `"1b"`, or `"Cut"`. */
+/** The longest transition, and how far a window can reach from the point. */
+export const MAX_TRANSITION_BARS = 64;
+
+/** Compact length label, e.g. `"8 bars"`, `"1 beat"`, or `"Cut"`. */
 export function formatTransitionDuration(durationBars: number): string {
   if (durationBars <= 0.001) return "Cut";
-  if (Math.abs(durationBars - 0.25) < 0.01) return "1b";
-  return `${Math.round(durationBars)}b`;
+  if (durationBars < 1) {
+    const beats = Math.round(durationBars * 4);
+    return beats === 1 ? "1 beat" : `${beats} beats`;
+  }
+  const bars = Math.round(durationBars * 100) / 100;
+  return bars === 1 ? "1 bar" : `${bars} bars`;
 }
 
-/** Returns `[startBar, endBar]` of the transition window relative to Drop 0. */
+/** Where `anchor` starts a window of `duration` bars before any offset. */
+function placedStart(anchor: TransitionAnchor, duration: number): number {
+  switch (anchor) {
+    case "pre_drop":
+      return -duration;
+    case "straddle_drop":
+      return -duration / 2;
+    case "post_drop":
+      return 0;
+  }
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+/**
+ * Returns `[startBar, endBar]` of the transition window relative to the
+ * lined-up point, matching `transition_window_bars` in Rust.
+ */
 export function transitionWindowBars(
   config: DoubleTransitionConfig,
 ): [number, number] {
-  const dur = Math.max(0, config.duration_bars);
-  switch (config.anchor) {
-    case "pre_drop":
-      return [-dur, 0];
-    case "straddle_drop":
-      return [-dur / 2, dur / 2];
-    case "post_drop":
-      return [0, dur];
-  }
+  const duration = clamp(config.duration_bars, 0, MAX_TRANSITION_BARS);
+  const start = clamp(
+    placedStart(config.anchor, duration) + config.offset_bars,
+    -MAX_TRANSITION_BARS,
+    MAX_TRANSITION_BARS - duration,
+  );
+  return [start, start + duration];
 }
 
 export interface DeckTransitionState {
@@ -362,6 +400,23 @@ function crossfadePair(
  * at `barRel` (bars relative to Drop 0), matching `crates/audio/src/double/transition.rs`.
  */
 export function evaluateTransition(
+  config: DoubleTransitionConfig,
+  barRel: number,
+  barSec: number,
+  bassOwner: DeckSide,
+  solo: DeckSide | null,
+): TransitionEvaluation {
+  const result = evaluatePreset(config, barRel, barSec, bassOwner, solo);
+  // A bass swap set by hand replaces the preset's low band on both decks.
+  if (solo === null && config.bass_swap_bar !== null) {
+    const cut = cutRamp(barRel, config.bass_swap_bar, barSec);
+    result.a.low = 1 - cut;
+    result.b.low = cut;
+  }
+  return result;
+}
+
+function evaluatePreset(
   config: DoubleTransitionConfig,
   barRel: number,
   barSec: number,
