@@ -746,3 +746,73 @@
   max-width: min(230px, 100%);
   min-width: 0;
 }
+
+/* The deck view is drawn behind the page, which clears a window for it: the
+   shadow paints the rest of the view in the page's color. */
+.qd-deckview {
+  position: relative;
+  flex: 1 0 280px;
+  margin: 8px 16px;
+  overflow: hidden;
+}
+
+.qd-deckview[hidden] {
+  display: none;
+}
+
+:root.native-deck body {
+  background: transparent;
+}
+
+:root.native-deck .qd-view {
+  isolation: isolate;
+}
+
+:root.native-deck .qd-deckview {
+  overflow: visible;
+}
+
+:root.native-deck .qd-deckview::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  box-shadow: 0 0 0 9999px var(--bg);
+}
+
+/* Labels sit on the drawn hardware, which is dark in every theme. */
+.qd-deck-label {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #b8c2d4;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.qd-deck-label.letter {
+  font-weight: 700;
+}
+
+.qd-deck-label.letter.deck-a {
+  color: #f472b6;
+}
+
+.qd-deck-label.letter.deck-b {
+  color: #38bdf8;
+}
+
+.qd-lower:not([hidden]) {
+  display: contents;
+}
+
+/* With the deck open, a short window scrolls instead of cutting it off. */
+.qd-view:has(.qd-deckview) {
+  overflow-y: auto;
+}

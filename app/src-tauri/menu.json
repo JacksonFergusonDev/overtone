@@ -260,6 +260,7 @@
           { "id": "double.ducking", "title": "Vocal Duck", "check": true, "background": true },
           { "id": "double.masterTempo", "title": "Master Tempo", "check": true, "background": true },
           { "id": "double.tune", "title": "Tune", "check": true },
+          { "id": "double.deck", "title": "Deck View", "check": true },
           { "separator": true },
           { "id": "double.drop", "title": "Go to Drop", "background": true },
           { "id": "double.before8", "title": "Go to 8 Bars Before Drop", "background": true },

@@ -106,6 +106,10 @@ function Shell() {
   useEffect(() => subscribePlayedOnSelection(), []);
   useEffect(() => (isAndroid() ? undefined : preloadHistory()), []);
   useEffect(() => openStageAfterLaunch(), []);
+  // A reloaded page may have left the deck view running behind it.
+  useEffect(() => {
+    void backend.hideDeck().catch(() => undefined);
+  }, []);
   const view = useUi((s) => s.view);
   const phone = useMediaQuery(PHONE_LAYOUT);
   const visited = useUi((s) => s.visited);

@@ -1305,4 +1305,113 @@ mod tests {
             built.len() == VISUALIZERS.len()
         });
     }
+
+    /// The last frame's size and top left pixel.
+    #[derive(Clone, Default)]
+    struct Seen(Arc<Mutex<Option<(u32, u32, [u8; 4])>>>);
+
+    impl Sink for Seen {
+        fn ready(&self) -> bool {
+            true
+        }
+        fn show(&self, pixels: Vec<u8>, width: u32, height: u32) {
+            let corner = [pixels[0], pixels[1], pixels[2], pixels[3]];
+            *self.0.lock().unwrap() = Some((width, height, corner));
+        }
+    }
+
+    /// `cargo test -p overtone-app --lib deck_takes -- --ignored`
+    #[test]
+    #[ignore = "builds every visualizer, which is slow without a real GPU"]
+    fn the_deck_takes_the_stage_and_gives_it_back() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let seen = Seen::default();
+        let Ok(stage) =
+            pollster::block_on(Stage::open_offscreen(&instance, Box::new(seen.clone())))
+        else {
+            eprintln!("skipped: no GPU");
+            return;
+        };
+        stage.warm();
+        let (messages, inbox) = mpsc::channel();
+        let thread = Thread {
+            inbox,
+            messages: messages.clone(),
+            look_up: Box::new(|| {}),
+            player: Arc::new(PlaybackEngine::new()),
+            conductor: Conductor::default(),
+            size: (320, 200),
+            tenant: Tenant::Nobody,
+            wanted: None,
+            display: None,
+            hdr: false,
+            headroom: Headroom::default(),
+            hue: None,
+            building: HashSet::new(),
+            prepare: VecDeque::new(),
+            shelf: Shelf::default(),
+            on: false,
+            shuffled: false,
+            reduced_motion: false,
+            wait: None,
+            waiting: Vec::new(),
+        };
+        std::thread::spawn(move || thread.run(&instance, Some(stage)));
+        // A pure green, which reads the same in RGBA and BGRA and which no
+        // visualizer clears to.
+        let colors = DeckColors {
+            background: [0, 255, 0],
+            ..DeckColors::default()
+        };
+        let deck = |size: (u32, u32)| {
+            messages.send(Message::Resize(size.0, size.1)).unwrap();
+            let (shown, answer) = mpsc::channel();
+            messages
+                .send(Message::ShowDeck {
+                    colors,
+                    reduced_motion: false,
+                    shown,
+                })
+                .unwrap();
+            assert_eq!(answer.recv_timeout(PATIENCE), Ok(Ok(())));
+        };
+        let wait_for_frame = |what: &str, done: &dyn Fn((u32, u32, [u8; 4])) -> bool| {
+            let until = Instant::now() + PATIENCE;
+            loop {
+                let last = *seen.0.lock().unwrap();
+                if last.is_some_and(done) {
+                    return;
+                }
+                assert!(Instant::now() < until, "{what}: {last:?}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let green =
+            |(w, h, corner): (u32, u32, [u8; 4])| (w, h, corner) == (640, 280, [0, 255, 0, 255]);
+
+        show(&messages, "fractal");
+        deck((640, 280));
+        wait_for_frame("the deck", &green);
+        // The visualizers hold no pictures under it, and a late hide of
+        // theirs leaves it alone.
+        assert_eq!(drawn(&built(&messages)), [""; 0]);
+        messages.send(Message::Hide(Owner::Visualizer)).unwrap();
+        deck((600, 260));
+        wait_for_frame("the deck at a new size", &|(w, h, _)| (w, h) == (600, 260));
+
+        messages.send(Message::Resize(320, 200)).unwrap();
+        show(&messages, "fractal");
+        wait_for_frame("the visualizer", &|(w, h, corner)| {
+            (w, h) == (320, 200) && corner != [0, 255, 0, 255]
+        });
+        messages.send(Message::Hide(Owner::Deck)).unwrap();
+        wait_for(&messages, "the visualizer stays", |built| {
+            drawn(built) == ["fractal"]
+        });
+
+        deck((640, 280));
+        wait_for_frame("the deck again", &green);
+        messages.send(Message::Hide(Owner::Deck)).unwrap();
+        show(&messages, "fractal");
+    }
 }

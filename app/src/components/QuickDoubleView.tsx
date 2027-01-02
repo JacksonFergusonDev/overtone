@@ -31,6 +31,7 @@ import {
   setTransitionPreset,
   shiftDeckBBars,
   swapDoubleDecks,
+  toggleDeck,
   toggleDoublePlay,
   toggleTune,
   toggleVocalDucking,
@@ -42,6 +43,7 @@ import { QuickDoubleIcon } from "./icons";
 import { CandidateList } from "./quickDouble/CandidateList";
 import { DeckAPicker } from "./quickDouble/DeckAPicker";
 import { DeckCard } from "./quickDouble/DeckCard";
+import { DeckView } from "./quickDouble/DeckView";
 import { TransitionFineTune } from "./quickDouble/TransitionFineTune";
 import { useQuickDoubleHotkeys } from "./quickDouble/useQuickDoubleHotkeys";
 import { SaveDoubleButtons } from "./quickDouble/SaveDoubleButtons";
@@ -103,6 +105,13 @@ export function QuickDoubleView() {
   const phone = useMediaQuery(PHONE_LAYOUT);
 
   const tuneOpen = useQuickDouble((s) => s.tuneOpen);
+  const deckOpen = useQuickDouble((s) => s.deckOpen);
+  const deckFailure = useQuickDouble((s) => s.deckFailure);
+  const modal = useUi((s) => s.modal);
+  // Not offered on a phone, where it has no room.
+  const deckOffered = !phone && !isAndroid();
+  const deckShown = deckOffered && deckOpen && plan !== null;
+
   const customized = useMemo(
     () => isTransitionCustomized(transition),
     [transition],
@@ -331,6 +340,17 @@ export function QuickDoubleView() {
               />
             )}
           </button>
+          {deckOffered && (
+            <button
+              type="button"
+              className="chip"
+              aria-pressed={deckOpen}
+              title="Show the decks and mixer as the transition moves them (V)"
+              onClick={toggleDeck}
+            >
+              Deck
+            </button>
+          )}
         </div>
 
         <div className="qd-transport-group">
@@ -482,21 +502,26 @@ export function QuickDoubleView() {
 
       {plan && !phone && controls}
 
+      {deckShown && <DeckView active={active && modal === null} />}
+
+      {/* Hidden, not removed, so its scroll and J and K keys carry on. */}
       {trackA && (
-        <CandidateList
-          trackA={trackA}
-          trackAId={trackAId}
-          trackBId={trackBId}
-          tracks={tracks}
-          order={order}
-          music={music}
-          vibes={vibes}
-          filters={filters}
-          resolvedBpmA={resolvedBpmA}
-          loading={loading}
-          candidateLimit={candidateLimit}
-          onShowMore={() => setCandidateLimit((n) => n + 150)}
-        />
+        <div className="qd-lower" hidden={deckShown && deckFailure === null}>
+          <CandidateList
+            trackA={trackA}
+            trackAId={trackAId}
+            trackBId={trackBId}
+            tracks={tracks}
+            order={order}
+            music={music}
+            vibes={vibes}
+            filters={filters}
+            resolvedBpmA={resolvedBpmA}
+            loading={loading}
+            candidateLimit={candidateLimit}
+            onShowMore={() => setCandidateLimit((n) => n + 150)}
+          />
+        </div>
       )}
 
       {plan && phone && (

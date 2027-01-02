@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { AppleFeatures } from "../bindings/AppleFeatures";
 import type { BeatStructure } from "../bindings/BeatStructure";
+import type { DeckLayout } from "../bindings/DeckLayout";
+import type { DeckStageColors } from "../bindings/DeckStageColors";
 import type { MusicPassProgress } from "../bindings/MusicPassProgress";
 import type { MusicPassReport } from "../bindings/MusicPassReport";
 import type { StageArea } from "../bindings/StageArea";
@@ -9,6 +11,18 @@ import type { TrackMapProgress } from "../bindings/TrackMapProgress";
 import type { TrackMusicMap } from "../bindings/TrackMusicMap";
 import type { TrackMusicSummary } from "../bindings/TrackMusicSummary";
 import { channel } from "./invoke";
+
+let lastClaim = 0;
+
+/**
+ * A number that only grows, across page reloads too. The visualizers and the
+ * deck view share one native stage, and the backend runs their requests on
+ * separate threads: an older one must not undo a newer one.
+ */
+function claim(): number {
+  lastClaim = Math.max(lastClaim + 1, Date.now());
+  return lastClaim;
+}
 
 export const visualizerCommands = {
   /** The visualizers Rust draws behind the page on this system. */
@@ -25,13 +39,32 @@ export const visualizerCommands = {
       area,
       shuffled,
       reducedMotion,
+      claim: claim(),
     }),
   /** Builds a native visualizer ahead of time, so showing it is instant. */
   prepareNativeVisualizer: (visualizer: string) =>
     invoke<void>("prepare_native_visualizer", { visualizer }),
   moveNativeVisualizer: (area: StageArea) =>
     invoke<void>("move_native_visualizer", { area }),
-  hideNativeVisualizer: () => invoke<void>("hide_native_visualizer"),
+  hideNativeVisualizer: () =>
+    invoke<void>("hide_native_visualizer", { claim: claim() }),
+  /** Where the deck view's controls go in a picture of this size. */
+  deckLayout: (width: number, height: number) =>
+    invoke<DeckLayout>("deck_layout", { width, height }),
+  /** Shows the deck view behind the page, resolving once it is up. */
+  showDeck: (
+    area: StageArea,
+    colors: DeckStageColors,
+    reducedMotion: boolean,
+  ) =>
+    invoke<void>("show_deck", {
+      area,
+      colors,
+      reducedMotion,
+      claim: claim(),
+    }),
+  moveDeck: (area: StageArea) => invoke<void>("move_deck", { area }),
+  hideDeck: () => invoke<void>("hide_deck", { claim: claim() }),
   /** Morphs the native visualizer to its next look. */
   nextNativeLook: () => invoke<void>("next_native_look"),
   /** Lets the brightest light in native visualizers go past white. */
