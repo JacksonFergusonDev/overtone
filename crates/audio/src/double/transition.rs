@@ -219,6 +219,37 @@ pub fn duck_vocals(
     }
 }
 
+/// Where Deck A's platter or loop has it reading `bar_rel` bars from Drop 0.
+///
+/// [`evaluate_moves`] reports the same; the mixer asks here because placing samples needs
+/// the bar position in `f64`.
+pub fn deck_a_source(
+    config: DoubleTransitionConfig,
+    bar_rel: f64,
+    bar_sec: f32,
+    solo: Option<DeckSide>,
+) -> DeckSource {
+    let cfg = config.sanitized();
+    let (start_bar, end_bar) = transition_window_bars(cfg);
+    let (start, end) = (f64::from(start_bar), f64::from(end_bar));
+    let span = end - start;
+    let released = bar_rel >= end + f64::from(SOURCE_RELEASE_SEC / bar_sec.max(0.1));
+    if solo.is_some() || span <= 1e-4 || bar_rel <= start || released {
+        return DeckSource::NORMAL;
+    }
+    match cfg.preset {
+        DoubleTransitionPreset::Backspin => platter::backspin(bar_rel - start, span),
+        DoubleTransitionPreset::Brake => platter::brake(bar_rel - start, span),
+        DoubleTransitionPreset::LoopRoll => {
+            // The roll engages on a beat, a quarter of a bar. Halves round up, as in the
+            // TypeScript twin.
+            let engaged = (start * 4.0 + 0.5).floor() / 4.0;
+            platter::loop_roll(bar_rel - engaged, span, f64::from(bar_sec))
+        }
+        _ => DeckSource::NORMAL,
+    }
+}
+
 /// [`evaluate_transition`] without vocal ducking: every move the preset makes.
 pub fn evaluate_moves(
     config: DoubleTransitionConfig,
@@ -837,25 +868,13 @@ fn eval_effect_out(
         low: cut,
         ..DeckAutomation::full(res)
     };
-    let release = SOURCE_RELEASE_SEC / bar_sec.max(0.1);
+    a.source = deck_a_source(cfg, f64::from(bar_rel), bar_sec, None);
     let moving = span > 1e-4 && bar_rel > start_bar;
     if moving {
         let elapsed = bar_rel - start_bar;
         let u = (elapsed / span).clamp(0.0, 1.0);
-        let released = bar_rel >= end_bar + release;
         let sending = bar_rel < end_bar;
         match cfg.preset {
-            DoubleTransitionPreset::Backspin if !released => {
-                a.source = platter::backspin(elapsed, span);
-            }
-            DoubleTransitionPreset::Brake if !released => {
-                a.source = platter::brake(elapsed, span);
-            }
-            DoubleTransitionPreset::LoopRoll if !released => {
-                // The roll engages on a beat, a quarter of a bar.
-                let engaged = (start_bar * 4.0).round() / 4.0;
-                a.source = platter::loop_roll(bar_rel - engaged, span, bar_sec);
-            }
             DoubleTransitionPreset::EchoOut if sending => {
                 a.echo_send = cfg.echo_wet * (u * FRAC_PI_2).sin();
             }

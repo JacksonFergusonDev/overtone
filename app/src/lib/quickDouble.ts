@@ -1079,7 +1079,8 @@ export function evaluateTransition(
         } else if (config.preset === "brake" && !released) {
           Object.assign(a, brakeSource(elapsed, span));
         } else if (config.preset === "loop_roll" && !released) {
-          const engaged = Math.round(startBar * 4) / 4;
+          // Halves round up, as in the Rust engine.
+          const engaged = Math.floor(startBar * 4 + 0.5) / 4;
           Object.assign(a, loopRollSource(barRel - engaged, span));
         } else if (config.preset === "echo_out" && sending) {
           a.echoSend = config.echo_wet * Math.sin(u * Math.PI * 0.5);

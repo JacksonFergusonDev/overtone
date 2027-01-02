@@ -5860,6 +5860,108 @@
         "source_offset_bars": null,
         "platter_speed": null
       }
+    },
+    {
+      "preset": "loop_roll",
+      "progress": 0.25,
+      "bar_rel": -0.0625,
+      "bar_sec": 2,
+      "bass_owner": "a",
+      "solo": null,
+      "anchor": "straddle_drop",
+      "duration_bars": 0.25,
+      "a": {
+        "fader": 1,
+        "low": 1,
+        "mid": 1,
+        "high": 1,
+        "filter": 0,
+        "echo_send": 0,
+        "reverb_send": 0,
+        "source_offset_bars": 0,
+        "platter_speed": 1,
+        "loop_bars": 0.25
+      },
+      "b": {
+        "fader": 0,
+        "low": 0,
+        "mid": 1,
+        "high": 1,
+        "filter": 0,
+        "echo_send": 0,
+        "reverb_send": 0,
+        "source_offset_bars": 0,
+        "platter_speed": 1,
+        "loop_bars": 0
+      }
+    },
+    {
+      "preset": "loop_roll",
+      "progress": 0.625,
+      "bar_rel": 0.03125,
+      "bar_sec": 2,
+      "bass_owner": "a",
+      "solo": null,
+      "anchor": "straddle_drop",
+      "duration_bars": 0.25,
+      "a": {
+        "fader": 1,
+        "low": 1,
+        "mid": 1,
+        "high": 1,
+        "filter": 0,
+        "echo_send": 0,
+        "reverb_send": 0,
+        "source_offset_bars": 0,
+        "platter_speed": 1,
+        "loop_bars": 0.25
+      },
+      "b": {
+        "fader": 0,
+        "low": 0,
+        "mid": 1,
+        "high": 1,
+        "filter": 0,
+        "echo_send": 0,
+        "reverb_send": 0,
+        "source_offset_bars": 0,
+        "platter_speed": 1,
+        "loop_bars": 0
+      }
+    },
+    {
+      "preset": "loop_roll",
+      "progress": 0.875,
+      "bar_rel": 0.09375,
+      "bar_sec": 2,
+      "bass_owner": "a",
+      "solo": null,
+      "anchor": "straddle_drop",
+      "duration_bars": 0.25,
+      "a": {
+        "fader": 1,
+        "low": 1,
+        "mid": 1,
+        "high": 1,
+        "filter": 0,
+        "echo_send": 0,
+        "reverb_send": 0,
+        "source_offset_bars": 0,
+        "platter_speed": 1,
+        "loop_bars": 0.25
+      },
+      "b": {
+        "fader": 0,
+        "low": 0,
+        "mid": 1,
+        "high": 1,
+        "filter": 0,
+        "echo_send": 0,
+        "reverb_send": 0,
+        "source_offset_bars": 0,
+        "platter_speed": 1,
+        "loop_bars": 0
+      }
     }
   ],
   "camelot": [

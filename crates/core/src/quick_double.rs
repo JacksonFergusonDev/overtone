@@ -418,8 +418,8 @@ pub fn detect_vocal_clashes(
         }
         // Deck A's platter or loop may have it reading somewhere else.
         #[allow(clippy::cast_possible_truncation)]
-        let moved_a = (f64::from(target.deck_a.source.offset_bars) * bar_frames.max(1) as f64)
-            .round() as isize;
+        let moved_a =
+            (target.deck_a.source.offset_bars * bar_frames.max(1) as f64).round() as isize;
         let idx_a = isize::try_from(anchor_a_frame)
             .unwrap_or(0)
             .saturating_add(rel)
@@ -1380,8 +1380,10 @@ mod tests {
                 [("a", actual.deck_a, &vec.a), ("b", actual.deck_b, &vec.b)]
             {
                 let source = actual.source;
+                #[allow(clippy::cast_possible_truncation)]
+                let offset_bars = source.offset_bars as f32;
                 assert_close(
-                    source.offset_bars,
+                    offset_bars,
                     expected.source_offset_bars.unwrap_or(0.0),
                     &format!("{tag}.{side}.source_offset_bars"),
                 );

@@ -4,29 +4,29 @@
 //! deck give the same result as playing into the same spot.
 
 /// Fastest reverse speed a backspin reaches, as a multiple of normal speed.
-pub const BACKSPIN_PEAK_SPEED: f32 = 4.0;
+pub const BACKSPIN_PEAK_SPEED: f64 = 4.0;
 /// Fraction of a backspin window spent throwing the platter; friction slows it after that.
-const BACKSPIN_THROW: f32 = 0.15;
+const BACKSPIN_THROW: f64 = 0.15;
 /// Loop lengths of a loop roll in bars: 1 beat, 1/2, 1/4 and 1/8 of a beat.
-const ROLL_LOOP_BARS: [f32; 4] = [0.25, 0.125, 0.0625, 0.031_25];
+const ROLL_LOOP_BARS: [f64; 4] = [0.25, 0.125, 0.0625, 0.031_25];
 /// Fraction of a loop roll window at which each of [`ROLL_LOOP_BARS`] takes over.
-const ROLL_LOOP_STARTS: [f32; 4] = [0.0, 0.5, 0.75, 0.875];
+const ROLL_LOOP_STARTS: [f64; 4] = [0.0, 0.5, 0.75, 0.875];
 /// Crossfade over each jump back to the start of a loop.
-const SPLICE_SEC: f32 = 0.005;
+const SPLICE_SEC: f64 = 0.005;
 
 /// What a deck plays at one instant: its platter and loop, apart from its mixer channel.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DeckSource {
     /// Bars between where the deck reads and where it would read playing normally
     /// (negative is earlier in the track).
-    pub offset_bars: f32,
+    pub offset_bars: f64,
     /// Platter speed: `1.0` normal, `0.0` stopped, negative in reverse. A loop roll leaves it
     /// at `1.0`: it jumps back, the platter keeps turning.
     pub speed: f32,
     /// Length of the loop the deck is repeating, in bars; `0.0` when it isn't looping.
     pub loop_bars: f32,
     /// Offset of the audio that was playing before the latest loop jump.
-    pub splice_offset_bars: f32,
+    pub splice_offset_bars: f64,
     /// Weight of the [`Self::splice_offset_bars`] read while a jump crossfades.
     pub splice_gain: f32,
 }
@@ -45,7 +45,7 @@ impl DeckSource {
 ///
 /// The speed runs from `1` to [`BACKSPIN_PEAK_SPEED`] in reverse over the throw, then
 /// constant friction brings it to a stop at the end of the move.
-pub fn backspin(elapsed: f32, span: f32) -> DeckSource {
+pub fn backspin(elapsed: f64, span: f64) -> DeckSource {
     let u = (elapsed / span).clamp(0.0, 1.0);
     let (peak, throw) = (BACKSPIN_PEAK_SPEED, BACKSPIN_THROW);
     // `travel` is the integral of `speed` over `u`, in spans.
@@ -65,22 +65,24 @@ pub fn backspin(elapsed: f32, span: f32) -> DeckSource {
 }
 
 /// A platter braked to a stop with constant deceleration, `elapsed` bars into a `span`-bar move.
-pub fn brake(elapsed: f32, span: f32) -> DeckSource {
+pub fn brake(elapsed: f64, span: f64) -> DeckSource {
     let u = (elapsed / span).clamp(0.0, 1.0);
     platter(1.0 - u, span * (u - 0.5 * u * u) - elapsed)
 }
 
-fn platter(speed: f32, offset_bars: f32) -> DeckSource {
+#[allow(clippy::cast_possible_truncation)]
+fn platter(speed: f64, offset_bars: f64) -> DeckSource {
     DeckSource {
         offset_bars,
-        speed,
+        speed: speed as f32,
         ..DeckSource::NORMAL
     }
 }
 
 /// A loop roll `elapsed` bars after it engaged on a beat: the deck repeats the beat that
 /// starts there, halving the loop as the `span`-bar move goes on.
-pub fn loop_roll(elapsed: f32, span: f32, bar_sec: f32) -> DeckSource {
+#[allow(clippy::cast_possible_truncation)]
+pub fn loop_roll(elapsed: f64, span: f64, bar_sec: f64) -> DeckSource {
     let elapsed = elapsed.max(0.0);
     let stage = ROLL_LOOP_STARTS
         .iter()
@@ -107,9 +109,9 @@ pub fn loop_roll(elapsed: f32, span: f32, bar_sec: f32) -> DeckSource {
     DeckSource {
         offset_bars: -pass_start,
         speed: 1.0,
-        loop_bars: length,
+        loop_bars: length as f32,
         splice_offset_bars,
-        splice_gain,
+        splice_gain: splice_gain as f32,
     }
 }
 
@@ -118,12 +120,12 @@ mod tests {
     use super::*;
 
     /// The offset must be the integral of the speed, or the audio would skip.
-    fn assert_offset_follows_speed(source: impl Fn(f32) -> DeckSource, span: f32) {
+    fn assert_offset_follows_speed(source: impl Fn(f64) -> DeckSource, span: f64) {
         let step = span / 2_000.0;
-        let mut position = 0.0_f32;
+        let mut position = 0.0_f64;
         for i in 0..2_000 {
-            let t = i as f32 * step;
-            position += source(t + 0.5 * step).speed * step;
+            let t = f64::from(i) * step;
+            position += f64::from(source(t + 0.5 * step).speed) * step;
             let end = t + step;
             let expected = position - end;
             let actual = source(end).offset_bars;
@@ -151,7 +153,10 @@ mod tests {
         let span = 0.5;
         assert_eq!(backspin(0.0, span).speed, 1.0);
         let peak = backspin(BACKSPIN_THROW * span, span).speed;
-        assert!((peak + BACKSPIN_PEAK_SPEED).abs() < 1e-5, "{peak}");
+        assert!(
+            (f64::from(peak) + BACKSPIN_PEAK_SPEED).abs() < 1e-5,
+            "{peak}"
+        );
         let later = backspin(0.6 * span, span).speed;
         assert!(later < 0.0 && later > peak);
         assert!(backspin(span, span).speed.abs() < 1e-6);
