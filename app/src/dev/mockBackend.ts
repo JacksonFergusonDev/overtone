@@ -1967,8 +1967,24 @@ export function createMockBackend(): Backend {
       const stretchPct = (bpmA / foldedB - 1) * 100;
       const barA = (4 * 60) / bpmA;
       const barB = (4 * 60) / foldedB;
-      const preBars = req.pre_roll_bars || 16;
-      const postBars = req.post_drop_bars || 32;
+      // As the app does, decode far enough to hold a long window.
+      const transition = req.transition;
+      const preBars = Math.max(
+        req.pre_roll_bars || 16,
+        transition &&
+          transition.duration_bars - transition.offset_bars >
+            (req.pre_roll_bars || 16)
+          ? 68
+          : 0,
+      );
+      const postBars = Math.max(
+        req.post_drop_bars || 32,
+        req.transition &&
+          req.transition.duration_bars + req.transition.offset_bars >
+            (req.post_drop_bars || 32)
+          ? 72
+          : 0,
+      );
       const dropTimelineSec = preBars * barA;
       const timelineDurationSec = (preBars + postBars) * barA;
       const anchorsA = [
