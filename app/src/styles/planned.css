@@ -1,0 +1,241 @@
+/* Planned sets on a phone: a summary to read, with nothing to edit */
+.sets-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 12px;
+  border-radius: var(--radius);
+  background: var(--raised);
+}
+
+.sets-tabs button {
+  flex: 1;
+  min-height: 40px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+}
+
+.sets-tabs button[aria-pressed="true"] {
+  background: var(--selected-strong);
+  color: var(--text);
+}
+
+.planned-view .view-header {
+  padding-inline: 0;
+}
+
+.planned-view :is(p, ol, h2) {
+  margin: 0;
+  padding: 0;
+}
+
+.planned-view ol {
+  list-style: none;
+}
+
+.planned-view .energy-slices {
+  height: 100%;
+}
+
+.sheet-card {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  margin-top: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+
+.sheet-card .energy-slices {
+  height: 48px;
+  margin-top: 6px;
+}
+
+.sheet-empty {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+
+.sheet-back {
+  margin-block: 12px;
+}
+
+.sheet,
+.sheet > header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.sheet {
+  gap: 14px;
+}
+
+.sheet-notes {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+/* The whole column of a block goes to it, with its name underneath. */
+.sheet-overview {
+  position: relative;
+  height: 128px;
+  padding-bottom: 32px;
+}
+
+.sheet-overview button {
+  position: absolute;
+  inset-block: 0;
+  container-type: inline-size;
+  display: flex;
+  align-items: flex-end;
+  padding: 0 4px 7px;
+  border: 0;
+  border-left: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+}
+
+/* Too narrow for more than a letter or two. */
+@container (max-width: 24px) {
+  .sheet-overview button span {
+    display: none;
+  }
+}
+
+.sheet-overview button:active {
+  background: var(--selected);
+}
+
+/* Stays in view, so you know which block you are in. */
+.sheet-block {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line-strong);
+  background: var(--bg);
+}
+
+.sheet-block h2 {
+  font-size: 16px;
+}
+
+.sheet-block span {
+  flex: none;
+}
+
+.sheet section > .sheet-notes {
+  padding-top: 8px;
+}
+
+.sheet li {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr);
+  padding: 10px 0;
+}
+
+.sheet .energy-legend {
+  min-height: 0;
+  gap: 2px 12px;
+}
+
+.sheet li + li {
+  border-top: 1px solid var(--line);
+}
+
+.sheet-time {
+  padding-top: 2px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.sheet-track {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+}
+
+.sheet-name,
+.sheet-facts {
+  display: grid;
+  align-content: start;
+}
+
+.sheet-name {
+  overflow-wrap: anywhere;
+}
+
+.sheet-facts {
+  text-align: right;
+}
+
+.sheet-shape,
+.sheet-mix {
+  grid-column: 1 / -1;
+}
+
+.sheet-shape {
+  position: relative;
+  height: 26px;
+}
+
+.sheet-shape .energy-slices {
+  background: none;
+}
+
+/* Covers the parts of the track that the set leaves out. */
+.sheet-skipped {
+  position: absolute;
+  inset-block: 0;
+  background: var(--bg);
+  opacity: 0.75;
+}
+
+.sheet-mix {
+  display: grid;
+  gap: 5px;
+  padding-left: 10px;
+  border-left: 2px solid var(--line-strong);
+}
+
+.sheet-mix .strong {
+  font-weight: 600;
+}
+
+.sheet-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--muted);
+}
+
+.sheet-tags span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sheet-tags .ok {
+  color: var(--ok);
+}
+
+.sheet-tags .warn {
+  color: var(--warn);
+}

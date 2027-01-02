@@ -5,11 +5,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use overtone_library::CompanionAudioQuality;
-use overtone_model::{HostId, RemoteTrackId, Secret, now_millis};
+use overtone_model::{HostId, RemoteTrackId, Secret, SetSheet, now_millis};
 
 use crate::protocol::{
     CATALOG_FORMATS, CatalogResponse, CompanionOpEnvelope, HealthResponse, IdentityResponse,
     MusicMapResponse, OpsBatchRequest, OpsBatchResponse, PairRequest, PairResponse,
+    SetSheetsResponse,
 };
 use crate::{CompanionError, is_plain_host_id};
 
@@ -213,6 +214,22 @@ impl CompanionClient {
             return Ok(None);
         }
         parse_json_response(&mut resp).map(Some)
+    }
+
+    /// The desktop's planned sets, or `None` from one that predates them.
+    pub fn fetch_set_sheets(&self) -> Result<Option<Vec<SetSheet>>, CompanionError> {
+        let url = format!("{}/v1/set-sheets", self.base_url);
+        let mut resp = self
+            .agent
+            .get(&url)
+            .header("Authorization", &self.auth_header())
+            .call()
+            .map_err(|e| CompanionError::Http(e.to_string()))?;
+        if resp.status().as_u16() == 404 {
+            return Ok(None);
+        }
+        let response: SetSheetsResponse = parse_json_response(&mut resp)?;
+        Ok(Some(response.sheets))
     }
 
     pub fn fetch_waveform(

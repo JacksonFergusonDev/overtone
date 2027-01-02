@@ -2,7 +2,7 @@
 
 A block is a short run of tracks, often two to six, that you know mix well in that order. Use blocks as building blocks for a set: play one whole, or start it when the moment fits and freestyle around it. A block can be a run of double drops, a breakdown that rebuilds, or two tracks you always play together.
 
-Blocks are in the desktop app and the CLI. The Android app doesn't show them.
+You plan with blocks in the desktop app and the CLI. The Android app shows your [planned sets](#look-through-a-set-on-your-phone), but can't change them.
 
 ## Make a block
 
@@ -48,6 +48,16 @@ You decide how high a track reaches. Its [track map](desktop-app.md) only shapes
 A [saved transition](#work-out-a-transition) sets where the chart leaves one track and enters the next: at the two drops or cues you lined up. That shows runs of drop into drop the way you play them. Where you have no saved transition, the track counts in full, so the real set is likely shorter than the chart.
 
 Above the chart you see how long the block or set is, and the longest stretch without a breather: an intro, a breakdown, or an outro. That number needs a track map for every track. Tracks with no level are drawn faded at 3, and tracks with no map are drawn as a flat dashed box. Play a track to map it, or choose **Settings > Track maps > Map new tracks**.
+
+## Look through a set on your phone
+
+1. [Pair your phone](android.md#pair-with-your-computer) with the computer you plan on. If you pair with a home server instead, the phone shows the sets in the server's library, not your computer's.
+2. On the phone, open **Sets > Planned** and tap **Sync**. Every planned set is copied, so you can open them later without a connection. Sync again after you change a set.
+3. Tap a set.
+
+The chart at the top is the same one as on your computer. Tap a block in it to go there. Below it, each track has its start time in the set, its tempo and key, and its own shape, with the parts you skip faded. Between two tracks you see what you saved about the mix: the two places you line up, the transition, whether you marked it **Practiced**, and your notes. Two tracks that are far apart in tempo or clash in key are marked, and nothing is shown when there is nothing to watch for.
+
+Times come from your saved transitions, as in [the chart](#plan-the-energy). They assume every track plays at its own tempo.
 
 ## Take blocks to your DJ software
 

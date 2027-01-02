@@ -5,4 +5,9 @@ import type { SyncImportStats } from "./SyncImportStats";
 /**
  * Result of a full two-way companion sync cycle (push outbox + pull catalog).
  */
-export type SyncSummary = { host_id: HostId, ops_pushed: number, ops_skipped: number, import: SyncImportStats, };
+export type SyncSummary = { host_id: HostId, ops_pushed: number, ops_skipped: number, import: SyncImportStats, 
+/**
+ * Why the planned sets could not be fetched, if they couldn't. The phone
+ * keeps the ones it has, and the rest of the sync stands.
+ */
+set_sheets_error: string | null, };

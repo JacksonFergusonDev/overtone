@@ -169,6 +169,7 @@ const COMMANDS: &[&str] = &[
     "companion_stop_server",
     "companion_create_pairing",
     "companion_dismiss_rejected_op",
+    "companion_set_sheets",
     "mirror_status",
     "mirror_pair",
     "mirror_set_scope",

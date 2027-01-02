@@ -4,7 +4,7 @@ use overtone_library::CompanionAudioQuality;
 use overtone_model::{
     AudioProperties, CompanionOpKind, DeviceId, GridReview, HostId, KeyBpmReading, LoudnessReport,
     MetadataField, MusicSummary, OpId, QualityReport, RemoteTrackId, RemoteVibeId, ReviewStatus,
-    Secret, TrackTags, UnixMillis,
+    Secret, SetSheet, TrackTags, UnixMillis,
 };
 use serde::{Deserialize, Serialize, Serializer};
 use ts_rs::TS;
@@ -190,6 +190,13 @@ pub struct MusicMapResponse {
     pub summary: Option<MusicSummary>,
     /// The map in the desktop's stored form.
     pub map: serde_json::Value,
+}
+
+/// Response body from `GET /v1/set-sheets`: every planned set, for the phone to
+/// show. Hosts that predate it answer 404.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetSheetsResponse {
+    pub sheets: Vec<SetSheet>,
 }
 
 /// Audio formats added to the catalog since its first version, comma-separated,

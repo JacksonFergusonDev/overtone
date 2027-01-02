@@ -23,7 +23,9 @@ use crate::catalog::{apply_ops, export_catalog, own_track_id};
 use crate::protocol::{
     AudioQuery, CATALOG_FORMATS, HealthResponse, IdentityResponse, MusicMapResponse,
     OpsBatchRequest, OpsBatchResponse, PROTOCOL_VERSION, PairRequest, PairResponse,
+    SetSheetsResponse,
 };
+use crate::set_sheets::export_set_sheets;
 use crate::token::{MAX_PAIRING_ATTEMPTS, generate_token, hash_token};
 use crate::transcode::{AudioSource, TranscodeCache, needs_transcode, resolve_audio_file};
 
@@ -611,6 +613,27 @@ fn parse_byte_range(raw: &str, total_len: u64) -> Option<(u64, u64)> {
         return None;
     }
     Some((start, end))
+}
+
+/// Every planned set, gzipped when the phone accepts it.
+pub(super) async fn handle_set_sheets(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let lib_path = state.config.library_path.clone();
+    let wants_gzip = accepts_gzip(&headers);
+    let json = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, ApiError> {
+        let lib = Library::open(&lib_path)?;
+        let _device_id = authenticate_request(&lib, &headers)?;
+        let sheets = export_set_sheets(&lib)?;
+        Ok(serde_json::to_vec(&SetSheetsResponse { sheets })?)
+    })
+    .await??;
+    Ok(if wants_gzip {
+        json_response(gzip(&json), true)
+    } else {
+        json_response(json.into(), false)
+    })
 }
 
 pub(super) async fn handle_ops(

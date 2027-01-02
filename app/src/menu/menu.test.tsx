@@ -15,6 +15,7 @@ import { selectedTrackIds } from "../store/actions";
 import { useApple } from "../store/apple";
 import { EXPORT_FORMATS } from "../store/jobRunners";
 import { useJobs } from "../store/jobs";
+import { useHistory } from "../store/history";
 import { useLibrary } from "../store/library";
 import { usePlayer } from "../store/player";
 import { useQuickDouble } from "../store/quickDouble";
@@ -529,6 +530,8 @@ describe("running items", () => {
 
   it("has no play history to export before there is one", async () => {
     await renderApp();
+    // On a busy machine the background load can be done by now.
+    act(() => useHistory.setState({ report: null }));
     run("file.exportHistoryJson");
     expect(
       await screen.findByText("There's no play history to export yet."),
@@ -703,7 +706,14 @@ describe("the connection to the menu bar", () => {
 
   it("reports once the app is ready, then only what changes", async () => {
     await renderApp();
-    await waitFor(() => expect(reports().length).toBeGreaterThan(0));
+    // The play history loads last, in the background, and turns off its export.
+    await waitFor(
+      () =>
+        expect(reports().at(-1)?.["file.exportHistoryCsv"]).toEqual({
+          enabled: false,
+        }),
+      { timeout: 10_000 },
+    );
     await act(settle);
     expect(reports().at(-1)?.["view.library"]).toEqual({
       enabled: true,

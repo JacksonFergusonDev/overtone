@@ -23,7 +23,7 @@ use crate::token::{generate_pairing_code, pairing_expires_at};
 use catalog_cache::CachedCatalog;
 use handlers::{
     handle_audio, handle_catalog, handle_health, handle_identity, handle_music_map, handle_ops,
-    handle_pair, handle_waveform,
+    handle_pair, handle_set_sheets, handle_waveform,
 };
 pub use net::reachable_urls;
 
@@ -203,6 +203,7 @@ pub async fn start_server(
         .route("/v1/tracks/{id}/waveform", get(handle_waveform))
         .route("/v1/tracks/{id}/music-map", get(handle_music_map))
         .route("/v1/tracks/{id}/audio", get(handle_audio))
+        .route("/v1/set-sheets", get(handle_set_sheets))
         .route("/v1/ops", post(handle_ops))
         .with_state(state);
 

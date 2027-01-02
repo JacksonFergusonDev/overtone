@@ -15,9 +15,10 @@ use overtone_companion::{
 };
 use overtone_library::{CompanionAudioQuality, CompanionHost, Library, ScannedTrack};
 use overtone_model::{
-    AudioFormat, AudioProperties, EmbeddedKeyBpm, HostId, KeyBpmSource, MetadataField, OpId,
-    QualityReport, QualityVerdict, RemoteTrackId, ReviewStatus, Secret, TrackId, TrackTags, Vibe,
-    VibePath, now_millis,
+    AudioFormat, AudioProperties, DeckSide, DoubleStretchMode, DoubleTransitionConfig,
+    EmbeddedKeyBpm, EnergyLevel, HostId, KeyBpmSource, MetadataField, MixPoint, OpId,
+    QualityReport, QualityVerdict, RemoteTrackId, ReviewStatus, Secret, SetSheet, TrackId,
+    TrackTags, TransitionSettings, Vibe, VibePath, now_millis,
 };
 
 static HOST: LazyLock<HostId> = LazyLock::new(|| HostId::new("mac"));
@@ -100,6 +101,17 @@ impl Pair {
 
     fn sync(&mut self) -> SyncSummary {
         self.try_sync().expect("sync")
+    }
+
+    /// The planned sets the phone keeps from the desktop.
+    fn sheets(&self) -> Vec<SetSheet> {
+        let mut hosts = self
+            .phone
+            .companion_client()
+            .companion_set_sheets()
+            .expect("read");
+        assert_eq!(hosts.len(), 1);
+        hosts.remove(0).sheets
     }
 
     fn phone_id(&self, desktop: TrackId) -> TrackId {
@@ -1669,4 +1681,216 @@ fn a_fresh_library_can_import_after_its_host_id_was_provisioned() {
     overtone_companion::ensure_host_id(&target).unwrap();
     target.import_archive(&archive).unwrap();
     assert_eq!(names(&target), ["Warmup"]);
+}
+
+/// Settings that line up `a` seconds in one track with `b` in the next.
+fn lined_up(a: f32, b: f32) -> TransitionSettings {
+    let point = |id: &str, position_sec| MixPoint {
+        anchor_id: id.to_owned(),
+        label: "Drop 1".to_owned(),
+        position_sec,
+    };
+    TransitionSettings {
+        point_a: point("drop-1", a),
+        point_b: point("drop-1", b),
+        transition: DoubleTransitionConfig::default(),
+        bass_owner: DeckSide::A,
+        stretch_mode: DoubleStretchMode::default(),
+        bar_offset_b: 0,
+        nudge_ms: 0.0,
+        post_drop_bars: 32,
+    }
+}
+
+#[test]
+fn planned_sets_reach_the_phone_as_they_are_at_each_sync() {
+    let mut pair = Pair::new();
+    let [a, b, c] = ["a.flac", "b.flac", "c.flac"].map(|name| pair.add_file(name, b"x", None));
+    pair.sync();
+    assert_eq!(pair.sheets(), []);
+
+    let desktop = &pair.desktop;
+    let opening = desktop.create_block("Opening", &[a, b]).expect("block");
+    let peak = desktop.create_block("Peak", &[c]).expect("block");
+    desktop
+        .set_track_energy(&[c], Some(EnergyLevel::try_from(5).expect("level")))
+        .expect("energy");
+    desktop
+        .save_transition(b, c, &lined_up(60.0, 30.0))
+        .expect("transition");
+    desktop
+        .note_transition(a, b, "slowly", true)
+        .expect("notes");
+    let plan = desktop
+        .create_set_plan("Friday", &[opening.id, peak.id])
+        .expect("plan");
+
+    // The catalog has not changed, and the sets arrive anyway.
+    assert!(pair.sync().import.unchanged);
+    let sheets = pair.sheets();
+    let [sheet] = sheets.as_slice() else {
+        panic!("one set: {sheets:?}");
+    };
+    assert_eq!(sheet.name, "Friday");
+    let blocks: Vec<&str> = sheet.blocks.iter().map(|b| b.name.as_str()).collect();
+    assert_eq!(blocks, ["Opening", "Peak"]);
+    let [first, second] = sheet.blocks[0].tracks.as_slice() else {
+        panic!("two tracks");
+    };
+    assert_eq!(first.title, "a.flac");
+    let mix = first.mix.as_ref().expect("notes");
+    assert_eq!((mix.notes.as_str(), mix.practiced), ("slowly", true));
+    assert_eq!(mix.setup, None);
+    // The mix out of a block leads into the next one.
+    let setup = second
+        .mix
+        .as_ref()
+        .and_then(|mix| mix.setup.as_ref())
+        .expect("setup");
+    assert_eq!(setup.preset, "double_drop");
+    assert!((setup.point_b.position_sec - 30.0).abs() < f32::EPSILON);
+    let last = &sheet.blocks[1].tracks[0];
+    assert_eq!(last.energy.map(u8::from), Some(5));
+    assert_eq!(last.mix, None);
+
+    pair.desktop.delete_set_plan(plan.id).expect("delete");
+    pair.sync();
+    assert_eq!(pair.sheets(), []);
+
+    pair.phone
+        .companion_client()
+        .delete_companion_host(&HOST)
+        .expect("unpair");
+    assert!(
+        pair.phone
+            .companion_client()
+            .companion_set_sheets()
+            .expect("read")
+            .is_empty()
+    );
+}
+
+/// A host that answers `catalog`, then `status` and `sheets` for the planned
+/// sets.
+fn host_with_sheets(catalog: Vec<u8>, status: &'static str, sheets: &'static str) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    std::thread::spawn(move || {
+        for (status, body) in [("200 OK", catalog), (status, sheets.into())] {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut request = Vec::new();
+            let mut byte = [0];
+            while !request.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).expect("read");
+                request.push(byte[0]);
+            }
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .expect("head");
+            stream.write_all(&body).expect("body");
+        }
+    });
+    url
+}
+
+#[test]
+fn a_sync_stands_when_the_planned_sets_cannot_be_read() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", None);
+    let block = pair
+        .desktop
+        .create_block("Opening", &[track])
+        .expect("block");
+    pair.desktop
+        .create_set_plan("Friday", &[block.id])
+        .expect("plan");
+    pair.sync();
+    let kept = pair.sheets();
+    assert_eq!(kept.len(), 1);
+
+    for (status, body, failed) in [
+        ("500 Internal Server Error", "", true),
+        ("200 OK", "{\"sheets\":7}", true),
+        // A host from before planned sets were sent.
+        ("404 Not Found", "", false),
+    ] {
+        pair.add_file(&format!("{failed}{}.flac", body.len()), b"b", None);
+        let token = pair.host().token;
+        let (_, catalog) = raw_get(pair.server.port(), "/v1/catalog?since_rev=0", &token, false);
+        let mut host = pair.host();
+        host.base_url = host_with_sheets(catalog, status, body);
+        let summary = sync_with_host(&mut pair.phone, &host).expect("the rest stands");
+        assert!(!summary.import.unchanged);
+        assert_eq!(
+            summary.set_sheets_error.is_some(),
+            failed,
+            "{status} {body}"
+        );
+        assert_eq!(pair.sheets(), kept, "{status} {body}");
+    }
+}
+
+#[test]
+fn a_section_of_an_unknown_kind_is_left_out_of_a_planned_set() {
+    let section = |kind: &str| {
+        serde_json::json!({
+            "kind": kind, "start_sec": 0.0, "end_sec": 8.0, "energy": 0.5, "bars": 4
+        })
+    };
+    let sheet: SetSheet = serde_json::from_value(serde_json::json!({
+        "id": 1, "name": "Friday", "notes": "",
+        "blocks": [{"name": "Opening", "notes": "", "tracks": [{
+            "title": "a", "artist": null, "duration_ms": 8000, "bpm": null, "camelot": null,
+            "energy": null, "sections": [section("drop"), section("bridge")], "mix": null
+        }]}]
+    }))
+    .expect("read");
+    assert_eq!(sheet.blocks[0].tracks[0].sections.len(), 1);
+}
+
+#[test]
+fn planned_sets_need_a_token_and_stay_with_their_own_host() {
+    let mut pair = Pair::new();
+    let track = pair.add_file("a.flac", b"a", None);
+    let block = pair
+        .desktop
+        .create_block("Opening", &[track])
+        .expect("block");
+    pair.desktop
+        .create_set_plan("Friday", &[block.id])
+        .expect("plan");
+    let (headers, _) = raw_get(
+        pair.server.port(),
+        "/v1/set-sheets",
+        &Secret::new("wrong"),
+        false,
+    );
+    assert!(headers.contains("401"), "{headers}");
+
+    let other = HostId::new("studio");
+    let phone = pair.phone.companion_client();
+    phone
+        .upsert_companion_host(&other, "Studio", "http://127.0.0.1:9", &Secret::new("t"))
+        .expect("host");
+    phone
+        .save_companion_set_sheets(&other, &[])
+        .expect("another computer's");
+    pair.sync();
+    let client = pair.phone.companion_client();
+    let sets = |client: &overtone_library::CompanionClientRepo<'_>| {
+        client
+            .companion_set_sheets()
+            .expect("read")
+            .into_iter()
+            .map(|host| (host.host_id, host.sheets.len()))
+            .collect::<Vec<_>>()
+    };
+    let mut found = sets(&client);
+    found.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+    assert_eq!(found, [(HOST.clone(), 1), (other.clone(), 0)]);
+    client.delete_companion_host(&HOST).expect("unpair");
+    assert_eq!(sets(&client), [(other, 0)]);
 }

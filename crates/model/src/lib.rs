@@ -25,6 +25,7 @@ mod music_map;
 mod playback;
 mod quality;
 mod secret;
+mod set_sheet;
 mod structure;
 mod track;
 mod vibe;
@@ -67,6 +68,7 @@ pub use quality::{
     WallShape,
 };
 pub use secret::Secret;
+pub use set_sheet::{SetSheet, SheetBlock, SheetMix, SheetSetup, SheetTrack};
 pub use structure::{BeatStructure, GridReview, SectionKind, TrackSection};
 pub use track::{
     AUDIO_EXTENSIONS, AudioFormat, AudioProperties, Track, TrackId, TrackTags, is_audio_extension,

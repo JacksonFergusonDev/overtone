@@ -6,14 +6,14 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use overtone_model::{
-    CompanionOpKind, HostId, MaybeKnown, OpId, RemoteTrackId, RemoteVibeId, Secret, TrackId,
-    UnixMillis, VibeId,
+    CompanionOpKind, HostId, MaybeKnown, OpId, RemoteTrackId, RemoteVibeId, Secret, SetSheet,
+    TrackId, UnixMillis, VibeId,
 };
 use rusqlite::{OptionalExtension, params};
 
 use super::{
     CompanionAudioQuality, CompanionHost, CompanionOutboxEntry, CompanionPinnedVibe,
-    CompanionRejectedOp, CompanionTrack,
+    CompanionRejectedOp, CompanionSetSheets, CompanionTrack,
 };
 use crate::{Library, LibraryError, SteadyTime, now_millis};
 
@@ -217,6 +217,51 @@ impl<'a> CompanionClientRepo<'a> {
         )?;
         tx.commit()?;
         Ok(deleted > 0)
+    }
+
+    // --- Planned sets ---
+
+    /// Replaces the planned sets kept from a paired desktop.
+    pub fn save_companion_set_sheets(
+        &self,
+        host_id: &HostId,
+        sheets: &[SetSheet],
+    ) -> Result<(), LibraryError> {
+        let json = serde_json::to_string(sheets).map_err(|err| LibraryError::Corrupt {
+            column: "companion_set_sheets.sheets",
+            value: err.to_string(),
+        })?;
+        self.library.conn.execute(
+            "INSERT INTO companion_set_sheets (host_id, sheets, synced_at) VALUES (?1, ?2, ?3) \
+             ON CONFLICT (host_id) DO UPDATE SET \
+                sheets = excluded.sheets, synced_at = excluded.synced_at",
+            params![host_id.as_str(), json, now_millis()],
+        )?;
+        Ok(())
+    }
+
+    /// The planned sets of each paired desktop that has sent them. A desktop's
+    /// sets this version can't read are left out until the next sync.
+    pub fn companion_set_sheets(&self) -> Result<Vec<CompanionSetSheets>, LibraryError> {
+        let mut stmt = self.library.conn.prepare(
+            "SELECT s.host_id, h.name, s.synced_at, s.sheets FROM companion_set_sheets s \
+             JOIN companion_hosts h USING (host_id) ORDER BY h.created_at DESC",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            let json: String = row.get(3)?;
+            let Ok(sheets) = serde_json::from_str(&json) else {
+                continue;
+            };
+            found.push(CompanionSetSheets {
+                host_id: HostId::new(row.get::<_, String>(0)?),
+                host_name: row.get(1)?,
+                synced_at: row.get(2)?,
+                sheets,
+            });
+        }
+        Ok(found)
     }
 
     // --- Companion track mapping & audio cache ---

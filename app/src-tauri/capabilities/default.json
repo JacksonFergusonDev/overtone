@@ -183,6 +183,7 @@
     "allow-companion-stop-server",
     "allow-companion-create-pairing",
     "allow-companion-dismiss-rejected-op",
+    "allow-companion-set-sheets",
     "allow-mirror-status",
     "allow-mirror-pair",
     "allow-mirror-set-scope",

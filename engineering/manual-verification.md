@@ -662,6 +662,8 @@ Download the `overtone-android-aarch64-debug-apk` artifact from the **Android AP
 - [ ] On the same offline phone, load a pair of pinned tracks the Mac mapped with Music Understanding: confirm neither deck shows a label, since their beats come from the Mac's map.
 - [ ] Open a track on the phone whose map the phone made itself: confirm **Reduced analysis** appears beside **Arrangement**, and listen to whether its sections are as far off as the (i) says.
 - [ ] On the Mac, click **Revoke** next to the paired phone: confirm **Sync now** on the phone fails as unauthorized, and that **Reconnect** with a newly scanned QR code fixes it without losing downloads.
+- [ ] Plan a set of a few blocks on the Mac, sync the phone, and open **Sets > Planned**. Turn on airplane mode, restart the app, and open the set again. Check that the order, start times, and notes match the Mac, and that the Back gesture returns to the list.
+- [ ] Before a real gig, look through the set on the phone. Judge whether it tells you what you want to know at a glance, and what is missing or in the way.
 
 ## Home server (`overtone-server`)
 

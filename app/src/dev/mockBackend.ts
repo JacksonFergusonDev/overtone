@@ -17,6 +17,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { setBackend, type Backend } from "../lib/backend";
 import { installMockAssetResolvers } from "./mockAssets";
 import { mockBlocks, mockSections } from "./mockBlocks";
+import { mockSetSheets } from "./mockSetSheets";
 import { mockKeyBpm } from "./keyBpm";
 import { createPlayHistoryMock } from "./playHistoryMock";
 import { createMetadataMock } from "./mockMetadata";
@@ -594,6 +595,7 @@ export function createMockBackend(): Backend {
       host_id: companion.host.host_id,
       ops_pushed: 0,
       ops_skipped: 0,
+      set_sheets_error: null,
       import: {
         server_rev: 1,
         unchanged: false,
@@ -2431,6 +2433,8 @@ export function createMockBackend(): Backend {
       companion.rejected = companion.rejected.filter((op) => op.id !== id);
       return true;
     },
+    companionSetSheets: async () =>
+      companion.paired ? [mockSetSheets(companion.host.name)] : [],
     companionUnpair: async () => {
       companion.paired = false;
       return true;

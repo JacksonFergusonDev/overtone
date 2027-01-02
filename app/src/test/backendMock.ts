@@ -661,6 +661,7 @@ function createBackend(): Mocked<Backend> {
       host_id: "mock-host-1",
       ops_pushed: 0,
       ops_skipped: 0,
+      set_sheets_error: null,
       import: {
         server_rev: 1,
         unchanged: false,
@@ -688,6 +689,7 @@ function createBackend(): Mocked<Backend> {
       throw new Error("mirrorReconnect was not mocked");
     }),
     companionDismissRejectedOp: vi.fn(async () => true),
+    companionSetSheets: vi.fn(async () => []),
     companionUnpair: vi.fn(async () => true),
     companionSetAddress: vi.fn(async () => ({
       host_id: "mock-host-1",
@@ -704,6 +706,7 @@ function createBackend(): Mocked<Backend> {
       host_id: "mock-host-1",
       ops_pushed: 0,
       ops_skipped: 0,
+      set_sheets_error: null,
       import: {
         server_rev: 1,
         unchanged: false,

@@ -11,6 +11,7 @@ pub mod edits;
 pub mod maps;
 pub mod outbox;
 pub mod protocol;
+pub mod set_sheets;
 pub mod token;
 
 #[cfg(feature = "server")]
@@ -74,12 +75,13 @@ pub use maps::{MapFetch, fetch_music_map};
 pub use protocol::{
     CatalogFieldOverride, CatalogResponse, CatalogTrack, CatalogVibe, CompanionOp,
     CompanionOpEnvelope, HealthResponse, MusicMapResponse, OpsBatchRequest, OpsBatchResponse,
-    PROTOCOL_VERSION, PairRequest, PairResponse, PairingPayload, SkippedOp,
+    PROTOCOL_VERSION, PairRequest, PairResponse, PairingPayload, SetSheetsResponse, SkippedOp,
 };
 #[cfg(feature = "server")]
 pub use server::{
     CompanionServerConfig, CompanionServerHandle, reachable_urls, start_pairing, start_server,
 };
+pub use set_sheets::export_set_sheets;
 
 #[derive(Debug, Error)]
 pub enum CompanionError {

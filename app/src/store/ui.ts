@@ -13,6 +13,7 @@ import type { QualityVerdict, TrackId, VibeId } from "../lib/types";
 export type View =
   | "vibes"
   | "sets"
+  | "planned"
   | "blocks"
   | "history"
   | "tools"
@@ -42,6 +43,7 @@ export function isTool(view: View): boolean {
 export const VIEW_NAMES: Record<View, string> = {
   vibes: "Vibes",
   sets: "Sets",
+  planned: "Planned sets",
   blocks: "Blocks",
   history: "History",
   tools: "Tools",
@@ -175,10 +177,11 @@ export function setView(view: View): void {
 
 /**
  * The sidebar entry a view belongs to: the track inspector is a page of the
- * list it was opened from, and Import Collection of All Tracks.
+ * list it was opened from, and planned sets are a tab of Sets.
  */
 export function navView(state: UiState): View {
   const view = state.view === "inspect" ? state.inspectReturnView : state.view;
+  if (view === "planned") return "sets";
   return view === "inspect" ? "library" : view;
 }
 
