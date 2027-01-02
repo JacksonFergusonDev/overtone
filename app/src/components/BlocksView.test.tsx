@@ -383,4 +383,59 @@ describe("BlocksView", () => {
     );
     await waitFor(() => expect(useBlocks.getState().blocks).toEqual([]));
   });
+
+  it("updates the transition being edited, or saves a second one", async () => {
+    const { user } = await renderApp();
+    await saveAlphaIntoBravo(user);
+    const ids = () => useBlocks.getState().transitions.map(({ id }) => id);
+    const [first] = ids();
+
+    // Moving a point still updates the one being edited.
+    await user.click(
+      screen.getByRole("button", { name: "Move Deck A point 1 bar later" }),
+    );
+    expect(await screen.findByText("Unsaved changes")).toBeInTheDocument();
+    await user.click(
+      await screen.findByRole("button", { name: "Update transition" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument(),
+    );
+    expect(ids()).toEqual([first]);
+    expect(
+      useBlocks.getState().transitions[0].settings?.point_a.anchor_id,
+    ).toMatch(/^at:/);
+
+    await user.click(screen.getByRole("button", { name: "Save as new" }));
+    await waitFor(() => expect(ids()).toHaveLength(2));
+  });
+
+  it("asks before loading another pair would lose changes", async () => {
+    const { user } = await renderApp();
+    await saveAlphaIntoBravo(user);
+    await user.keyboard("x");
+
+    await user.keyboard("j");
+    await user.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(useQuickDouble.getState().trackBId).toBe(2);
+    expect(useQuickDouble.getState().bassOwner).toBe("b");
+
+    await user.keyboard("j");
+    await user.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+    await waitFor(() => expect(useQuickDouble.getState().trackBId).not.toBe(2));
+  });
+
+  it("tries other tracks without asking while nothing is saved", async () => {
+    const { user } = await renderApp();
+    await act(async () => {
+      setView("double");
+      await loadDoublePair(1, 2, { autoplay: false });
+    });
+    await user.keyboard("x");
+    await user.keyboard("j");
+    await waitFor(() => expect(useQuickDouble.getState().trackBId).not.toBe(2));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
 });

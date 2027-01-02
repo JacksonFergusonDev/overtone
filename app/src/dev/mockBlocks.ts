@@ -145,14 +145,18 @@ export function mockBlocks(): BlockCommands {
       return null;
     },
     listTransitions: async () => structuredClone(transitions),
-    saveTransition: async (track_a, track_b, settings) => {
-      const old = transitions.find(
-        (saved) =>
-          saved.track_a === track_a &&
-          saved.track_b === track_b &&
-          (!saved.settings ||
-            (saved.settings.point_a.anchor_id === settings.point_a.anchor_id &&
-              saved.settings.point_b.anchor_id === settings.point_b.anchor_id)),
+    saveTransition: async (track_a, track_b, settings, target) => {
+      const old = transitions.find((saved) =>
+        typeof target === "object"
+          ? saved.id === target.transition
+          : target === "same_places" &&
+            saved.track_a === track_a &&
+            saved.track_b === track_b &&
+            (!saved.settings ||
+              (saved.settings.point_a.anchor_id ===
+                settings.point_a.anchor_id &&
+                saved.settings.point_b.anchor_id ===
+                  settings.point_b.anchor_id)),
       );
       const saved: SavedTransition = {
         id: old?.id ?? nextId++,

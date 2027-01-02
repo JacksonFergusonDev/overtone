@@ -32,8 +32,8 @@ mod vibe;
 mod visualizer;
 
 pub use block::{
-    Block, BlockId, BlockNameError, BlockTrack, MixPoint, SavedTransition, SetPlan, SetPlanId,
-    TransitionId, TransitionSettings, block_name,
+    Block, BlockId, BlockNameError, BlockTrack, MixPoint, SaveTarget, SavedTransition, SetPlan,
+    SetPlanId, TransitionId, TransitionSettings, block_name,
 };
 pub use companion::{CompanionOpKind, DeviceId, HostId, OpId, RemoteTrackId, RemoteVibeId};
 pub use conversion::{Conversion, ConversionStatus};

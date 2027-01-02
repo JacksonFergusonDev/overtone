@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use overtone_model::{
-    Block, BlockId, BlockTrack, SavedTransition, TrackId, TransitionId, TransitionSettings,
-    block_name,
+    Block, BlockId, BlockTrack, SaveTarget, SavedTransition, TrackId, TransitionId,
+    TransitionSettings, block_name,
 };
 use rusqlite::{OptionalExtension, Row, params};
 
@@ -66,14 +66,16 @@ impl Library {
             })?
     }
 
-    /// Saves the setup for `track_a` into `track_b`. One saved before for the
-    /// same two drops or cues is updated, keeping its notes and whether it was
-    /// practiced. Failing that, notes made without a setup get this one.
+    /// Saves the setup for `track_a` into `track_b`. An update keeps the notes
+    /// and whether it was practiced. [`SaveTarget::SamePlaces`] updates the one
+    /// saved before for the same two places, or else the notes made without a
+    /// setup.
     pub fn save_transition(
         &self,
         track_a: TrackId,
         track_b: TrackId,
         settings: &TransitionSettings,
+        target: SaveTarget,
     ) -> Result<SavedTransition, LibraryError> {
         let json = serde_json::to_string(settings).map_err(|err| LibraryError::Corrupt {
             column: "transitions.settings",
@@ -84,21 +86,34 @@ impl Library {
             self.require_track(track)?;
         }
         let now = now_millis();
-        let existing: Option<i64> = tx
-            .query_row(
-                "SELECT id FROM transitions WHERE track_a = ?1 AND track_b = ?2 \
-                 AND (settings = 'null' OR (settings ->> '$.point_a.anchor_id' = ?3 \
-                 AND settings ->> '$.point_b.anchor_id' = ?4)) \
-                 ORDER BY settings = 'null', id DESC LIMIT 1",
-                params![
-                    track_a.0,
-                    track_b.0,
-                    settings.point_a.anchor_id,
-                    settings.point_b.anchor_id
-                ],
-                |row| row.get(0),
-            )
-            .optional()?;
+        let existing: Option<i64> = match target {
+            SaveTarget::SamePlaces => tx
+                .query_row(
+                    "SELECT id FROM transitions WHERE track_a = ?1 AND track_b = ?2 \
+                     AND (settings = 'null' OR (settings ->> '$.point_a.anchor_id' = ?3 \
+                     AND settings ->> '$.point_b.anchor_id' = ?4)) \
+                     ORDER BY settings = 'null', id DESC LIMIT 1",
+                    params![
+                        track_a.0,
+                        track_b.0,
+                        settings.point_a.anchor_id,
+                        settings.point_b.anchor_id
+                    ],
+                    |row| row.get(0),
+                )
+                .optional()?,
+            SaveTarget::Transition(id) => {
+                let saved = self.transition(id)?;
+                if (saved.track_a, saved.track_b) != (track_a, track_b) {
+                    return Err(LibraryError::NotFound {
+                        kind: "transition",
+                        id: id.0,
+                    });
+                }
+                Some(id.0)
+            }
+            SaveTarget::New => None,
+        };
         let id = if let Some(id) = existing {
             tx.execute(
                 "UPDATE transitions SET settings = ?2, updated_at = ?3 WHERE id = ?1",
@@ -380,7 +395,12 @@ mod tests {
     fn saving_the_same_drops_again_updates_the_transition() {
         let (library, ids) = library(2);
         let first = library
-            .save_transition(ids[0], ids[1], &settings("drop-1", "drop-1"))
+            .save_transition(
+                ids[0],
+                ids[1],
+                &settings("drop-1", "drop-1"),
+                SaveTarget::SamePlaces,
+            )
             .expect("save");
         assert_eq!(first.settings, Some(settings("drop-1", "drop-1")));
         library
@@ -390,7 +410,7 @@ mod tests {
         let mut changed = settings("drop-1", "drop-1");
         changed.bar_offset_b = 8;
         let again = library
-            .save_transition(ids[0], ids[1], &changed)
+            .save_transition(ids[0], ids[1], &changed, SaveTarget::SamePlaces)
             .expect("again");
         assert_eq!(again.id, first.id);
         assert_eq!(again.settings, Some(changed));
@@ -398,10 +418,20 @@ mod tests {
         assert!(again.practiced);
 
         let other = library
-            .save_transition(ids[0], ids[1], &settings("drop-2", "drop-1"))
+            .save_transition(
+                ids[0],
+                ids[1],
+                &settings("drop-2", "drop-1"),
+                SaveTarget::SamePlaces,
+            )
             .expect("other drop");
         let back = library
-            .save_transition(ids[1], ids[0], &settings("drop-1", "drop-1"))
+            .save_transition(
+                ids[1],
+                ids[0],
+                &settings("drop-1", "drop-1"),
+                SaveTarget::SamePlaces,
+            )
             .expect("other way round");
         let all: Vec<_> = library
             .transitions()
@@ -410,6 +440,57 @@ mod tests {
             .map(|t| t.id)
             .collect();
         assert_eq!(all, [back.id, other.id, first.id]);
+    }
+
+    #[test]
+    fn an_edited_transition_moves_its_places_and_save_as_new_adds_one() {
+        let (library, ids) = library(2);
+        let first = library
+            .save_transition(
+                ids[0],
+                ids[1],
+                &settings("drop-1", "drop-1"),
+                SaveTarget::SamePlaces,
+            )
+            .expect("save");
+        library
+            .annotate_transition(first.id, "late swap", false)
+            .expect("notes");
+
+        let moved = library
+            .save_transition(
+                ids[0],
+                ids[1],
+                &settings("at:61234", "drop-1"),
+                SaveTarget::Transition(first.id),
+            )
+            .expect("update");
+        assert_eq!((moved.id, moved.notes.as_str()), (first.id, "late swap"));
+        // The free point reads back as it was saved.
+        assert_eq!(
+            library.transitions().expect("all")[0].settings,
+            Some(settings("at:61234", "drop-1"))
+        );
+
+        let second = library
+            .save_transition(
+                ids[0],
+                ids[1],
+                &settings("at:61234", "drop-1"),
+                SaveTarget::New,
+            )
+            .expect("new");
+        assert_ne!(second.id, first.id);
+        assert_eq!(second.notes, "");
+        assert_eq!(library.transitions().expect("all").len(), 2);
+
+        let other_pair = library.save_transition(
+            ids[1],
+            ids[0],
+            &settings("drop-1", "drop-1"),
+            SaveTarget::Transition(first.id),
+        );
+        assert!(other_pair.is_err());
     }
 
     #[test]
@@ -425,7 +506,12 @@ mod tests {
         assert_eq!(practiced.id, noted.id);
 
         let saved = library
-            .save_transition(ids[0], ids[1], &settings("drop-1", "drop-1"))
+            .save_transition(
+                ids[0],
+                ids[1],
+                &settings("drop-1", "drop-1"),
+                SaveTarget::SamePlaces,
+            )
             .expect("save");
         assert_eq!(saved.id, noted.id);
         assert_eq!(
@@ -433,7 +519,12 @@ mod tests {
             ("long blend", true)
         );
         let other = library
-            .save_transition(ids[0], ids[1], &settings("drop-2", "drop-1"))
+            .save_transition(
+                ids[0],
+                ids[1],
+                &settings("drop-2", "drop-1"),
+                SaveTarget::SamePlaces,
+            )
             .expect("other drop");
         assert_ne!(other.id, noted.id, "the notes belong to the first setup");
         assert!(
@@ -452,7 +543,12 @@ mod tests {
         assert_eq!(order(&block), [ids[2], ids[0], ids[2]]);
 
         let saved = library
-            .save_transition(ids[2], ids[0], &settings("drop-1", "drop-1"))
+            .save_transition(
+                ids[2],
+                ids[0],
+                &settings("drop-1", "drop-1"),
+                SaveTarget::SamePlaces,
+            )
             .expect("save");
         let with = |track_id| BlockTrack {
             track_id,
@@ -519,7 +615,12 @@ mod tests {
         let (library, ids) = library(3);
         let block = library.create_block("Peak", &ids).expect("create");
         let saved = library
-            .save_transition(ids[0], ids[1], &settings("drop-1", "drop-1"))
+            .save_transition(
+                ids[0],
+                ids[1],
+                &settings("drop-1", "drop-1"),
+                SaveTarget::SamePlaces,
+            )
             .expect("save");
         library
             .set_block_tracks(

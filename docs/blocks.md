@@ -20,7 +20,9 @@ Between two tracks you see how far the second one's tempo has to move to match t
 2. Pick the drops or cues, the preset, and the bass, and adjust until it sounds right. See [Audition transitions in Quick Double](desktop-app.md#audition-transitions-in-quick-double).
 3. Choose **Save transition**. The block now shows the preset and the two drops, next to any notes you already made.
 
-From a block, **Quick Double** opens the transition the way you saved it. Saving again for the same two drops updates it and keeps your notes. Saving for other drops adds a second transition, and a menu in the block lets you choose which one it uses. If a later analysis moved a drop, Overtone tells you so you can choose it again.
+From a block, **Quick Double** opens the transition the way you saved it. **Update transition** writes your changes over it, even if you moved where the tracks line up, and keeps your notes. **Save as new** keeps the old one and adds a second, and a menu in the block lets you choose which one it uses. A transition you save after opening the editor from a block becomes that block's choice, and **Back to** takes you to the block again. If a later analysis moved a drop, Overtone tells you so you can choose it again.
+
+Overtone asks before loading another pair would lose changes you haven't saved to a saved transition, or to one you started from a block. Switching views keeps them.
 
 To start from a pair instead, choose **Add to block…** in Quick Double. It saves the transition and adds both tracks to the block you pick. If that block already ends with Deck A's track, it only adds Deck B's.
 

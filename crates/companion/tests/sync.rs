@@ -17,8 +17,8 @@ use overtone_library::{CompanionAudioQuality, CompanionHost, Library, ScannedTra
 use overtone_model::{
     AudioFormat, AudioProperties, DeckSide, DoubleStretchMode, DoubleTransitionConfig,
     EmbeddedKeyBpm, EnergyLevel, HostId, KeyBpmSource, MetadataField, MixPoint, OpId,
-    QualityReport, QualityVerdict, RemoteTrackId, ReviewStatus, Secret, SetSheet, TrackId,
-    TrackTags, TransitionSettings, Vibe, VibePath, now_millis,
+    QualityReport, QualityVerdict, RemoteTrackId, ReviewStatus, SaveTarget, Secret, SetSheet,
+    TrackId, TrackTags, TransitionSettings, Vibe, VibePath, now_millis,
 };
 
 static HOST: LazyLock<HostId> = LazyLock::new(|| HostId::new("mac"));
@@ -1716,7 +1716,7 @@ fn planned_sets_reach_the_phone_as_they_are_at_each_sync() {
         .set_track_energy(&[c], Some(EnergyLevel::try_from(5).expect("level")))
         .expect("energy");
     desktop
-        .save_transition(b, c, &lined_up(60.0, 30.0))
+        .save_transition(b, c, &lined_up(60.0, 30.0), SaveTarget::SamePlaces)
         .expect("transition");
     desktop
         .note_transition(a, b, "slowly", true)
