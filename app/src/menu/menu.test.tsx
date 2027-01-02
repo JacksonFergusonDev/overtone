@@ -703,7 +703,14 @@ describe("the connection to the menu bar", () => {
 
   it("reports once the app is ready, then only what changes", async () => {
     await renderApp();
-    await waitFor(() => expect(reports().length).toBeGreaterThan(0));
+    // The play history loads last, in the background, and turns off its export.
+    await waitFor(
+      () =>
+        expect(reports().at(-1)?.["file.exportHistoryCsv"]).toEqual({
+          enabled: false,
+        }),
+      { timeout: 10_000 },
+    );
     await act(settle);
     expect(reports().at(-1)?.["view.library"]).toEqual({
       enabled: true,
