@@ -73,6 +73,7 @@
 - [Phase 6 plan: metadata provenance, lookup, ffmpeg, and format conversion](plans/metadata-and-conversion.md)
 - [Music Understanding integration plan](plans/music-understanding.md)
 - [Quick Double plan](plans/quick-double.md)
+- [Similar tracks plan](plans/track-similarity.md)
 - [Visualizer audit](plans/visualizer-audit.md)
 - [Android APK port plan](plans/android-port.md)
 - [Desktop-to-mobile companion sync plan](plans/desktop-companion-sync.md)
@@ -91,4 +92,5 @@ Measurements and research behind the decisions, kept as they were written.
 - [Music analysis alternatives](spikes/music-analysis-alternatives/research.md) and [results](spikes/music-analysis-alternatives/results.md)
 - [Quality detection survey](spikes/quality-detection-survey.md)
 - [Lossless detector benchmark](spikes/lossless-detector-benchmark.md)
+- [Track similarity: survey of models and services](spikes/track-similarity/research.md)
 - [Relocation: paths](spikes/relocation/paths.md) and [Rekordbox](spikes/relocation/rekordbox.md)
