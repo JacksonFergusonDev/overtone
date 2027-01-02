@@ -1,3 +1,4 @@
+// @ts-expect-error type error without @types/node package
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 
