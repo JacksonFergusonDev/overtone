@@ -6,6 +6,7 @@ import type { CompanionAudioQuality } from "../bindings/CompanionAudioQuality";
 import type { CompanionClientStatus } from "../bindings/CompanionClientStatus";
 import type { CompanionDownloadSummary } from "../bindings/CompanionDownloadSummary";
 import type { CompanionHost } from "../bindings/CompanionHost";
+import type { CompanionSetSheets } from "../bindings/CompanionSetSheets";
 import type { CompanionServerStatus } from "../bindings/CompanionServerStatus";
 import type { DeviceId } from "../bindings/DeviceId";
 import type { HostId } from "../bindings/HostId";
@@ -48,6 +49,9 @@ export const companionCommands = {
     }),
   companionDismissRejectedOp: (id: number) =>
     invoke<boolean>("companion_dismiss_rejected_op", { id }),
+  /** The planned sets kept from each paired desktop. */
+  companionSetSheets: () =>
+    invoke<CompanionSetSheets[]>("companion_set_sheets"),
   companionUnpair: (hostId: HostId) =>
     invoke<boolean>("companion_unpair", { hostId }),
   companionSetAddress: (hostId: HostId, baseUrl: string) =>

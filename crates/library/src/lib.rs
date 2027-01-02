@@ -50,7 +50,7 @@ pub use backups::{
 pub use companion::{
     CompanionAudioQuality, CompanionClientRepo, CompanionDevice, CompanionHost,
     CompanionOutboxEntry, CompanionPinnedVibe, CompanionRejectedOp, CompanionServerRepo,
-    CompanionTrack,
+    CompanionSetSheets, CompanionTrack,
 };
 pub use error::LibraryError;
 pub use health::{

@@ -18,6 +18,7 @@ import { resetQuickDouble } from "../store/quickDouble";
 import { resetSyncPlans } from "../store/syncPlans";
 import { resetSyncRecovery } from "../store/syncRecovery";
 import { resetSyncStatus } from "../store/syncStatus";
+import { resetSetSheets } from "../store/setSheets";
 import { resetToasts } from "../store/toasts";
 import { useTrackDrag } from "../store/trackDrag";
 import { resetUi } from "../store/ui";
@@ -32,6 +33,7 @@ export function resetStores(): void {
   resetQuickDouble();
   resetBlocks();
   resetEnergy();
+  resetSetSheets();
   resetHistory();
   resetJobs();
   resetDetails();

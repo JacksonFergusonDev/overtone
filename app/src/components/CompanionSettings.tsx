@@ -29,8 +29,9 @@ import type {
 import type { DeviceId } from "../bindings/DeviceId";
 import type { HostId } from "../bindings/HostId";
 import { confirmAction } from "../store/confirm";
-import { clearWaveforms, reloadTracks, useLibrary } from "../store/library";
+import { reloadTracks, useLibrary } from "../store/library";
 import { refreshChangedMusicMaps } from "../store/musicMaps";
+import { loadSetSheets, reloadAfterSync } from "../store/setSheets";
 import { notify, notifyError } from "../store/toasts";
 import { closeModal, openModal, useUi } from "../store/ui";
 import { QrCode } from "./QrCode";
@@ -58,14 +59,6 @@ function defaultPhoneName(): string {
 
 /** How often the Mac checks whether a phone has used the pairing code. */
 const PAIRING_POLL_MS = 2000;
-
-/** Shows what a sync changed. Waveforms may have been recomputed, and the
- * desktop may have mapped tracks already shown. */
-async function reloadAfterSync(): Promise<void> {
-  clearWaveforms();
-  await reloadTracks();
-  void refreshChangedMusicMaps();
-}
 
 function syncMessage({
   import: imported,
@@ -430,7 +423,7 @@ function MobileHostPanel({
     setBusy(true);
     try {
       await backend.companionUnpair(host.host_id);
-      await reloadTracks();
+      await Promise.all([reloadTracks(), loadSetSheets()]);
       onChanged();
       notify(`Unpaired ${host.name}.`);
     } catch (error) {

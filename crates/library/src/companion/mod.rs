@@ -8,7 +8,8 @@ mod server;
 use std::path::PathBuf;
 
 use overtone_model::{
-    CompanionOpKind, DeviceId, HostId, MaybeKnown, OpId, RemoteTrackId, Secret, TrackId, UnixMillis,
+    CompanionOpKind, DeviceId, HostId, MaybeKnown, OpId, RemoteTrackId, Secret, SetSheet, TrackId,
+    UnixMillis,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -111,6 +112,16 @@ pub struct CompanionPinnedVibe {
     pub host_id: HostId,
     pub vibe_slug: String,
     pub pinned_at: UnixMillis,
+}
+
+/// The planned sets of a paired desktop, as of the last sync that brought them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CompanionSetSheets {
+    pub host_id: HostId,
+    pub host_name: String,
+    pub synced_at: UnixMillis,
+    pub sheets: Vec<SetSheet>,
 }
 
 /// A queued mobile mutation waiting to be pushed to the paired desktop host.

@@ -15,9 +15,10 @@ use overtone_companion::{
 };
 use overtone_library::{CompanionAudioQuality, CompanionHost, Library, ScannedTrack};
 use overtone_model::{
-    AudioFormat, AudioProperties, EmbeddedKeyBpm, HostId, KeyBpmSource, MetadataField, OpId,
-    QualityReport, QualityVerdict, RemoteTrackId, ReviewStatus, Secret, TrackId, TrackTags, Vibe,
-    VibePath, now_millis,
+    AudioFormat, AudioProperties, DeckSide, DoubleStretchMode, DoubleTransitionConfig,
+    EmbeddedKeyBpm, EnergyLevel, HostId, KeyBpmSource, MetadataField, MixPoint, OpId,
+    QualityReport, QualityVerdict, RemoteTrackId, ReviewStatus, Secret, SetSheet, TrackId,
+    TrackTags, TransitionSettings, Vibe, VibePath, now_millis,
 };
 
 static HOST: LazyLock<HostId> = LazyLock::new(|| HostId::new("mac"));
@@ -100,6 +101,17 @@ impl Pair {
 
     fn sync(&mut self) -> SyncSummary {
         self.try_sync().expect("sync")
+    }
+
+    /// The planned sets the phone keeps from the desktop.
+    fn sheets(&self) -> Vec<SetSheet> {
+        let mut hosts = self
+            .phone
+            .companion_client()
+            .companion_set_sheets()
+            .expect("read");
+        assert_eq!(hosts.len(), 1);
+        hosts.remove(0).sheets
     }
 
     fn phone_id(&self, desktop: TrackId) -> TrackId {
@@ -1669,4 +1681,91 @@ fn a_fresh_library_can_import_after_its_host_id_was_provisioned() {
     overtone_companion::ensure_host_id(&target).unwrap();
     target.import_archive(&archive).unwrap();
     assert_eq!(names(&target), ["Warmup"]);
+}
+
+/// Settings that line up `a` seconds in one track with `b` in the next.
+fn lined_up(a: f32, b: f32) -> TransitionSettings {
+    let point = |id: &str, position_sec| MixPoint {
+        anchor_id: id.to_owned(),
+        label: "Drop 1".to_owned(),
+        position_sec,
+    };
+    TransitionSettings {
+        point_a: point("drop-1", a),
+        point_b: point("drop-1", b),
+        transition: DoubleTransitionConfig::default(),
+        bass_owner: DeckSide::A,
+        stretch_mode: DoubleStretchMode::default(),
+        bar_offset_b: 0,
+        nudge_ms: 0.0,
+        post_drop_bars: 32,
+    }
+}
+
+#[test]
+fn planned_sets_reach_the_phone_as_they_are_at_each_sync() {
+    let mut pair = Pair::new();
+    let [a, b, c] = ["a.flac", "b.flac", "c.flac"].map(|name| pair.add_file(name, b"x", None));
+    pair.sync();
+    assert_eq!(pair.sheets(), []);
+
+    let desktop = &pair.desktop;
+    let opening = desktop.create_block("Opening", &[a, b]).expect("block");
+    let peak = desktop.create_block("Peak", &[c]).expect("block");
+    desktop
+        .set_track_energy(&[c], Some(EnergyLevel::try_from(5).expect("level")))
+        .expect("energy");
+    desktop
+        .save_transition(b, c, &lined_up(60.0, 30.0))
+        .expect("transition");
+    desktop
+        .note_transition(a, b, "slowly", true)
+        .expect("notes");
+    let plan = desktop
+        .create_set_plan("Friday", &[opening.id, peak.id])
+        .expect("plan");
+
+    // The catalog has not changed, and the sets arrive anyway.
+    assert!(pair.sync().import.unchanged);
+    let sheets = pair.sheets();
+    let [sheet] = sheets.as_slice() else {
+        panic!("one set: {sheets:?}");
+    };
+    assert_eq!(sheet.name, "Friday");
+    let blocks: Vec<&str> = sheet.blocks.iter().map(|b| b.name.as_str()).collect();
+    assert_eq!(blocks, ["Opening", "Peak"]);
+    let [first, second] = sheet.blocks[0].tracks.as_slice() else {
+        panic!("two tracks");
+    };
+    assert_eq!(first.title, "a.flac");
+    let mix = first.mix.as_ref().expect("notes");
+    assert_eq!((mix.notes.as_str(), mix.practiced), ("slowly", true));
+    assert_eq!(mix.setup, None);
+    // The mix out of a block leads into the next one.
+    let setup = second
+        .mix
+        .as_ref()
+        .and_then(|mix| mix.setup.as_ref())
+        .expect("setup");
+    assert_eq!(setup.preset, "double_drop");
+    assert!((setup.point_b.position_sec - 30.0).abs() < f32::EPSILON);
+    let last = &sheet.blocks[1].tracks[0];
+    assert_eq!(last.energy.map(u8::from), Some(5));
+    assert_eq!(last.mix, None);
+
+    pair.desktop.delete_set_plan(plan.id).expect("delete");
+    pair.sync();
+    assert_eq!(pair.sheets(), []);
+
+    pair.phone
+        .companion_client()
+        .delete_companion_host(&HOST)
+        .expect("unpair");
+    assert!(
+        pair.phone
+            .companion_client()
+            .companion_set_sheets()
+            .expect("read")
+            .is_empty()
+    );
 }

@@ -2,19 +2,15 @@ import { useEffect, useMemo, useState } from "react";
 import { kindName } from "../../lib/arrangement";
 import {
   energyTimeline,
-  MAX_ENERGY,
   UNRATED_ENERGY,
   type EnergyPart,
   type EnergySlice,
   type PlannedTrack,
 } from "../../lib/energy";
 import { formatClock, formatHours, plural, trackTitle } from "../../lib/format";
-import type { SectionKind } from "../../lib/types";
-import { SECTION_COLORS_CSS } from "../../lib/visualizer/beatState";
 import { loadSections, useEnergy } from "../../store/energy";
 import { useLibrary } from "../../store/library";
-
-const KINDS = Object.keys(SECTION_COLORS_CSS) as SectionKind[];
+import { EnergyKinds, EnergySlices } from "./EnergySlices";
 
 const sectionName = ({ kind }: EnergySlice) =>
   kind ? kindName(kind) : "No track map";
@@ -64,9 +60,6 @@ export function EnergyChart({
   const unmapped = count(
     ({ mapped, track }) => !mapped && sections.has(track.id),
   );
-  const shown = new Set(
-    parts.flatMap(({ slices }) => slices.map(({ kind }) => kind)),
-  );
   const named =
     groups ??
     tracks.map(({ track }) => ({ name: trackTitle(track), count: 1 }));
@@ -108,51 +101,17 @@ export function EnergyChart({
           <span>5</span>
           <span>0</span>
         </div>
-        <div
-          className="energy-slices"
-          role="img"
-          aria-label={parts
+        <EnergySlices
+          parts={parts}
+          seconds={seconds}
+          label={parts
             .map(
               ({ track, level, start }) =>
                 `${trackTitle(track)} at ${formatClock(start)}, ${levelName(level)}`,
             )
             .join("; ")}
-        >
-          {parts.map((part, index) => (
-            <div
-              key={index}
-              className={`energy-part${part.level === null ? " unrated" : ""}`}
-              style={{
-                left: percent(part.start),
-                width: percent(part.end - part.start),
-              }}
-            />
-          ))}
-          {parts.flatMap((part, index) =>
-            part.slices.map((slice) => (
-              <div
-                key={`${index}:${slice.start}`}
-                className={`energy-slice${part.level === null ? " unrated" : ""}`}
-                style={{
-                  left: percent(slice.start),
-                  width: percent(slice.end - slice.start),
-                }}
-                onMouseEnter={() => setHovered({ part, slice })}
-              >
-                <i
-                  className={slice.kind ? undefined : "unmapped"}
-                  style={{
-                    height: `${(slice.height / MAX_ENERGY) * 100}%`,
-                    backgroundColor:
-                      slice.kind === null
-                        ? undefined
-                        : SECTION_COLORS_CSS[slice.kind],
-                  }}
-                />
-              </div>
-            )),
-          )}
-        </div>
+          onHover={(part, slice) => setHovered({ part, slice })}
+        />
         <div className="energy-names small dim" aria-hidden="true">
           {names.map(({ name, start, end }, index) => (
             <span
@@ -174,12 +133,7 @@ export function EnergyChart({
             {levelName(hovered.part.level)}
           </span>
         ) : (
-          KINDS.filter((kind) => shown.has(kind)).map((kind) => (
-            <span key={kind}>
-              <i style={{ backgroundColor: SECTION_COLORS_CSS[kind] }} />
-              {kindName(kind)}
-            </span>
-          ))
+          <EnergyKinds parts={parts} />
         )}
       </p>
       {unrated > 0 && (

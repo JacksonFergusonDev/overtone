@@ -113,6 +113,7 @@ pub fn push_outbox(
 /// Runs a full two-way sync cycle with `host`:
 /// 1. Pushes queued mobile outbox mutations to desktop and clears acknowledged ops.
 /// 2. Pulls the desktop catalog delta (if revision changed) and imports it into `lib`.
+/// 3. Takes the desktop's planned sets as they are now.
 pub fn sync_with_host(
     lib: &mut Library,
     host: &CompanionHost,
@@ -140,6 +141,10 @@ pub fn sync_with_host(
         catalog = client.fetch_catalog(0, None)?;
     }
     let import = import_catalog(lib, &host.host_id, &catalog)?;
+    if let Some(sheets) = client.fetch_set_sheets()? {
+        lib.companion_client()
+            .save_companion_set_sheets(&host.host_id, &sheets)?;
+    }
 
     Ok(SyncSummary {
         host_id: host.host_id.clone(),

@@ -26,6 +26,7 @@ import {
   useSets,
 } from "../store/sets";
 import { SetDetail } from "./SetDetail";
+import { SetsTabs } from "./SetsTabs";
 
 function folderName(path: string): string {
   return path.split("/").filter(Boolean).at(-1) ?? path;
@@ -213,6 +214,7 @@ export function SetsView() {
             Refresh
           </button>
         </header>
+        <SetsTabs />
         <FolderSettings
           folders={catalog?.folders ?? []}
           unavailable={catalog?.unavailable ?? []}

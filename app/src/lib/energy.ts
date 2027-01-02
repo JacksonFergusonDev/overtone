@@ -3,23 +3,26 @@
  * level the DJ gave it. Its sections only shape the line below that, because
  * their measured energy is relative to the track's own loudest part.
  */
-import type {
-  SectionKind,
-  Track,
-  TrackId,
-  TrackSection,
-  TransitionSettings,
-} from "./types";
+import type { SectionKind, Track, TrackId, TrackSection } from "./types";
 
 export const ENERGY_LEVELS = [1, 2, 3, 4, 5] as const;
 export const MAX_ENERGY = 5;
 /** Where a track without a level is drawn. */
 export const UNRATED_ENERGY = 3;
 
-export interface PlannedTrack {
-  track: Track;
+/** What the timeline needs to know about a track. */
+export interface TimedTrack {
+  id: TrackId;
+  properties: { duration_ms: number | null };
+}
+
+/** The two places a saved transition lines up. */
+type LinedUp = Record<"point_a" | "point_b", { position_sec: number }>;
+
+export interface PlannedTrack<T extends TimedTrack = Track> {
+  track: T;
   /** The saved setup for the mix into the next track, if there is one. */
-  into: TransitionSettings | null;
+  into: LinedUp | null;
 }
 
 export interface EnergySlice {
@@ -32,17 +35,20 @@ export interface EnergySlice {
   kind: SectionKind | null;
 }
 
-export interface EnergyPart {
-  track: Track;
+export interface EnergyPart<T extends TimedTrack = Track> {
+  track: T;
   start: number;
   end: number;
+  /** Where in the track it comes in and goes out, in seconds. */
+  from: number;
+  to: number;
   level: number | null;
   mapped: boolean;
   slices: EnergySlice[];
 }
 
-export interface EnergyTimeline {
-  parts: EnergyPart[];
+export interface EnergyTimeline<T extends TimedTrack = Track> {
+  parts: EnergyPart<T>[];
   seconds: number;
   /** Whether a saved transition shortened a track. */
   trimmed: boolean;
@@ -61,12 +67,12 @@ const isBreather = (kind: SectionKind | null) =>
  * with a place in the next, so that is where the set moves from one to the
  * other. Without one, a track counts in full.
  */
-export function energyTimeline(
-  tracks: readonly PlannedTrack[],
+export function energyTimeline<T extends TimedTrack = Track>(
+  tracks: readonly PlannedTrack<T>[],
   levels: ReadonlyMap<TrackId, number>,
   sections: ReadonlyMap<TrackId, readonly TrackSection[]>,
-): EnergyTimeline {
-  const parts: EnergyPart[] = [];
+): EnergyTimeline<T> {
+  const parts: EnergyPart<T>[] = [];
   let at = 0;
   let trimmed = false;
   tracks.forEach(({ track, into }, index) => {
@@ -101,6 +107,8 @@ export function energyTimeline(
       track,
       start,
       end: at,
+      from,
+      to,
       level,
       mapped: own.length > 0,
       slices,

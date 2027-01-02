@@ -1,5 +1,6 @@
 import { matchesMedia, PHONE_LAYOUT } from "../hooks/useMediaQuery";
 import { selectSet, useSets } from "../store/sets";
+import { selectSetSheet, useSetSheets } from "../store/setSheets";
 import { closeContextMenu, useContextMenu } from "../store/contextMenu";
 import { settleChoice, settleConfirm, useConfirm } from "../store/confirm";
 import { closeInfo, useInfo } from "../store/info";
@@ -18,7 +19,7 @@ import { setVisualizerFullscreen, useVisualizer } from "../store/visualizer";
 /**
  * Steps back one level: the topmost menu, explanation, or dialog, the
  * queue, the expanded player, fullscreen Visualizer, Quick Double's controls
- * sheet, the Inspector, the track inspector, then any other tab back to
+ * sheet, the Inspector, the track inspector, an open set, then any other tab back to
  * Vibes.
  * Returns false when already at Vibes with nothing to dismiss, so the
  * Android shell can ask for a second back to exit.
@@ -66,6 +67,10 @@ export function handleAndroidBack(): boolean {
   }
   if (ui.view === "inspect") {
     closeTrackInspect();
+    return true;
+  }
+  if (ui.view === "planned" && useSetSheets.getState().selected !== null) {
+    selectSetSheet(null);
     return true;
   }
   const phone = matchesMedia(PHONE_LAYOUT);

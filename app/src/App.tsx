@@ -22,6 +22,7 @@ import {
   StatusBar,
   Toasts,
 } from "./components/Overlays";
+import { PlannedSetsView } from "./components/PlannedSetsView";
 import { PlayerBar } from "./components/PlayerBar";
 import { QueuePanel } from "./components/QueuePanel";
 import { QuickDoubleView } from "./components/QuickDoubleView";
@@ -47,6 +48,7 @@ import { restoreVolume, subscribeMediaCommands } from "./store/player";
 import { refreshSets, subscribeSetsPolling } from "./store/sets";
 import { notifyError } from "./store/toasts";
 import { recoverSyncsAtStart } from "./store/syncRecovery";
+import { loadSetSheets } from "./store/setSheets";
 import { setView, useUi, VIEW_NAMES, type View } from "./store/ui";
 import { useVisualizer } from "./store/visualizer";
 import { openStageAfterLaunch } from "./lib/visualizer/appStage";
@@ -64,6 +66,7 @@ function VibesHome() {
 const VIEWS: { view: View; content: React.ReactNode }[] = [
   { view: "vibes", content: <VibesHome /> },
   { view: "sets", content: <SetsView /> },
+  { view: "planned", content: <PlannedSetsView /> },
   { view: "blocks", content: <BlocksView /> },
   { view: "history", content: <HistoryView /> },
   { view: "tools", content: <ToolsView /> },
@@ -176,6 +179,7 @@ export default function App() {
     void loadAppleFeatures();
     void loadBlocks();
     void loadEnergy();
+    void loadSetSheets();
     if (!isAndroid()) void recoverSyncsAtStart();
     const unsubscribeMedia = subscribeMediaCommands();
     restoreVolume();

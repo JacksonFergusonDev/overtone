@@ -37,6 +37,10 @@ Tracks download when you tap them. To keep whole vibes on the phone, choose them
 
 **Audio quality** sets what gets downloaded: the original files, or smaller Opus or AAC copies of them. **Cache limit** sets how much space they can use, from 1 to 8 GB.
 
+## Look through a planned set
+
+Sets you plan from blocks on your computer are under **Sets > Planned** after a sync, also without a connection. See [Look through a set on your phone](blocks.md#look-through-a-set-on-your-phone).
+
 ## Send your edits back
 
 Vibes, review decisions, and metadata you change on the phone go back to your computer when you tap **Sync now**. **Pending edits** shows how many are waiting. If your computer has a newer edit to the same thing, it keeps its own and your phone lists the edit it turned down.

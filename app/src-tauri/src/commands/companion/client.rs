@@ -9,7 +9,8 @@ use overtone_companion::{
     evict_cache_if_needed, pinned_tracks_to_download, sync_with_host,
 };
 use overtone_core::library::{
-    CompanionAudioQuality, CompanionHost, CompanionRejectedOp, Library, MapVersion,
+    CompanionAudioQuality, CompanionHost, CompanionRejectedOp, CompanionSetSheets, Library,
+    MapVersion,
 };
 use overtone_core::model::{HostId, TrackId};
 use overtone_core::{CoreError, music_map};
@@ -88,6 +89,14 @@ pub fn companion_status(state: State<'_, AppState>) -> Result<CompanionClientSta
         }
         Ok(CompanionClientStatus { hosts: summaries })
     })
+}
+
+/// The planned sets kept from each paired desktop.
+#[tauri::command(async)]
+pub fn companion_set_sheets(
+    state: State<'_, AppState>,
+) -> Result<Vec<CompanionSetSheets>, CommandError> {
+    state.with_library(|library| Ok(library.companion_client().companion_set_sheets()?))
 }
 
 /// Removes one turned-down edit from the list.

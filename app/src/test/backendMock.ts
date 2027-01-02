@@ -688,6 +688,7 @@ function createBackend(): Mocked<Backend> {
       throw new Error("mirrorReconnect was not mocked");
     }),
     companionDismissRejectedOp: vi.fn(async () => true),
+    companionSetSheets: vi.fn(async () => []),
     companionUnpair: vi.fn(async () => true),
     companionSetAddress: vi.fn(async () => ({
       host_id: "mock-host-1",

@@ -40,7 +40,7 @@ The maintainer handoff: where things stand, what's open, and what's next. Update
 
 ## Next
 
-Set planning: saved Quick Double transitions, [blocks, planned sets made of blocks, and their energy over time](docs/blocks.md) are implemented. Next are cue export and a cue sheet for the phone.
+Set planning: saved Quick Double transitions, [blocks, planned sets made of blocks, their energy over time, and a read-only view of them on the phone](docs/blocks.md) are implemented. Next are taking over an order changed in Serato, then cue export to Serato. Cue export to Rekordbox waits until it can be tested there.
 
 The proposed [similar tracks plan](engineering/plans/track-similarity.md) finds tracks that sound like a chosen one, in the library and online, in four pull requests. It starts with a benchmark that chooses the model.
 
